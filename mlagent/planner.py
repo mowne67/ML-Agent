@@ -1,0 +1,447 @@
+"""The typed experiment plan, and the phase-1 offline planner.
+
+The plan is a closed enum struct on purpose: the LLM picks among fixed choices,
+it never emits code. Phase 2 swaps FakePlanner for an OpenAI-backed planner that
+fills in this same model via structured output; nothing else changes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Literal, get_args
+
+from pydantic import BaseModel, Field
+
+Model = Literal["hist_gbdt", "logreg", "ridge", "rf", "linear_svc"]
+
+# (low, high, is_int) per model. The gate rejects anything outside this table,
+# so an out-of-range or hallucinated hyperparameter never reaches sklearn.
+HYPERPARAM_BOUNDS: dict[str, dict[str, tuple[float, float, bool]]] = {
+    "hist_gbdt": {
+        "learning_rate": (0.01, 0.5, False),
+        "max_depth": (2, 12, True),
+        "max_iter": (50, 500, True),
+        "min_samples_leaf": (5, 100, True),
+        "l2_regularization": (0.0, 10.0, False),
+    },
+    "logreg": {"C": (1e-3, 100.0, False), "max_iter": (100, 2000, True)},
+    "ridge": {"alpha": (1e-3, 100.0, False)},
+    "rf": {
+        "n_estimators": (50, 500, True),
+        "max_depth": (2, 30, True),
+        "min_samples_leaf": (1, 50, True),
+    },
+    "linear_svc": {"C": (1e-3, 100.0, False), "max_iter": (500, 5000, True)},
+}
+
+
+class ExperimentPlan(BaseModel):
+    """One experiment. Everything the worker needs; nothing it can execute."""
+
+    model: Model
+    hyperparams: dict[str, float] = Field(default_factory=dict)
+    impute_numeric: Literal["median", "mean"] = "median"
+    encode_categorical: Literal["onehot", "ordinal"] = "onehot"
+    scale: Literal["standard", "none"] = "none"
+    drop_columns: list[str] = Field(default_factory=list)
+    rationale: str = ""
+
+    def hash(self) -> str:
+        """Stable identity, used as the last deterministic tie-breaker."""
+        body = self.model_dump(exclude={"rationale"})
+        body["drop_columns"] = sorted(body["drop_columns"])
+        return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
+
+    def label(self) -> str:
+        hp = ",".join(f"{k}={v:g}" for k, v in sorted(self.hyperparams.items()))
+        return f"{self.model}({hp})" if hp else self.model
+
+
+def baseline_plan(prof: dict) -> ExperimentPlan:
+    """A cheap deterministic baseline. Step 2 of the loop, before any clever idea."""
+    return ExperimentPlan(
+        model="hist_gbdt",
+        hyperparams={},
+        drop_columns=sorted(prof["excluded"]),
+        rationale="Deterministic baseline: default gradient boosting, leakage and id columns dropped.",
+    )
+
+
+class FakePlanner:
+    """Fixed sequence of plans. Offline, deterministic, no API key.
+
+    Same interface as the phase-2 LLM planner: propose() sees the profile and the
+    history of scored results, and returns the next plan or None to stop.
+    """
+
+    name = "fake"
+
+    def __init__(self) -> None:
+        self._i = 0
+
+    def propose(self, prof: dict, history: list[dict]) -> ExperimentPlan | None:
+        plans = _sequence(prof)
+        if self._i >= len(plans):
+            return None
+        plan = plans[self._i]
+        self._i += 1
+        return plan
+
+
+def _sequence(prof: dict) -> list[ExperimentPlan]:
+    drop = sorted(prof["excluded"])
+    linear: Model = "logreg" if prof["task"] == "classification" else "ridge"
+    linear_hp = {"C": 1.0} if linear == "logreg" else {"alpha": 1.0}
+    return [
+        ExperimentPlan(model="rf", hyperparams={"n_estimators": 200}, drop_columns=drop,
+                       rationale="Random forest at defaults, a different inductive bias to the baseline."),
+        ExperimentPlan(model="hist_gbdt", hyperparams={"learning_rate": 0.05, "max_iter": 300},
+                       drop_columns=drop, rationale="Slower learning rate with more iterations."),
+        ExperimentPlan(model=linear, hyperparams=linear_hp, scale="standard", drop_columns=drop,
+                       rationale="Regularised linear model on scaled features, as a bias/variance contrast."),
+        ExperimentPlan(model="hist_gbdt", hyperparams={"learning_rate": 0.2, "max_depth": 4},
+                       drop_columns=drop, rationale="Shallower trees, faster learning rate."),
+        ExperimentPlan(model="linear_svc", hyperparams={"C": 0.5}, scale="standard", drop_columns=drop,
+                       rationale="Large-margin linear baseline."),
+    ]
+
+
+# --------------------------------------------------------------------- llm planner
+
+# Strict structured outputs supports no open-ended objects, so hyperparams cross the
+# wire as name/value pairs and are folded into a dict on arrival.
+HyperparamName = Literal[
+    "C", "alpha", "l2_regularization", "learning_rate",
+    "max_depth", "max_iter", "min_samples_leaf", "n_estimators",
+]
+assert set(get_args(HyperparamName)) == {k for b in HYPERPARAM_BOUNDS.values() for k in b}, \
+    "HyperparamName is out of sync with HYPERPARAM_BOUNDS"
+
+DEFAULT_MODEL = "gpt-5.6-luna"
+DEFAULT_EFFORT = "medium"
+MAX_OUTPUT_TOKENS = 4000
+
+
+class Hyperparam(BaseModel):
+    name: HyperparamName
+    value: float
+
+
+class PlanProposal(BaseModel):
+    """The wire format. Every field is required because strict mode forbids defaults."""
+
+    stop: bool
+    rationale: str
+    model: Model
+    hyperparams: list[Hyperparam]
+    impute_numeric: Literal["median", "mean"]
+    encode_categorical: Literal["onehot", "ordinal"]
+    scale: Literal["standard", "none"]
+    drop_columns: list[str]
+
+    def to_plan(self) -> ExperimentPlan:
+        return ExperimentPlan(
+            model=self.model,
+            hyperparams={h.name: h.value for h in self.hyperparams},
+            impute_numeric=self.impute_numeric,
+            encode_categorical=self.encode_categorical,
+            scale=self.scale,
+            drop_columns=self.drop_columns,
+            rationale=self.rationale,
+        )
+
+
+INSTRUCTIONS = """\
+You are the planning half of an AutoML system. You propose one experiment at a time.
+
+You do not decide anything else. Fixed code runs the cross-validation, computes the
+metric, and picks the winner. You never see the data itself, only its schema and
+summary statistics, and you cannot mark your own proposal valid or winning.
+
+A policy gate checks every proposal before it runs and rejects it outright if you:
+- keep a leakage candidate or an identifier-like column as a feature (drop them);
+- name a column that is not in the schema;
+- use a hyperparameter outside the allowed range, or one that does not belong to the
+  chosen model;
+- one-hot encode a column with more than 1000 categories;
+- drop every feature.
+
+Rejected proposals are shown back to you with the reason. Fix the cause; do not repeat
+the same mistake.
+
+Allowed models and hyperparameter ranges:
+{bounds}
+
+Guidance: prefer one deliberate change per experiment over shotgunning many, so the
+leaderboard stays interpretable. Read the history before proposing: if a family of
+models is clearly losing, move on rather than tuning it further. Scaling matters for
+logreg and linear_svc and is irrelevant for the tree models. Set stop=true when you
+have no proposal left that is worth the budget, and say why in the rationale.\
+"""
+
+
+def _bounds_doc() -> str:
+    lines = []
+    for model, params in HYPERPARAM_BOUNDS.items():
+        spec = ", ".join(
+            f"{k} {'int' if is_int else 'float'} [{low:g}, {high:g}]"
+            for k, (low, high, is_int) in sorted(params.items())
+        )
+        lines.append(f"- {model}: {spec}")
+    lines.append("- any hyperparameter you omit keeps its scikit-learn default")
+    lines.append("- logreg requires a classification task")
+    return "\n".join(lines)
+
+
+class LLMPlanner:
+    """Proposes experiments with an OpenAI reasoning model.
+
+    Only the schema, summary statistics and prior results are sent. No cell values
+    leave the machine, which is the point of the security boundary in the design.
+    """
+
+    def __init__(self, model: str | None = None, effort: str | None = None, client=None) -> None:
+        self.model = model or os.environ.get("MLAGENT_MODEL", DEFAULT_MODEL)
+        self.effort = effort or os.environ.get("MLAGENT_REASONING", DEFAULT_EFFORT)
+        if client is None:
+            from openai import OpenAI  # imported here so the offline path needs no openai
+
+            client = OpenAI()
+        self.client = client
+        self.tokens = 0
+        self.calls: list[dict] = []
+
+    @property
+    def name(self) -> str:
+        return f"openai:{self.model}:{self.effort}"
+
+    def propose(self, prof: dict, history: list[dict]) -> ExperimentPlan | None:
+        response = self.client.responses.parse(
+            model=self.model,
+            reasoning={"effort": self.effort},
+            instructions=INSTRUCTIONS.format(bounds=_bounds_doc()),
+            input=json.dumps(context(prof, history), default=str),
+            text_format=PlanProposal,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+        )
+        self._record_usage(response)
+
+        if getattr(response, "status", None) == "incomplete":
+            reason = getattr(getattr(response, "incomplete_details", None), "reason", "unknown")
+            raise RuntimeError(f"planner response incomplete ({reason})")
+
+        proposal = response.output_parsed
+        if proposal is None:
+            raise RuntimeError(f"planner returned no parsable plan: {_refusal(response)}")
+        return None if proposal.stop else proposal.to_plan()
+
+    def _record_usage(self, response) -> None:
+        usage = getattr(response, "usage", None)
+        call = {
+            "input_tokens": getattr(usage, "input_tokens", 0) or 0,
+            "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+            "reasoning_tokens": getattr(
+                getattr(usage, "output_tokens_details", None), "reasoning_tokens", 0
+            ) or 0,
+        }
+        call["total_tokens"] = getattr(usage, "total_tokens", 0) or (
+            call["input_tokens"] + call["output_tokens"]
+        )
+        self.tokens += call["total_tokens"]
+        self.calls.append(call)
+
+
+class CodexPlanner:
+    """Proposes experiments through the authenticated local Codex CLI."""
+
+    def __init__(self, model: str | None = None, effort: str | None = None) -> None:
+        self.model = model
+        self.effort = effort
+        self.tokens = 0
+        self.calls: list[dict] = []
+
+    @property
+    def name(self) -> str:
+        return f"codex:{self.model or 'default'}:{self.effort or 'default'}"
+
+    def propose(self, prof: dict, history: list[dict]) -> ExperimentPlan | None:
+        instructions = INSTRUCTIONS.format(bounds=_bounds_doc())
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            schema_path = tmp_dir / "plan.schema.json"
+            output_path = tmp_dir / "plan.json"
+            schema_path.write_text(json.dumps(_plan_schema()))
+
+            command = [
+                "codex", "exec", "--ephemeral", "--json", "--sandbox", "read-only",
+                "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+                "-C", tmp, "-c", f"developer_instructions={json.dumps(instructions)}",
+                "--output-schema", str(schema_path), "-o", str(output_path),
+            ]
+            if self.model:
+                command += ["--model", self.model]
+            if self.effort:
+                command += ["-c", f"model_reasoning_effort={json.dumps(self.effort)}"]
+            command.append("-")
+
+            result = subprocess.run(
+                command,
+                input=json.dumps(context(prof, history), default=str),
+                text=True,
+                capture_output=True,
+                shell=False,
+                timeout=180,
+            )
+            if result.returncode:
+                detail = result.stderr.strip()
+                for line in result.stdout.splitlines():
+                    event = json.loads(line)
+                    if event.get("type") in {"error", "turn.failed"}:
+                        error = event.get("error") or event.get("message")
+                        detail = error.get("message", "") if isinstance(error, dict) else error
+                raise RuntimeError(f"codex exec failed: {detail}")
+            self._record_usage(result.stdout)
+            if not output_path.exists():
+                raise RuntimeError("codex exec returned no plan")
+            proposal = PlanProposal.model_validate_json(output_path.read_text())
+
+        return None if proposal.stop else proposal.to_plan()
+
+    def _record_usage(self, output: str) -> None:
+        usage = {}
+        for line in output.splitlines():
+            event = json.loads(line)
+            if event.get("type") == "turn.completed":
+                usage = event.get("usage", {})
+        call = {
+            "input_tokens": usage.get("input_tokens", 0),
+            "output_tokens": usage.get("output_tokens", 0),
+            "reasoning_tokens": usage.get("reasoning_output_tokens", 0),
+        }
+        call["total_tokens"] = call["input_tokens"] + call["output_tokens"]
+        self.tokens += call["total_tokens"]
+        self.calls.append(call)
+
+
+class ClaudePlanner:
+    """Proposes experiments through the authenticated local Claude Code CLI."""
+
+    def __init__(self, model: str | None = None, effort: str | None = None) -> None:
+        self.model = model
+        self.effort = effort
+        self.tokens = 0
+        self.calls: list[dict] = []
+
+    @property
+    def name(self) -> str:
+        return f"claude:{self.model or 'default'}:{self.effort or 'default'}"
+
+    def propose(self, prof: dict, history: list[dict]) -> ExperimentPlan | None:
+        command = [
+            "claude", "-p", "--bare", "--tools", "", "--no-session-persistence",
+            "--system-prompt", INSTRUCTIONS.format(bounds=_bounds_doc()),
+            "--output-format", "json", "--json-schema", json.dumps(_plan_schema()),
+        ]
+        if self.model:
+            command += ["--model", self.model]
+        if self.effort:
+            command += ["--effort", self.effort]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                command,
+                input=json.dumps(context(prof, history), default=str),
+                text=True,
+                capture_output=True,
+                shell=False,
+                cwd=tmp,
+                timeout=180,
+            )
+        try:
+            envelope = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            envelope = {}
+        if result.returncode:
+            detail = envelope.get("result") or result.stderr.strip() or "unknown error"
+            raise RuntimeError(f"claude failed: {detail}")
+        if "structured_output" not in envelope:
+            raise RuntimeError("claude returned no structured plan")
+
+        usage = envelope.get("usage", {})
+        call = {
+            "input_tokens": sum(usage.get(key, 0) for key in (
+                "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+            )),
+            "output_tokens": usage.get("output_tokens", 0),
+            "reasoning_tokens": 0,
+            "cost_usd": envelope.get("total_cost_usd", 0),
+        }
+        call["total_tokens"] = call["input_tokens"] + call["output_tokens"]
+        self.tokens += call["total_tokens"]
+        self.calls.append(call)
+        proposal = PlanProposal.model_validate(envelope["structured_output"])
+        return None if proposal.stop else proposal.to_plan()
+
+
+def _plan_schema() -> dict:
+    from openai.lib._pydantic import to_strict_json_schema
+
+    return to_strict_json_schema(PlanProposal)
+
+
+def _refusal(response) -> str:
+    for output in getattr(response, "output", []) or []:
+        for item in getattr(output, "content", []) or []:
+            if getattr(item, "type", None) == "refusal":
+                return str(item.refusal)
+    return "no refusal message"
+
+
+def context(prof: dict, history: list[dict]) -> dict:
+    """Everything the planner is allowed to see. Schema and results, never rows."""
+    excluded = {
+        c: (
+            f"leakage candidate, single-column score {prof['leakage_candidates'][c]}"
+            if c in prof["leakage_candidates"]
+            else "one distinct value per row" if c in prof["identifiers"] else "constant"
+        )
+        for c in prof["excluded"]
+    }
+    scored = [
+        {
+            "id": e["id"],
+            "plan": {k: v for k, v in e["plan"].items() if k != "rationale"},
+            "score": round(e["score"], 6),
+            "score_std": round(e["score_std"], 6),
+            "fit_time_s": e["fit_time_s"],
+        }
+        for e in history if e["status"] == "ok"
+    ]
+    return {
+        "task": prof["task"],
+        "target": prof["target"],
+        "metric": prof.get("metric"),
+        "higher_is_better": True,
+        "n_rows": prof["n_rows"],
+        "n_features": prof["n_features"],
+        "columns": prof["columns"],
+        "class_balance": prof.get("class_balance"),
+        "target_stats": prof.get("target_stats"),
+        "must_drop": excluded,
+        "results_so_far": scored,
+        "best_score": max((e["score"] for e in scored), default=None),
+        "rejected_proposals": [
+            {"plan": {k: v for k, v in e["plan"].items() if k != "rationale"},
+             "reasons": e["rejection_reasons"]}
+            for e in history if e["status"] == "rejected"
+        ],
+        "failed_to_fit": [
+            {"plan": {k: v for k, v in e["plan"].items() if k != "rationale"}, "error": e["error"]}
+            for e in history if e["status"] == "error"
+        ],
+    }
