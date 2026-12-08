@@ -61,6 +61,16 @@ experiments appear as they finish, and **Stop and keep best** packages what has 
 measured so far. Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
+The sidebar groups runs by data file and target column, so every attempt at one prediction
+problem sits together. When several runs of one file held out the same rows, the run page says
+so: the best of their holdout scores is no longer an unbiased estimate.
+
+The chat panel on the right talks to Claude Code or Codex. Each run has its own conversation,
+saved in `runs/<id>/chat.json` and shown whenever that run is open; it works in this checkout,
+and asking for something different starts a new run beside the old one. The New run screen has a
+general conversation that is not saved and can work in any folder you pick. Claude Code runs in
+auto mode; Codex runs sandboxed to the folder without network access. Both use your own CLI login.
+
 On macOS, `npm run app` (inside `gui/`) installs a double-clickable `/Applications/MLAgent.app`.
 The app remembers this checkout; run it again after changing GUI code.
 Opened from Finder, the app takes its `PATH` from your login shell so the planners are found.
