@@ -81,10 +81,11 @@ The sidebar groups runs by data file and target column, so every attempt at one 
 problem sits together. When several runs of one file held out the same rows, the run page says
 so: the best of their holdout scores is no longer an unbiased estimate.
 
-The chat panel on the right talks to Claude Code or Codex. Each run has its own conversation,
-saved in `runs/<id>/chat.json` and shown whenever that run is open; it works in this checkout,
-and asking for something different starts a new run beside the old one. The New run screen has a
-general conversation that is not saved and can work in any folder you pick. Claude Code runs in
+The chat panel on the right talks to Claude Code or Codex, and every conversation belongs to a
+run. Opening a run shows its conversation, saved in `runs/<id>/chat.json`; the agent is told the
+run's setup and results with each message, and asking for something different starts a new run
+beside the old one. On the New run screen the conversation is about the run you are setting up,
+and it moves into that run when it starts. Agents work in this checkout. Claude Code runs in
 auto mode; Codex runs sandboxed to the folder without network access. Both use your own CLI login.
 
 On macOS, `npm run app` (inside `gui/`) installs a double-clickable `/Applications/MLAgent.app`.

@@ -11,7 +11,7 @@
   color-scheme: dark;
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: rgba(143, 154, 194, 0.28) transparent; }
 html, body { height: 100%; margin: 0; }
 body {
   display: grid; grid-template-columns: 256px minmax(0, 1fr) 400px;
@@ -236,15 +236,7 @@ button.row:hover .what code { text-decoration: underline; text-underline-offset:
 .chat select, .chat .btn:not(.primary) { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.12); color: var(--ink-fg); }
 .chat .btn:not(.primary):hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.3); }
 .btn.icon { padding: 7px 10px; line-height: 1.2; }
-.chat-folder {
-  display: flex; gap: 6px; align-items: baseline; min-width: 0; padding: 0 16px 14px;
-  font-size: 13px; color: var(--ink-dim); border-bottom: 1px solid var(--ink-rule);
-}
-.chat-folder code { color: var(--ink-fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.link { all: unset; color: #9fb4ff; cursor: pointer; white-space: nowrap; }
-.link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.link[hidden] { display: none; }
-.link:focus-visible { outline: 2px solid #9fb4ff; outline-offset: 2px; border-radius: 3px; }
+.chat-scope { padding: 0 16px 14px; font-size: 13px; color: var(--ink-dim); border-bottom: 1px solid var(--ink-rule); }
 .chat-log { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 18px 16px; display: flex; flex-direction: column; gap: 10px; }
 .chat-log > * { flex-shrink: 0; }
 .chat-empty { margin: auto 0; display: grid; gap: 8px; font-size: 14px; color: var(--ink-dim); }

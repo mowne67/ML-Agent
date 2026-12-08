@@ -128,6 +128,13 @@ ipcMain.handle('start-run', (_e, o) => {
   ];
 
   child = mlagent(args);
+  // The conversation held while setting this run up becomes the run's own.
+  const draft = threads.get('');
+  if (draft?.items.length) {
+    threads.delete('');
+    draft.dir = name;
+    threads.set(name, draft);
+  }
   let err = '';
   const send = (ev) => win && !win.isDestroyed() && win.webContents.send('run-event', ev);
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -148,6 +155,10 @@ ipcMain.handle('stop-run', () => { if (child) child.kill('SIGINT'); });
 
 // Two runs of one file with the same split settings hold out exactly the same rows.
 const splitOf = (c = {}) => [c.holdout, c.group_col, c.time_col, c.seed].join('|');
+// The table's size, holdout included: what a run without a recorded data file is known by.
+const shapeOf = (r) => ({
+  rows: (r.profile?.n_rows ?? 0) + (r.validation_protocol?.holdout_rows ?? 0), features: r.profile?.n_features ?? 0,
+});
 
 ipcMain.handle('list-runs', () => {
   if (!fs.existsSync(RUNS)) return [];
@@ -160,7 +171,7 @@ ipcMain.handle('list-runs', () => {
         return {
           dir: d.name, mtime: fs.statSync(file).mtimeMs, target: r.profile?.target,
           data: r.config?.data ?? null, winner: r.winner, holdout: r.holdout ?? null,
-          planner: r.planner, split: splitOf(r.config),
+          planner: r.planner, split: splitOf(r.config), ...shapeOf(r),
         };
       } catch {
         return null;
@@ -172,14 +183,15 @@ ipcMain.handle('list-runs', () => {
 
 ipcMain.handle('read-run', (_e, dir) => {
   const r = JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'run.json'), 'utf8'));
-  return { ...r, split: splitOf(r.config) };
+  return { ...r, split: splitOf(r.config), ...shapeOf(r) };
 });
 ipcMain.handle('open-report', (_e, dir) => shell.openPath(path.join(insideRuns(dir), 'report.md')));
 ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRuns(dir), 'run.json')));
 
 // ------------------------------------------------------------------ chat
-// Every run has its own conversation, saved beside it in runs/<id>/chat.json and always working
-// in the checkout. The one on the New run screen (thread '') works in any folder and is not saved.
+// Every chat belongs to a thread: a run, with its conversation saved beside it in
+// runs/<id>/chat.json. The run being set up on the New run screen is thread '': its conversation
+// lives in memory and moves into the run when it starts. Agents always work in the checkout.
 // One agent works at a time, run as its own CLI. The message goes in on stdin, so nothing typed
 // in the chat can become a command-line flag.
 const AGENTS = {
@@ -190,8 +202,6 @@ const AGENTS = {
 };
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 let chat = null;          // the agent process, while it works
-let chatCwd = null;       // the folder that process works in
-let chatFolder = null;    // the general chat's folder: ROOT at startup, changed only through the dialog
 const threads = new Map();   // run dir, or '' -> { dir, agent, sessions: { agent: session id }, items }
 
 function thread(dir) {
@@ -215,17 +225,19 @@ function saveThread(t) {
     JSON.stringify({ agent: t.agent, sessions: t.sessions, items: t.items }));
 }
 
-function chatContext(runPath) {
-  const lines = [`The user is talking to you from the chat panel of the MLAgent desktop app. You are working in ${chatCwd}.`];
-  if (chatCwd === ROOT) lines.push('That folder is the MLAgent checkout: the mlagent/ Python package, the gui/ desktop app, and finished runs in runs/<id>/ with run.json and report.md.');
-  if (runPath) {
-    lines.push(`This conversation belongs to the run in ${runPath}, which is on screen.`,
-      'A finished run is a record: do not edit its files. To try something different, start a new run with the mlagent CLI (README.md has the commands) and let it write to a new folder under runs/. The app lists it beside this one.');
-  }
-  return lines.join(' ');
+// `about` is the page's own account of the thread: the run's setup and results so far.
+function chatContext(runPath, about) {
+  const lines = [
+    `The user is talking to you from the chat panel of the MLAgent desktop app. You are working in ${ROOT}, the MLAgent checkout: the mlagent/ Python package, the gui/ desktop app, and finished runs in runs/<id>/ with run.json and report.md.`,
+    runPath
+      ? `This conversation is about one run, the one in ${runPath}. Unless the user says otherwise, "this run", "the model" and "the data" mean that run. A finished run is a record: do not edit its files. To try something different, start a new run with the mlagent CLI (README.md has the commands) and let it write to a new folder under runs/. The app lists it beside this one.`
+      : 'This conversation is about a run the user is setting up and has not started. It becomes that run\'s conversation when the run starts.',
+  ];
+  if (about) lines.push(`What the app shows for it right now:\n${about}`);
+  return lines.join('\n\n');
 }
 
-const short = (p) => (p && p.startsWith(chatCwd + path.sep) ? path.relative(chatCwd, p) : p);
+const short = (p) => (p && p.startsWith(ROOT + path.sep) ? path.relative(ROOT, p) : p);
 // Agents often wrap commands in a shell call or a `cd` into the folder they already run in.
 const command = (c) => String(c).replace(/^\/bin\/\w+ -lc /, '').replace(/^"([\s\S]*)"$|^'([\s\S]*)'$/, '$1$2')
   .replace(/^cd ("[^"]*"|'[^']*'|\S+) && /, '');
@@ -266,25 +278,16 @@ function fromCodex(e, emit, t) {
 
 ipcMain.handle('chat-load', (_e, dir) => {
   const t = thread(dir);
-  return { agent: t.agent, items: t.items, folder: t.dir ? ROOT : chatFolder };
-});
-
-ipcMain.handle('chat-pick-folder', async () => {
-  if (chat) throw new Error('Wait for the agent to finish, or stop it, before changing folders.');
-  const res = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: chatFolder });
-  if (res.canceled) return null;
-  chatFolder = res.filePaths[0];
-  return chatFolder;
+  return { agent: t.agent, items: t.items };
 });
 
 // Forgets the conversation: the transcript and the agents' sessions.
-ipcMain.handle('chat-new', (_e, dir, note) => {
+ipcMain.handle('chat-new', (_e, dir) => {
   if (chat) throw new Error('Wait for the agent to finish, or stop it, first.');
   const t = thread(dir);
   t.sessions = {};
-  t.items = note ? [{ kind: 'note', text: String(note) }] : [];
+  t.items = [];
   saveThread(t);
-  return t.items;
 });
 
 ipcMain.handle('chat-send', (_e, o) => {
@@ -292,8 +295,7 @@ ipcMain.handle('chat-send', (_e, o) => {
   if (!Object.hasOwn(AGENTS, o.agent)) throw new Error('unknown agent');
   const text = str(o.text, 'message');
   const t = thread(o.thread);
-  chatCwd = t.dir ? ROOT : chatFolder;
-  const context = chatContext(t.dir ? insideRuns(t.dir) : null);
+  const context = chatContext(t.dir ? insideRuns(t.dir) : null, typeof o.about === 'string' ? o.about.slice(0, 12000) : '');
   const resumed = t.sessions[o.agent];
   const [cmd, args] = AGENTS[o.agent](resumed, context);
   const send = (ev) => win && !win.isDestroyed() && win.webContents.send('chat-event', { thread: t.dir, ...ev });
@@ -324,7 +326,7 @@ ipcMain.handle('chat-send', (_e, o) => {
   emit({ kind: 'user', text });
   saveThread(t);
 
-  chat = spawn(cmd, args, { cwd: chatCwd, env: process.env });
+  chat = spawn(cmd, args, { cwd: ROOT, env: process.env });
   chat.stdin.on('error', () => { /* the process failed to start; 'error' below reports it */ });
   chat.stdin.end(o.agent === 'codex' ? `${context}\n\n${text}` : text);
   readline.createInterface({ input: chat.stdout }).on('line', (line) => {
@@ -345,7 +347,6 @@ app.whenReady().then(() => {
   ROOT = findRoot();
   if (!ROOT) return app.quit();
   RUNS = path.join(ROOT, 'runs');
-  chatFolder = ROOT;
   PYTHON = process.env.MLAGENT_PYTHON
     || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   win = new BrowserWindow({
