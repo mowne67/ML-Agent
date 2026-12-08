@@ -8,7 +8,7 @@ APP="${1:-/Applications}/MLAgent.app"
 rm -rf "$APP"
 cp -R node_modules/electron/dist/Electron.app "$APP"
 mkdir "$APP/Contents/Resources/app"
-cp index.html main.js preload.js renderer.js style.css "$APP/Contents/Resources/app/"
+cp -R index.html main.js preload.js renderer.js style.css icon.svg "$APP/Contents/Resources/app/"
 echo '{"name": "mlagent-gui", "productName": "MLAgent", "main": "main.js"}' > "$APP/Contents/Resources/app/package.json"
 cp icon.icns "$APP/Contents/Resources/electron.icns"
 for key in CFBundleName CFBundleDisplayName; do plutil -replace $key -string MLAgent "$APP/Contents/Info.plist"; done

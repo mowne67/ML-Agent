@@ -1,6 +1,8 @@
 // Electron main process. Owns the window and the one Python child; the renderer only
 // ever reaches the Python CLI through the handlers below.
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
+
+nativeTheme.themeSource = 'dark';   // the app is dark only, native dialogs and menus included
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -176,6 +178,7 @@ app.whenReady().then(() => {
     minWidth: 760,
     minHeight: 560,
     title: 'MLAgent',
+    backgroundColor: '#0d1330',   // matches --paper, so no white flash before the page paints
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

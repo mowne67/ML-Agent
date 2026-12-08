@@ -348,12 +348,14 @@ function renderVerdict(run) {
   const tie = tied.length
     ? `${tied.length === 1 ? 'One other candidate is' : `${tied.length} other candidates are`} within one fold deviation of it, so their order comes from tie-breakers, not a measured difference.`
     : 'The runner-up is more than one fold deviation behind.';
-  const hold = run.holdout
-    ? `<p>On the ${plural(run.holdout.rows, 'row')} the search never saw, it scored <b>${fmt(run.holdout.score)}</b>. That is the number to quote, because the cross-validated score is the best of several tries.</p>`
-    : '<p class="note">No rows were held out, so there is no unbiased score for this run.</p>';
-  return `<div class="verdict">
+  const quote = run.holdout
+    ? `<div class="quote"><span class="big">${fmt(run.holdout.score)}</span>
+        <span>${esc(metricName(m))} on the ${plural(run.holdout.rows, 'row')} the search never saw. Quote this one: the cross-validated score is the best of several tries.</span></div>`
+    : `<div class="quote"><span class="big">${fmt(show(w.score, m))}</span>
+        <span>Cross-validated ${esc(metricName(m))}. No rows were held out, so this run has no unbiased score.</span></div>`;
+  return `<section class="verdict">${quote}
     <p><code>${esc(w.label)}</code> won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>.</p>
-    ${hold}<p class="note">${tie}</p></div>`;
+    <p class="note">${tie}</p></section>`;
 }
 
 function renderKeptOut(prof) {
