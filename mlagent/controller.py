@@ -30,6 +30,7 @@ class RunConfig:
     patience: int = 3                  # consecutive non-improvements before stopping
     folds: int = 5
     seed: int = 0
+    holdout: float = 0.2               # fraction set aside before profiling; 0 disables
     allow: tuple[str, ...] = ()        # columns the user explicitly permits despite the gate
 
 
@@ -60,6 +61,10 @@ class Budget:
 def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
     out_dir = Path(out_dir)
     started_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    # 0. Set the holdout aside before anything looks at the data
+    full = df
+    df, hold = tools.split_holdout(full, cfg.target, cfg.holdout, seed=cfg.seed)
 
     # 1. Understand
     prof = tools.profile(df, cfg.target, seed=cfg.seed)
@@ -179,6 +184,7 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
             "seed": cfg.seed,
             "metric": metric,
             "higher_is_better": True,
+            "holdout_rows": 0 if hold is None else len(hold),
         },
         "experiments": experiments,
         "stop_reason": stop_reason,
@@ -204,8 +210,13 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
     run_record["importances"] = tools.explain(pipe, X, y, prof["task"], metric, seed=cfg.seed)
     run_record["importances"] = [r for r in run_record["importances"] if r["column"] in used]
 
-    fitted = tools.train(pipe, X, y)
-    schema = tools.make_schema(df, prof, metric)
+    if hold is not None:
+        raw = tools.score_holdout(pipe, X, y, hold, cfg.target, metric)
+        run_record["holdout"] = {"rows": len(hold), "score": round(_display(raw, metric), 6)}
+
+    # The holdout has done its one job; the packaged model learns from every row.
+    fitted = tools.train(pipe, full.drop(columns=[cfg.target]), full[cfg.target])
+    schema = tools.make_schema(full, prof, metric)
     run_record["artifacts"] = tools.package(fitted, schema, run_record, leaderboard, out_dir)
     (out_dir / "report.md").write_text(_report(run_record, leaderboard))
     run_record["artifacts"]["report.md"] = str(out_dir / "report.md")
@@ -258,6 +269,14 @@ def _noise_note(leaderboard: list[dict]) -> str:
     )
 
 
+def _holdout_note(run_record: dict) -> list[str]:
+    h = run_record.get("holdout")
+    if not h:
+        return []
+    return [f"Holdout ({h['rows']} rows, never seen by the search, scored once): "
+            f"**{h['score']:.6g}**.", ""]
+
+
 def _report(run_record: dict, leaderboard: list[dict]) -> str:
     prof = run_record["profile"]
     winner = run_record["winner"]
@@ -284,6 +303,7 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
         "",
         _noise_note(leaderboard),
         "",
+        *_holdout_note(run_record),
         "## Leaderboard",
         "",
         "| rank | model | score | std | fit s | ms/1k | features |",
@@ -313,7 +333,10 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
               for r in run_record.get("importances", [])]
 
     lines += ["", "## Limitations", "",
-              "- Scores are cross-validated on the training data only. There is no untouched holdout set.",
+              "- Leaderboard scores are cross-validated on the development rows. "
+              + ("The holdout score above is the unbiased estimate; the winner's CV score is "
+                 "optimistic because it was the best of several tries."
+                 if "holdout" in run_record else "There is no untouched holdout set (--holdout 0)."),
               "- Feature importance is permutation-based on a single 25% split and is unstable for correlated columns.",
               "- Leakage detection is a single-column screen; it cannot see leaks that require two columns together.",
               f"- Only {len(leaderboard)} candidate(s) produced a valid score out of "
