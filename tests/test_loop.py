@@ -137,6 +137,29 @@ def test_leaky_column_is_excluded_end_to_end():
         assert {"x1", "x2", "colour"} <= used
 
 
+def test_allow_stop_and_events_for_the_gui():
+    """An allowed column reaches the model, Stop keeps what was measured, and every
+    experiment is streamed as it lands."""
+    class StopAfterOne(FakePlanner):
+        def propose(self, prof, history):
+            if len(history) > 1:
+                raise KeyboardInterrupt
+            return super().propose(prof, history)
+
+    events = []
+    with tempfile.TemporaryDirectory() as tmp:
+        record = run(leaky_frame(), RunConfig(target="y", folds=3, allow=("outcome_note",)),
+                     StopAfterOne(), Path(tmp) / "r", on_event=events.append)
+        schema = json.loads(Path(record["artifacts"]["schema.json"]).read_text())
+
+    assert record["stop_reason"] == "stopped_by_user"
+    assert [e["status"] for e in record["experiments"]] == ["ok", "ok"]
+    assert "outcome_note" not in record["experiments"][0]["plan"]["drop_columns"]
+    assert {c["name"]: c["used"] for c in schema["columns"]}["outcome_note"]
+    assert record["profile"]["allowed"] == ["outcome_note"]
+    assert [e["event"] for e in events if e["event"] != "status"] == ["start", "experiment", "experiment"]
+
+
 def test_holdout_is_hidden_from_the_search_and_scored_once():
     df = leaky_frame()
     with tempfile.TemporaryDirectory() as tmp:
@@ -152,6 +175,54 @@ def test_holdout_is_hidden_from_the_search_and_scored_once():
                   Path(tmp) / "off")
         assert "holdout" not in off and off["profile"]["n_rows"] == 400
         assert "--holdout 0" in Path(off["artifacts"]["report.md"]).read_text()
+
+
+def patient_frame(patients=40, visits=10, seed=0):
+    """Pure noise per patient: features fingerprint the patient, the outcome is a coin
+    flip per patient. Any score above chance is the model recognising patients."""
+    rng = np.random.default_rng(seed)
+    pid = np.repeat(np.arange(patients), visits)
+    fingerprint = rng.normal(size=(patients, 4))[pid] + rng.normal(scale=0.05, size=(len(pid), 4))
+    df = pd.DataFrame(fingerprint, columns=["a", "b", "c", "d"])
+    return df.assign(pid=pid, day=rng.permutation(len(pid)), y=rng.integers(0, 2, patients)[pid])
+
+
+def test_group_col_exposes_a_per_patient_leak():
+    df = patient_frame()
+    cfg = dict(target="y", max_experiments=2, folds=3)
+    with tempfile.TemporaryDirectory() as tmp:
+        naive = run(df.drop(columns=["pid", "day"]), RunConfig(**cfg), FakePlanner(), Path(tmp) / "a")
+        grouped = run(df.drop(columns=["day"]), RunConfig(**cfg, group_col="pid"), FakePlanner(),
+                      Path(tmp) / "b")
+        schema = json.loads(Path(grouped["artifacts"]["schema.json"]).read_text())
+
+    assert naive["winner"]["score"] > 0.9, "random folds should be fooled by the planted leak"
+    assert grouped["winner"]["score"] < 0.75 and grouped["holdout"]["score"] < 0.75
+    assert grouped["validation_protocol"]["cv"] == "StratifiedGroupKFold by pid"
+    assert "pid" not in grouped["profile"]["columns"], "the group column is never a feature"
+    assert tools.validate_X(df.drop(columns=["y", "day"]).head(5), schema) == []
+
+    dev, hold = tools.split_holdout(df, "y", 0.2, group_col="pid")
+    assert not set(dev["pid"]) & set(hold["pid"]), "no patient on both sides of the holdout"
+
+    with pytest.raises(ValueError, match="need at least 3"):
+        run(df[df["pid"] < 3], RunConfig(**cfg, group_col="pid"), FakePlanner(), Path(tmp) / "c")
+
+
+def test_time_col_validates_forward_in_time():
+    df = patient_frame().drop(columns=["pid"])
+    dev, hold = tools.split_holdout(df, "y", 0.2, time_col="day")
+    assert dev["day"].max() < hold["day"].min(), "the holdout is the most recent rows"
+    assert dev["day"].is_monotonic_increasing
+
+    for train, test in tools._cv("classification", 3, 0, dev["y"], ordered=True):
+        assert train.max() < test.min(), "never train on the future"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        record = run(df, RunConfig(target="y", max_experiments=2, folds=3, time_col="day"),
+                     FakePlanner(), Path(tmp) / "t")
+    assert record["validation_protocol"]["cv"] == "TimeSeriesSplit on day"
+    assert "day" not in record["profile"]["columns"]
 
 
 if __name__ == "__main__":

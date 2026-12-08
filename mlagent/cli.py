@@ -3,6 +3,7 @@
     mlagent run data.csv --target y
     mlagent run demo:breast_cancer --target target
     mlagent predict runs/2026-01-01T00-00-00 new_rows.csv
+    mlagent profile data.csv --target y     (JSON, for the GUI's review step)
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import tools
-from .controller import RunConfig, run
+from .controller import RunConfig, prepare, run
 from .planner import ClaudePlanner, CodexPlanner, DEFAULT_EFFORT, DEFAULT_MODEL, FakePlanner, LLMPlanner
 
 
@@ -75,9 +76,24 @@ def main(argv: list[str] | None = None) -> int:
                    choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
                    help=f"planner reasoning effort (default {DEFAULT_EFFORT})")
     r.add_argument("--max-tokens", type=int, default=200_000, help="planner token budget")
+    r.add_argument("--group-col", default=None,
+                   help="rows sharing this value (e.g. a patient id) never split across train and test")
+    r.add_argument("--time-col", default=None,
+                   help="validate forward in time on this column; the holdout is the most recent rows")
     r.add_argument("--allow", nargs="*", default=[],
                    help="columns to keep despite the policy gate flagging them")
     r.add_argument("--out", default=None, help="run directory (default runs/<timestamp>)")
+    r.add_argument("--events", action="store_true",
+                   help="stream progress to stdout as JSON lines instead of the summary")
+
+    pr = sub.add_parser("profile", help="print what a run would see as JSON; lists columns without --target")
+    pr.add_argument("data")
+    pr.add_argument("--target", default=None)
+    pr.add_argument("--holdout", type=float, default=0.2)
+    pr.add_argument("--group-col", default=None)
+    pr.add_argument("--time-col", default=None)
+    pr.add_argument("--folds", type=int, default=5)
+    pr.add_argument("--seed", type=int, default=0)
 
     p = sub.add_parser("predict", help="score rows against a packaged run")
     p.add_argument("run_dir")
@@ -86,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     load_env()
-    return _run(args) if args.command == "run" else _predict(args)
+    return {"run": _run, "predict": _predict, "profile": _profile}[args.command](args)
 
 
 def make_planner(args):
@@ -114,10 +130,16 @@ def _run(args) -> int:
     cfg = RunConfig(
         target=args.target, metric=args.metric, budget_s=args.budget,
         max_experiments=args.max_experiments, patience=args.patience,
-        folds=args.folds, seed=args.seed, holdout=args.holdout, allow=tuple(args.allow),
-        max_tokens=args.max_tokens,
+        folds=args.folds, seed=args.seed, holdout=args.holdout,
+        group_col=args.group_col, time_col=args.time_col, allow=tuple(args.allow),
+        max_tokens=args.max_tokens, data=args.data,
     )
     planner = make_planner(args)
+    if args.events:
+        emit = lambda event: print(json.dumps(event, default=tools._jsonable), flush=True)
+        run(df, cfg, planner, out_dir, on_event=emit)
+        emit({"event": "done", "out_dir": str(out_dir)})
+        return 0
     record = run(df, cfg, planner, out_dir)
 
     winner = record["winner"]
@@ -138,10 +160,24 @@ def _run(args) -> int:
     return 0
 
 
+def _profile(args) -> int:
+    df = load_frame(args.data)
+    if args.target is None:
+        out = {"columns": [str(c) for c in df.columns], "n_rows": len(df)}
+    else:
+        cfg = RunConfig(target=args.target, holdout=args.holdout, folds=args.folds, seed=args.seed,
+                        group_col=args.group_col, time_col=args.time_col)
+        dev, hold, _, prof, *_ = prepare(df, cfg)
+        out = {"profile": prof, "dev_rows": len(dev), "holdout_rows": 0 if hold is None else len(hold)}
+    print(json.dumps(out, default=tools._jsonable))
+    return 0
+
+
 def _predict(args) -> int:
     run_dir = Path(args.run_dir)
     schema = json.loads((run_dir / "schema.json").read_text())
-    df = load_frame(args.data).drop(columns=[schema["target"]], errors="ignore")
+    df = load_frame(args.data).drop(columns=[schema["target"], *schema.get("split_columns", [])],
+                                    errors="ignore")
 
     for warning in tools.validate_X(df, schema):
         print(f"warning: {warning}", file=sys.stderr)

@@ -31,7 +31,10 @@ class RunConfig:
     folds: int = 5
     seed: int = 0
     holdout: float = 0.2               # fraction set aside before profiling; 0 disables
+    group_col: str | None = None       # rows sharing a value never straddle a split; not a feature
+    time_col: str | None = None        # splits go forward in time; not a feature
     allow: tuple[str, ...] = ()        # columns the user explicitly permits despite the gate
+    data: str | None = None            # where the rows came from; recorded, never read
 
 
 @dataclass
@@ -58,20 +61,45 @@ class Budget:
         return None
 
 
-def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
-    out_dir = Path(out_dir)
-    started_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
-
+def prepare(df: pd.DataFrame, cfg: RunConfig):
+    """Steps 0 and 1. Shared with `mlagent profile`, so a review before the run sees
+    exactly the rows and the flags the run will."""
     # 0. Set the holdout aside before anything looks at the data
-    full = df
-    df, hold = tools.split_holdout(full, cfg.target, cfg.holdout, seed=cfg.seed)
+    # Split columns decide where rows go, then leave: as features they would leak
+    # (a patient id) or be useless on new data (a timestamp the model never saw).
+    split_cols = [c for c in (cfg.group_col, cfg.time_col) if c]
+    df, hold = tools.split_holdout(df, cfg.target, cfg.holdout, seed=cfg.seed,
+                                   group_col=cfg.group_col, time_col=cfg.time_col)
+    groups = df[cfg.group_col].to_numpy() if cfg.group_col else None
+    ordered = cfg.time_col is not None
+    if groups is not None and df[cfg.group_col].nunique() < cfg.folds:
+        raise ValueError(f"group column {cfg.group_col!r} has {df[cfg.group_col].nunique()} groups "
+                         f"outside the holdout; need at least {cfg.folds} for {cfg.folds}-fold CV")
+    full = pd.concat([df, hold]).drop(columns=split_cols) if hold is not None else df.drop(columns=split_cols)
+    df = df.drop(columns=split_cols)
+    hold = None if hold is None else hold.drop(columns=split_cols)
 
     # 1. Understand
-    prof = tools.profile(df, cfg.target, seed=cfg.seed)
+    prof = tools.profile(df, cfg.target, seed=cfg.seed, groups=groups, ordered=ordered)
+    # the planner is told what it is being judged on
+    prof["metric"] = cfg.metric or tools.default_metric(prof["task"], df[cfg.target])
+    # A flagged column the user has looked at and allowed is a feature from here on.
+    # The baseline, the offline planner and the LLM's must_drop list all read `excluded`.
+    prof["allowed"] = sorted(set(cfg.allow) & set(prof["excluded"]))
+    prof["excluded"] = [c for c in prof["excluded"] if c not in prof["allowed"]]
+    return df, hold, full, prof, groups, ordered, split_cols
+
+
+def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None) -> dict:
+    """`on_event` receives plain dicts as the run progresses (the GUI streams them)."""
+    out_dir = Path(out_dir)
+    started_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    emit = on_event or (lambda event: None)
+
+    df, hold, full, prof, groups, ordered, split_cols = prepare(df, cfg)
     y = df[cfg.target]
     X = df.drop(columns=[cfg.target])
-    metric = cfg.metric or tools.default_metric(prof["task"], y)
-    prof["metric"] = metric      # the planner is told what it is being judged on
+    metric = prof["metric"]
 
     uses_tokens = hasattr(planner, "tokens")
     budget = Budget(cfg.budget_s, cfg.max_experiments, cfg.max_tokens if uses_tokens else 0)
@@ -82,6 +110,20 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
     stop_reason = "max_experiments"
 
     fingerprints: dict[str, int] = {}
+    emit({
+        "event": "start", "data": cfg.data, "profile": prof, "metric": metric,
+        "planner": getattr(planner, "name", type(planner).__name__),
+        "validation": {"cv": _cv_name(cfg, prof["task"]), "folds": cfg.folds,
+                       "holdout_rows": 0 if hold is None else len(hold)},
+        "limits": {"budget_s": budget.budget_s, "max_experiments": budget.max_experiments,
+                   "max_tokens": budget.max_tokens},
+    })
+
+    def record_and_emit(record: dict) -> None:
+        experiments.append(record)
+        emit({"event": "experiment", "record": record,
+              "budget": {"elapsed_s": round(budget.elapsed, 2), "experiments": budget.experiments,
+                         "tokens": budget.tokens}})
 
     def attempt(plan: ExperimentPlan, stage: str) -> dict:
         record = {
@@ -115,61 +157,71 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
             }
         fingerprints[fingerprint] = record["id"]
 
+        emit({"event": "status", "text": f"Cross-validating {record['label']}"})
         try:
-            record |= tools.evaluate(pipe, X, y, prof["task"], metric, seed=cfg.seed, folds=cfg.folds)
+            record |= tools.evaluate(pipe, X, y, prof["task"], metric, seed=cfg.seed, folds=cfg.folds,
+                                     groups=groups, ordered=ordered)
             record["status"] = "ok"
         except Exception as exc:  # a candidate that blows up is evidence, not a crash
             record |= {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         return record
 
-    # 2. Baseline, before anything clever
-    baseline = attempt(baseline_plan(prof), "baseline")
-    experiments.append(baseline)
-    budget.experiments += 1
-    if baseline["status"] == "ok":
-        best = baseline["score"]
-
-    # 3. Iterate
-    while True:
-        reason = budget.exhausted()
-        if reason:
-            stop_reason = reason
-            break
-        if since_improvement >= cfg.patience:
-            stop_reason = "no_improvement"
-            break
-
-        # The planner sees rejections and fit failures too, or it repeats them.
-        try:
-            plan = planner.propose(prof, experiments)
-        except Exception as exc:  # never lose a run to a planner outage
-            stop_reason = f"planner_error: {type(exc).__name__}: {exc}"
-            break
-        finally:
-            budget.tokens = getattr(planner, "tokens", 0)
-
-        if plan is None:
-            stop_reason = "planner_exhausted"
-            break
-
-        record = attempt(plan, "iterate")
-        experiments.append(record)
-
-        if record["status"] == "rejected":
-            rejections_in_a_row += 1
-            if rejections_in_a_row >= MAX_CONSECUTIVE_REJECTIONS:
-                stop_reason = "consecutive_rejections"
-                break
-            continue
-
-        rejections_in_a_row = 0
+    try:
+        # 2. Baseline, before anything clever
+        baseline = attempt(baseline_plan(prof), "baseline")
         budget.experiments += 1
-        if record["status"] == "ok" and record["score"] > best:
-            best, since_improvement = record["score"], 0
-        else:
-            since_improvement += 1
+        record_and_emit(baseline)
+        if baseline["status"] == "ok":
+            best = baseline["score"]
+
+        # 3. Iterate
+        while True:
+            reason = budget.exhausted()
+            if reason:
+                stop_reason = reason
+                break
+            if since_improvement >= cfg.patience:
+                stop_reason = "no_improvement"
+                break
+
+            # The planner sees rejections and fit failures too, or it repeats them.
+            emit({"event": "status", "text": "Waiting for the planner"})
+            try:
+                plan = planner.propose(prof, experiments)
+            except Exception as exc:  # never lose a run to a planner outage
+                stop_reason = f"planner_error: {type(exc).__name__}: {exc}"
+                break
+            finally:
+                budget.tokens = getattr(planner, "tokens", 0)
+
+            if plan is None:
+                stop_reason = "planner_exhausted"
+                break
+
+            record = attempt(plan, "iterate")
+            if record["status"] != "rejected":
+                budget.experiments += 1
+            record_and_emit(record)
+
+            if record["status"] == "rejected":
+                rejections_in_a_row += 1
+                if rejections_in_a_row >= MAX_CONSECUTIVE_REJECTIONS:
+                    stop_reason = "consecutive_rejections"
+                    break
+                continue
+
+            rejections_in_a_row = 0
+            if record["status"] == "ok" and record["score"] > best:
+                best, since_improvement = record["score"], 0
+            else:
+                since_improvement += 1
+    except KeyboardInterrupt:
+        # Ctrl-C, or Stop in the GUI. The experiment in flight is lost; the ones
+        # already measured are packaged as usual.
+        stop_reason = "stopped_by_user"
 
     # 4. Stop and package
+    emit({"event": "status", "text": "Refitting the winner and scoring the holdout"})
     leaderboard = _leaderboard(experiments, metric)
     run_record = {
         "started_utc": started_utc,
@@ -178,9 +230,9 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
         "planner": getattr(planner, "name", type(planner).__name__),
         "profile": prof,
         "validation_protocol": {
-            "cv": f"{'Stratified' if prof['task'] == 'classification' else ''}KFold",
+            "cv": _cv_name(cfg, prof["task"]),
             "folds": cfg.folds,
-            "shuffle": True,
+            "shuffle": not ordered,
             "seed": cfg.seed,
             "metric": metric,
             "higher_is_better": True,
@@ -207,7 +259,8 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
     # Columns the winner dropped were never seen by the model; reporting an importance
     # for them is noise that reads like a finding.
     used = [c for c in X.columns if c not in set(winning_plan.drop_columns)]
-    run_record["importances"] = tools.explain(pipe, X, y, prof["task"], metric, seed=cfg.seed)
+    run_record["importances"] = tools.explain(pipe, X, y, prof["task"], metric, seed=cfg.seed,
+                                              groups=groups, ordered=ordered)
     run_record["importances"] = [r for r in run_record["importances"] if r["column"] in used]
 
     if hold is not None:
@@ -217,11 +270,21 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path) -> dict:
     # The holdout has done its one job; the packaged model learns from every row.
     fitted = tools.train(pipe, full.drop(columns=[cfg.target]), full[cfg.target])
     schema = tools.make_schema(full, prof, metric)
+    schema["split_columns"] = split_cols      # accepted but ignored at predict time
     run_record["artifacts"] = tools.package(fitted, schema, run_record, leaderboard, out_dir)
     (out_dir / "report.md").write_text(_report(run_record, leaderboard))
     run_record["artifacts"]["report.md"] = str(out_dir / "report.md")
     run_record["out_dir"] = str(out_dir)
     return run_record
+
+
+def _cv_name(cfg: RunConfig, task: str) -> str:
+    strat = "Stratified" if task == "classification" else ""
+    if cfg.time_col:
+        return f"TimeSeriesSplit on {cfg.time_col}"
+    if cfg.group_col:
+        return f"{strat}GroupKFold by {cfg.group_col}"
+    return f"{strat}KFold"
 
 
 def _display(score: float, metric: str) -> float:
@@ -259,7 +322,8 @@ def _noise_note(leaderboard: list[dict]) -> str:
     the fold-to-fold spread mean something.
     """
     winner = leaderboard[0]
-    tied = [r for r in leaderboard[1:] if winner["score"] - r["score"] <= winner["score_std"]]
+    # Display scores flip sign for error metrics, so the gap is measured without direction.
+    tied = [r for r in leaderboard[1:] if abs(winner["score"] - r["score"]) <= winner["score_std"]]
     if not tied:
         return "The runner-up is more than one fold-standard-deviation behind."
     return (
@@ -327,6 +391,9 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
             lines.append(f"- `{c}` — {why}")
     else:
         lines.append("- none")
+    if prof.get("allowed"):
+        lines += ["", "## Flagged columns the user allowed", ""]
+        lines += [f"- `{c}`" for c in prof["allowed"]]
 
     lines += ["", "## Top feature importances", ""]
     lines += [f"- `{r['column']}` — {r['importance']:.6g} (±{r['std']:.3g})"
