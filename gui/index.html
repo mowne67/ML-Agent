@@ -24,12 +24,11 @@
       <button class="btn" data-action="chat-new">Clear chat</button>
       <button class="btn icon" data-action="chat-toggle" aria-label="Hide chat" title="Hide chat">&#x2715;</button>
     </header>
-    <p class="chat-folder"><span id="chat-scope"></span> <code id="chat-folder"></code>
-      <button class="link" id="chat-change" data-action="chat-folder">Change</button></p>
+    <p class="chat-scope" id="chat-scope"></p>
     <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
     <form id="chat-form" class="composer">
       <textarea id="chat-input" rows="3" aria-label="Message"
-                placeholder="Ask about a run, or describe a change to make"></textarea>
+                placeholder="Ask about this run"></textarea>
       <div class="composer-row">
         <span id="chat-note"></span>
         <button class="btn primary" id="chat-send" type="submit">Send</button>

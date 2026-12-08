@@ -8,6 +8,8 @@ const runList = document.getElementById('runs');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const basename = (p) => (p ? (p.startsWith('demo:') ? `${p.slice(5)} sample` : p.split(/[\\/]/).pop()) : 'an unrecorded file');
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+// Runs from before the data file was recorded are named by the table's size.
+const tableName = (r) => (r.data ? basename(r.data) : r.rows ? `a table of ${plural(r.rows, 'row')}` : 'an unrecorded file');
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 const kaggleRef = (data) => data.slice(7).split('/').slice(0, 2).join('/');   // kaggle:owner/dataset/file -> owner/dataset
 
@@ -137,7 +139,8 @@ function fromRecord(r, dir) {
     limits: { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments, max_tokens: r.planner_tokens ? r.config.max_tokens : 0 },
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: r.winner?.id ?? null, stopReason: r.stop_reason,
-    holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null, split: r.split,
+    holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
+    split: r.split, rows: r.rows, features: r.features,
   };
 }
 
@@ -266,7 +269,7 @@ function renderRun(run) {
   const prof = run.profile;
   const head = `<header class="head">
     <div>
-      <h1>Predicting <code>${esc(run.target)}</code> from ${esc(basename(run.data))}</h1>
+      <h1>Predicting <code>${esc(run.target)}</code> from ${esc(tableName(run))}</h1>
       ${prof ? `<p class="dim">${plural(prof.n_rows, 'row')} in the search, ${run.validation.holdout_rows.toLocaleString()} held out.
         ${esc(run.validation.cv)}, ${run.validation.folds} folds, scored by ${esc(metricName(run.metric))}. Planned by ${esc(plannerName(run.planner))}.</p>` : ''}
     </div>
@@ -413,9 +416,17 @@ function renderImportances(run) {
 // A project is one prediction problem: a data file and the column to predict. Nothing stores it;
 // runs that share both are listed together, newest project first.
 // ponytail: the key is the path as recorded, so one file reached by two spellings makes two projects.
-const projectKey = (r) => `${r.data ?? ''}\n${r.target ?? ''}`;
+// Runs from before the data file was recorded are told apart by the table's size instead.
+const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
 const PLANNER_SHORT = { fake: 'Offline', claude: 'Claude Code', codex: 'Codex', openai: 'OpenAI' };
+const MODEL_NAMES = { hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge regression', linear_svc: 'Linear SVM' };
+// A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
+const modelName = (label) => MODEL_NAMES[String(label).split('(')[0]] ?? label;
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+// Short enough for the sidebar: the time for a run from today, the date for an older one.
+const whenShort = (ms) => (new Date(ms).toDateString() === new Date().toDateString()
+  ? new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  : new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
 
 function renderRuns() {
   const rows = state.runs.filter((r) => r.dir !== state.live?.dir);
@@ -429,18 +440,20 @@ function renderRuns() {
       const planner = PLANNER_SHORT[String(r.planner ?? '').split(':')[0]] ?? '';
       if (r === state.live) {
         return `<li class="live"><button data-action="open-live" ${onScreen === r ? 'aria-current="true"' : ''}>
-          <span class="t">Latest</span><span class="s">${esc(planner)}</span>
-          <span class="v">${r.running ? 'running' : r.error ? 'failed' : ''}</span></button></li>`;
+          <span class="t">${r.running ? 'Searching' : r.error ? 'Failed' : 'Finishing'}</span>
+          <span class="s">${esc(['Now', planner].filter(Boolean).join(' · '))}</span>
+          <span class="v">${r.running ? `${r.experiments.length} tried` : ''}</span></button></li>`;
       }
       const score = r.winner ? `${fmt(r.holdout ? r.holdout.score : r.winner.score)}` : 'no model';
       const current = onScreen?.dir === r.dir && onScreen !== state.live;
       return `<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
-        title="${esc(r.dir)}${r.holdout ? ', holdout score' : r.winner ? ', cross-validated score' : ''}">
-        <span class="t">${esc(when(r.mtime))}</span><span class="s">${esc(planner)}</span>
-        <span class="v">${esc(score)}</span></button></li>`;
+        title="${esc(`${when(r.mtime)}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score` : 'No candidate produced a score'}`)}">
+        <span class="t">${esc(r.winner ? modelName(r.winner.model) : 'No model')}</span>
+        <span class="s">${esc([whenShort(r.mtime), planner].filter(Boolean).join(' · '))}</span>
+        <span class="v">${esc(r.winner ? score : '')}</span></button></li>`;
     });
     const p = runs[0];
-    return `<li><h3 class="project" title="${esc(p.data ?? '')}"><code>${esc(p.target ?? '?')}</code> from ${esc(basename(p.data))}</h3>
+    return `<li><h3 class="project" title="${esc(p.data ?? 'These runs did not record their data file')}"><code>${esc(p.target ?? '?')}</code> from ${esc(tableName(p))}</h3>
       <ul class="runs">${items.join('')}</ul></li>`;
   }).join('') || '<li class="runs-empty">Finished runs appear here.</li>';
 }
@@ -523,6 +536,7 @@ const actions = {
         ...runOptions(), planner: f.planner, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
       });
       state.live = { dir, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
+      if (chat.working === '') chat.working = dir;   // the set-up conversation is now this run's
       state.run = state.live;
       state.view = 'run';
       state.expanded.clear();
@@ -628,16 +642,17 @@ setInterval(() => {
 }, 1000);
 
 // ------------------------------------------------------------------ chat
-// Each run has its own conversation, and the panel shows the one for the run on screen. The New
-// run screen has a general one. The main process holds every transcript; this is a view of one.
+// Every chat belongs to a thread. A run has its own conversation, and the panel shows the one for
+// the run on screen. On the New run screen it is the conversation about the run being set up,
+// which moves into the run when it starts. The main process holds every transcript; this is a view of one.
 // The panel's markup lives in index.html, so a half-typed message survives every re-render.
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 const AGENT_NOTES = {
   claude: 'Claude Code runs in auto mode: it edits files and runs the commands it judges safe.',
-  codex: 'Codex runs sandboxed: it edits files and runs commands inside this folder, without network access.',
+  codex: 'Codex runs sandboxed: it edits files and runs commands inside the MLAgent folder, without network access.',
 };
-// thread: the run folder whose conversation is shown, '' for the general one.
+// thread: the run folder whose conversation is shown, '' for the run being set up.
 // working: the thread the agent is busy in, null while it is idle.
 const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false };
 const chatLog = document.getElementById('chat-log');
@@ -668,13 +683,45 @@ function renderChat() {
   chatLog.innerHTML = items.join('') || (chat.thread
     ? `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about this run. “Why did this model win?” works.</p>
         <p>This conversation is saved with the run. Asking for something different starts a new run beside it.</p></li>`
-    : `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about your data, or describe a change to make in this folder.</p>
-        <p>This conversation is not saved. Each run keeps its own: open a run to see it.</p></li>`);
+    : `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about the run you are setting up: which column to predict, or how to split the rows.</p>
+        <p>This conversation moves into the run when you start it.</p></li>`);
   chatLog.scrollTop = chatLog.scrollHeight;
   chatSend.textContent = here ? 'Stop' : 'Send';
   chatSend.classList.toggle('primary', !here);
   chatSend.disabled = chat.stopping || elsewhere;
   document.getElementById('chat-note').textContent = AGENT_NOTES[chat.agent];
+  document.getElementById('chat-scope').textContent = chat.thread ? 'About this run' : 'About the run you are setting up';
+}
+
+// What the agent is told about the thread with every message: the setup, and the results so far.
+function threadContext() {
+  const r = state.view === 'run' ? state.run : null;
+  if (!r) {
+    const f = state.form;
+    if (!f.data) return 'No table has been chosen yet.';
+    return [`Table: ${f.data} (${plural(f.nRows, 'row')}; columns: ${f.columns.join(', ')}).`,
+      `Column to predict: ${f.target || 'not chosen'}. Holdout: ${f.holdout}% of rows.`,
+      f.use === 'groups' ? `Rows are grouped by ${f.groupCol}; the model must work on unseen groups.` : '',
+      f.use === 'time' ? `Rows are ordered by ${f.timeCol}; the model must predict the future.` : '',
+      f.review ? `The gate will keep these columns out of training: ${f.review.profile.excluded.join(', ') || 'none'}.` : '',
+    ].filter(Boolean).join('\n');
+  }
+  const lines = [`Predicting ${r.target} from ${r.data ?? tableName(r)}.`];
+  if (!r.profile) return [...lines, `The run has just started: ${r.status}.`].join('\n');
+  const m = r.metric;
+  lines.push(`${r.profile.task}; ${plural(r.profile.n_rows, 'row')} in the search, ${r.validation.holdout_rows} held out. ${r.validation.cv}, ${r.validation.folds} folds, scored by ${metricName(m)}. Planned by ${plannerName(r.planner)}.`,
+    `Kept out of training: ${r.profile.excluded.join(', ') || 'no columns'}.`,
+    r.running ? `The run is still in progress: ${r.status || 'working'}.` : r.error ? r.error : stopSentence(r.stopReason),
+    'Experiments so far:');
+  // ponytail: the first 60 experiments; run.json has the rest once the run finishes.
+  for (const e of r.experiments.slice(0, 60)) {
+    const result = e.status === 'ok' ? `${fmt(show(e.score, m))} ±${fmt(e.score_std)}`
+      : e.status === 'rejected' ? `rejected by the gate: ${e.rejection_reasons[0]}` : `failed to fit: ${e.error}`;
+    lines.push(`${e.id}. ${e.label}${e.stage === 'baseline' ? ' (baseline)' : ''}: ${result}${e.id === r.winnerId ? ' (winner)' : ''}`);
+  }
+  if (r.holdout) lines.push(`The winner scored ${fmt(r.holdout.score)} on the ${plural(r.holdout.rows, 'row')} held out. That is the score to quote.`);
+  else if (!r.running && r.winnerId != null) lines.push('No rows were held out, so there is no unbiased score.');
+  return lines.join('\n');
 }
 
 // Show the conversation that belongs to what is on screen. Called on every render.
@@ -687,11 +734,6 @@ async function syncChat() {
   if (thread !== chat.thread) return;   // the user moved on while this loaded
   chat.items = saved.items;
   if (saved.agent) chatAgent.value = chat.agent = saved.agent;
-  document.getElementById('chat-scope').textContent = thread ? 'About this run, in' : 'General, in';
-  document.getElementById('chat-change').hidden = !!thread;
-  const folder = document.getElementById('chat-folder');
-  folder.title = saved.folder;
-  folder.textContent = basename(saved.folder);
   renderChat();
 }
 
@@ -702,7 +744,7 @@ async function sendChat() {
   chatInput.value = '';
   renderChat();
   try {
-    await api.chatSend({ agent: chat.agent, text, thread: chat.thread });
+    await api.chatSend({ agent: chat.agent, text, thread: chat.thread, about: threadContext() });
   } catch (err) {
     chat.working = null;
     chatInput.value = text;
@@ -711,30 +753,18 @@ async function sendChat() {
   }
 }
 
-async function newChat(note) {
-  chat.items = await api.chatNew(chat.thread, note);
-  renderChat();
-  chatInput.focus();
-}
-
 Object.assign(actions, {
   'chat-new'() {
     if (chat.working !== null || !chat.items.length) return;
     if (chat.thread && !confirm('Clear the conversation saved with this run?')) return;
-    newChat();
+    api.chatNew(chat.thread);
+    chat.items = [];
+    renderChat();
+    chatInput.focus();
   },
   'chat-toggle'() {
     document.body.classList.toggle('chat-hidden');
     if (!document.body.classList.contains('chat-hidden')) chatInput.focus();
-  },
-  async 'chat-folder'() {
-    try {
-      const folder = await api.chatPickFolder();
-      if (!folder) return;
-      await api.chatNew('', `Now working in ${folder}.`);
-      chat.thread = null;   // load the general conversation again, now with its new folder
-      syncChat();
-    } catch (err) { chat.items.push({ kind: 'error', text: errText(err) }); renderChat(); }
   },
 });
 
