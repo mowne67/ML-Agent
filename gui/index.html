@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:">
+  <title>MLAgent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">MLAgent</div>
+    <button class="btn primary wide" data-action="new">New run</button>
+    <h2 class="side-title">Runs</h2>
+    <ul id="runs" class="runs" aria-label="Runs"></ul>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -48,6 +48,23 @@ estimate in the report. The packaged predictor is then refit on every row.
 Each run writes a predictor, schema, leaderboard, run record, and Markdown report to
 `runs/<timestamp>/` by default.
 
+## Desktop app
+
+```bash
+uv sync
+cd gui && npm install && npm start
+```
+
+The app runs the same CLI. Before any training it shows which columns the gate will
+drop and asks whether each one is known at prediction time. While a run is in progress,
+experiments appear as they finish, and **Stop and keep best** packages what has been
+measured so far. Select an experiment to compare it with the leader fold by fold.
+Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
+
+On macOS, `npm run app` (inside `gui/`) installs a double-clickable `/Applications/MLAgent.app`.
+The app remembers this checkout; run it again after changing GUI code.
+Opened from Finder, the app takes its `PATH` from your login shell so the planners are found.
+
 ## Predict
 
 ```bash
