@@ -41,6 +41,10 @@ The model receives column names, summary statistics, and previous experiment res
 It does not receive dataset rows. Both CLI planners run in an empty temporary
 directory; Claude's tools are disabled and Codex uses its read-only sandbox.
 
+Before profiling, 20% of rows are set aside (`--holdout`, `0` disables). The search
+never sees them; the winner is scored on them once, and that score is the honest
+estimate in the report. The packaged predictor is then refit on every row.
+
 Each run writes a predictor, schema, leaderboard, run record, and Markdown report to
 `runs/<timestamp>/` by default.
 

@@ -65,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--patience", type=int, default=3)
     r.add_argument("--folds", type=int, default=5)
     r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--holdout", type=float, default=0.2,
+                   help="fraction of rows the search never sees, scored once at the end (0 disables)")
     r.add_argument("--planner", choices=("llm", "codex", "claude", "fake"), default="llm",
                    help="use the OpenAI API, a logged-in agent CLI, or the offline sequence")
     r.add_argument("--model", default=None,
@@ -112,7 +114,7 @@ def _run(args) -> int:
     cfg = RunConfig(
         target=args.target, metric=args.metric, budget_s=args.budget,
         max_experiments=args.max_experiments, patience=args.patience,
-        folds=args.folds, seed=args.seed, allow=tuple(args.allow),
+        folds=args.folds, seed=args.seed, holdout=args.holdout, allow=tuple(args.allow),
         max_tokens=args.max_tokens,
     )
     planner = make_planner(args)
@@ -125,7 +127,8 @@ def _run(args) -> int:
           + (f", {record['planner_tokens']} planner tokens" if record["planner_tokens"] else ""))
     if record["profile"]["excluded"]:
         print(f"excluded before training: {', '.join(record['profile']['excluded'])}")
-    print(f"\nwinner: {winner['model']}  score={winner['score']:.6g} (±{winner['score_std']:.4g})")
+    print(f"\nwinner: {winner['model']}  cv={winner['score']:.6g} (±{winner['score_std']:.4g})"
+          + (f"  holdout={record['holdout']['score']:.6g}" if "holdout" in record else ""))
     for row in record["experiments"]:
         if row["status"] == "rejected":
             print(f"rejected {row['label']}: {row['rejection_reasons'][0]}")

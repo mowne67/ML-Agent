@@ -137,6 +137,23 @@ def test_leaky_column_is_excluded_end_to_end():
         assert {"x1", "x2", "colour"} <= used
 
 
+def test_holdout_is_hidden_from_the_search_and_scored_once():
+    df = leaky_frame()
+    with tempfile.TemporaryDirectory() as tmp:
+        record = run(df, RunConfig(target="y", max_experiments=2, folds=3), FakePlanner(), Path(tmp) / "r")
+        report = Path(record["artifacts"]["report.md"]).read_text()
+
+        assert record["holdout"]["rows"] == 80
+        assert record["profile"]["n_rows"] == 320, "the profile and search must never see holdout rows"
+        assert record["profile"]["class_balance"] and record["holdout"]["score"] > 0.8
+        assert "Holdout (80 rows" in report
+
+        off = run(df, RunConfig(target="y", max_experiments=2, folds=3, holdout=0), FakePlanner(),
+                  Path(tmp) / "off")
+        assert "holdout" not in off and off["profile"]["n_rows"] == 400
+        assert "--holdout 0" in Path(off["artifacts"]["report.md"]).read_text()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
 

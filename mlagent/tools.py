@@ -27,6 +27,7 @@ from sklearn.ensemble import (
 )
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
+from sklearn.metrics import get_scorer
 from sklearn.linear_model import LogisticRegression, Ridge, RidgeClassifier
 from sklearn.model_selection import (
     KFold,
@@ -74,15 +75,38 @@ def default_metric(task: str, y: pd.Series) -> str:
 # ------------------------------------------------------------------------ profile
 
 
-def profile(df: pd.DataFrame, target: str, seed: int = 0) -> dict:
-    """Schema, missingness, cardinality, imbalance and leakage candidates."""
+def check_target(df: pd.DataFrame, target: str) -> None:
     if target not in df.columns:
         raise ValueError(f"target column {target!r} not in data (columns: {list(df.columns)})")
+    if df[target].isna().any():
+        raise ValueError(f"target column {target!r} has {int(df[target].isna().sum())} missing values")
 
+
+def split_holdout(df: pd.DataFrame, target: str, frac: float, seed: int = 0):
+    """Set rows aside before anything looks at the data. Returns (dev, holdout or None).
+
+    Profiling, the leakage scan, the planner and the search all see only `dev`, so the
+    holdout score is the one number nothing in the run was tuned against.
+    """
+    check_target(df, target)
+    if not frac:
+        return df, None
+    stratify = df[target] if infer_task(df[target]) == "classification" else None
+    dev, hold = train_test_split(df, test_size=frac, random_state=seed, stratify=stratify)
+    return dev, hold
+
+
+def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str) -> float:
+    """Fit on the dev rows, score once on the holdout. Raw scorer value (higher is better)."""
+    fitted = clone(pipe).fit(X, y)
+    return float(get_scorer(metric)(fitted, hold.drop(columns=[target]), hold[target]))
+
+
+def profile(df: pd.DataFrame, target: str, seed: int = 0) -> dict:
+    """Schema, missingness, cardinality, imbalance and leakage candidates."""
+    check_target(df, target)
     y = df[target]
     X = df.drop(columns=[target])
-    if y.isna().any():
-        raise ValueError(f"target column {target!r} has {int(y.isna().sum())} missing values")
 
     task = infer_task(y)
     columns = {
