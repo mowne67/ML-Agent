@@ -134,6 +134,7 @@ ipcMain.handle('start-run', (_e, o) => {
   child.on('error', (e) => { err = `could not start ${PYTHON}: ${e.message}`; });
   child.on('close', (code) => {
     child = null;
+    if (threads.has(name)) saveThread(threads.get(name));   // a chat held while the run had no folder yet
     send({ event: 'exit', code, message: code ? lastLine(err) : null, dir: name });
   });
   return { dir: name };
@@ -141,6 +142,9 @@ ipcMain.handle('start-run', (_e, o) => {
 
 // SIGINT becomes KeyboardInterrupt in Python, which the controller turns into "stop and keep best".
 ipcMain.handle('stop-run', () => { if (child) child.kill('SIGINT'); });
+
+// Two runs of one file with the same split settings hold out exactly the same rows.
+const splitOf = (c = {}) => [c.holdout, c.group_col, c.time_col, c.seed].join('|');
 
 ipcMain.handle('list-runs', () => {
   if (!fs.existsSync(RUNS)) return [];
@@ -153,6 +157,7 @@ ipcMain.handle('list-runs', () => {
         return {
           dir: d.name, mtime: fs.statSync(file).mtimeMs, target: r.profile?.target,
           data: r.config?.data ?? null, winner: r.winner, holdout: r.holdout ?? null,
+          planner: r.planner, split: splitOf(r.config),
         };
       } catch {
         return null;
@@ -162,20 +167,188 @@ ipcMain.handle('list-runs', () => {
     .sort((a, b) => b.mtime - a.mtime);
 });
 
-ipcMain.handle('read-run', (_e, dir) => JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'run.json'), 'utf8')));
+ipcMain.handle('read-run', (_e, dir) => {
+  const r = JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'run.json'), 'utf8'));
+  return { ...r, split: splitOf(r.config) };
+});
 ipcMain.handle('open-report', (_e, dir) => shell.openPath(path.join(insideRuns(dir), 'report.md')));
 ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRuns(dir), 'run.json')));
+
+// ------------------------------------------------------------------ chat
+// Every run has its own conversation, saved beside it in runs/<id>/chat.json and always working
+// in the checkout. The one on the New run screen (thread '') works in any folder and is not saved.
+// One agent works at a time, run as its own CLI. The message goes in on stdin, so nothing typed
+// in the chat can become a command-line flag.
+const AGENTS = {
+  claude: (session, context) => ['claude', ['-p', '--output-format', 'stream-json', '--verbose',
+    '--permission-mode', 'auto', '--append-system-prompt', context, ...(session ? ['--resume', session] : [])]],
+  codex: (session) => ['codex', ['exec', ...(session ? ['resume'] : []), '--json', '--skip-git-repo-check',
+    '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"', ...(session ? [session] : []), '-']],
+};
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
+let chat = null;          // the agent process, while it works
+let chatCwd = null;       // the folder that process works in
+let chatFolder = null;    // the general chat's folder: ROOT at startup, changed only through the dialog
+const threads = new Map();   // run dir, or '' -> { dir, agent, sessions: { agent: session id }, items }
+
+function thread(dir) {
+  dir = dir ? String(dir) : '';
+  if (threads.has(dir)) return threads.get(dir);
+  const file = dir && path.join(insideRuns(dir), 'chat.json');
+  let saved = {};
+  if (file) try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* no conversation yet */ }
+  const t = {
+    dir, agent: Object.hasOwn(AGENTS, saved.agent) ? saved.agent : null,
+    sessions: { ...saved.sessions }, items: Array.isArray(saved.items) ? saved.items : [],
+  };
+  threads.set(dir, t);
+  return t;
+}
+
+function saveThread(t) {
+  // A run in progress has no folder until it finishes; its chat is written when the run closes.
+  if (!t.dir || !fs.existsSync(insideRuns(t.dir))) return;
+  fs.writeFileSync(path.join(insideRuns(t.dir), 'chat.json'),
+    JSON.stringify({ agent: t.agent, sessions: t.sessions, items: t.items }));
+}
+
+function chatContext(runPath) {
+  const lines = [`The user is talking to you from the chat panel of the MLAgent desktop app. You are working in ${chatCwd}.`];
+  if (chatCwd === ROOT) lines.push('That folder is the MLAgent checkout: the mlagent/ Python package, the gui/ desktop app, and finished runs in runs/<id>/ with run.json and report.md.');
+  if (runPath) {
+    lines.push(`This conversation belongs to the run in ${runPath}, which is on screen.`,
+      'A finished run is a record: do not edit its files. To try something different, start a new run with the mlagent CLI (README.md has the commands) and let it write to a new folder under runs/. The app lists it beside this one.');
+  }
+  return lines.join(' ');
+}
+
+const short = (p) => (p && p.startsWith(chatCwd + path.sep) ? path.relative(chatCwd, p) : p);
+// Agents often wrap commands in a shell call or a `cd` into the folder they already run in.
+const command = (c) => String(c).replace(/^\/bin\/\w+ -lc /, '').replace(/^"([\s\S]*)"$|^'([\s\S]*)'$/, '$1$2')
+  .replace(/^cd ("[^"]*"|'[^']*'|\S+) && /, '');
+
+function claudeTool(name, i = {}) {
+  if (name === 'Bash') return `Ran ${command(i.command)}`;
+  if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return `Edited ${short(i.file_path || i.notebook_path)}`;
+  if (name === 'Read') return `Read ${short(i.file_path)}`;
+  if (name === 'Grep' || name === 'Glob') return `Searched for ${i.pattern}`;
+  return `Used ${name}`;
+}
+
+// Both CLIs stream JSON lines; the panel only needs text, one-line tool notes and errors.
+function fromClaude(e, emit, t) {
+  if (e.type === 'system' && e.subtype === 'init') t.sessions.claude = e.session_id;
+  else if (e.type === 'assistant') {
+    for (const c of e.message.content) {
+      if (c.type === 'text' && c.text.trim()) emit({ kind: 'text', text: c.text });
+      else if (c.type === 'tool_use') emit({ kind: 'tool', text: claudeTool(c.name, c.input) });
+    }
+  } else if (e.type === 'result' && e.is_error) emit({ kind: 'error', text: e.result || e.subtype });
+}
+
+function fromCodex(e, emit, t) {
+  const it = e.item || {};
+  if (e.type === 'thread.started') t.sessions.codex = e.thread_id;
+  else if (e.type === 'turn.failed') emit({ kind: 'error', text: e.error?.message || 'The turn failed.' });
+  else if (e.type === 'error') emit({ kind: 'error', text: e.message });
+  else if (e.type !== 'item.completed') return;
+  else if (it.type === 'agent_message') emit({ kind: 'text', text: it.text });
+  else if (it.type === 'command_execution') {
+    emit({ kind: 'tool', text: `Ran ${command(it.command)}${it.exit_code ? ` (exit ${it.exit_code})` : ''}` });
+  } else if (it.type === 'file_change') emit({ kind: 'tool', text: `Edited ${it.changes.map((c) => short(c.path)).join(', ')}` });
+  else if (it.type === 'web_search') emit({ kind: 'tool', text: `Searched the web for ${it.query}` });
+  else if (it.type === 'mcp_tool_call') emit({ kind: 'tool', text: `Used ${it.server} ${it.tool}` });
+  // reasoning, todo lists and Codex's startup warnings stay out of the transcript
+}
+
+ipcMain.handle('chat-load', (_e, dir) => {
+  const t = thread(dir);
+  return { agent: t.agent, items: t.items, folder: t.dir ? ROOT : chatFolder };
+});
+
+ipcMain.handle('chat-pick-folder', async () => {
+  if (chat) throw new Error('Wait for the agent to finish, or stop it, before changing folders.');
+  const res = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: chatFolder });
+  if (res.canceled) return null;
+  chatFolder = res.filePaths[0];
+  return chatFolder;
+});
+
+// Forgets the conversation: the transcript and the agents' sessions.
+ipcMain.handle('chat-new', (_e, dir, note) => {
+  if (chat) throw new Error('Wait for the agent to finish, or stop it, first.');
+  const t = thread(dir);
+  t.sessions = {};
+  t.items = note ? [{ kind: 'note', text: String(note) }] : [];
+  saveThread(t);
+  return t.items;
+});
+
+ipcMain.handle('chat-send', (_e, o) => {
+  if (chat) throw new Error('The agent is still working on the last message.');
+  if (!Object.hasOwn(AGENTS, o.agent)) throw new Error('unknown agent');
+  const text = str(o.text, 'message');
+  const t = thread(o.thread);
+  chatCwd = t.dir ? ROOT : chatFolder;
+  const context = chatContext(t.dir ? insideRuns(t.dir) : null);
+  const resumed = t.sessions[o.agent];
+  const [cmd, args] = AGENTS[o.agent](resumed, context);
+  const send = (ev) => win && !win.isDestroyed() && win.webContents.send('chat-event', { thread: t.dir, ...ev });
+  const emit = (item) => { t.items.push(item); send(item); };
+  const translate = o.agent === 'claude' ? fromClaude : fromCodex;
+  let err = '';
+  let answered = false;
+  let finished = false;
+  const finish = (ev) => {
+    if (finished) return;
+    finished = true;
+    chat = null;
+    if (ev.error) emit({ kind: 'error', text: ev.error });
+    if (ev.stopped) emit({ kind: 'note', text: 'Stopped.' });
+    if (ev.error && resumed && !answered) {
+      // Most likely the CLI no longer has the session. Without this, every later message would fail the same way.
+      delete t.sessions[o.agent];
+      emit({ kind: 'note', text: `${AGENT_NAMES[o.agent]} could not pick this conversation up again. Your next message starts a fresh one; it will not remember the messages above.` });
+    }
+    saveThread(t);
+    send({ kind: 'done' });
+  };
+
+  if (t.agent && t.agent !== o.agent && t.items.length) {
+    emit({ kind: 'note', text: `Switched to ${AGENT_NAMES[o.agent]}. It only knows its own part of this conversation.` });
+  }
+  t.agent = o.agent;
+  emit({ kind: 'user', text });
+  saveThread(t);
+
+  chat = spawn(cmd, args, { cwd: chatCwd, env: process.env });
+  chat.stdin.on('error', () => { /* the process failed to start; 'error' below reports it */ });
+  chat.stdin.end(o.agent === 'codex' ? `${context}\n\n${text}` : text);
+  readline.createInterface({ input: chat.stdout }).on('line', (line) => {
+    try {
+      translate(JSON.parse(line), (item) => { answered ||= item.kind !== 'error'; emit(item); }, t);
+    } catch { /* not an event */ }
+  });
+  chat.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
+  chat.on('error', (e) => finish({
+    error: e.code === 'ENOENT' ? `${cmd} was not found. Install it, or check that it is on your login shell's PATH.` : e.message,
+  }));
+  chat.on('close', (code, signal) => finish({ error: code && !signal ? lastLine(err) : null, stopped: !!signal }));
+});
+
+ipcMain.handle('chat-stop', () => { if (chat) chat.kill('SIGTERM'); });
 
 app.whenReady().then(() => {
   ROOT = findRoot();
   if (!ROOT) return app.quit();
   RUNS = path.join(ROOT, 'runs');
+  chatFolder = ROOT;
   PYTHON = process.env.MLAGENT_PYTHON
     || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   win = new BrowserWindow({
-    width: 1240,
-    height: 860,
-    minWidth: 760,
+    width: 1440,
+    height: 900,
+    minWidth: 1000,
     minHeight: 560,
     title: 'MLAgent',
     backgroundColor: '#0d1330',   // matches --paper, so no white flash before the page paints
@@ -189,5 +362,8 @@ app.whenReady().then(() => {
   win.loadFile(path.join(__dirname, 'index.html'));
 });
 
-app.on('before-quit', () => { if (child) child.kill('SIGINT'); });
+app.on('before-quit', () => {
+  if (child) child.kill('SIGINT');
+  if (chat) chat.kill('SIGTERM');
+});
 app.on('window-all-closed', () => app.quit());

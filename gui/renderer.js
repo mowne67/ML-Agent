@@ -134,7 +134,7 @@ function fromRecord(r, dir) {
     limits: { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments, max_tokens: r.planner_tokens ? r.config.max_tokens : 0 },
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: r.winner?.id ?? null, stopReason: r.stop_reason,
-    holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
+    holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null, split: r.split,
   };
 }
 
@@ -353,9 +353,11 @@ function renderVerdict(run) {
         <span>${esc(metricName(m))} on the ${plural(run.holdout.rows, 'row')} the search never saw. Quote this one: the cross-validated score is the best of several tries.</span></div>`
     : `<div class="quote"><span class="big">${fmt(show(w.score, m))}</span>
         <span>Cross-validated ${esc(metricName(m))}. No rows were held out, so this run has no unbiased score.</span></div>`;
+  const reuse = run.holdout ? state.runs.filter((r) => r.holdout && r.split === run.split && projectKey(r) === projectKey(run)).length : 0;
   return `<section class="verdict">${quote}
     <p><code>${esc(w.label)}</code> won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>.</p>
-    <p class="note">${tie}</p></section>`;
+    <p class="note">${tie}</p>
+    ${reuse > 1 ? `<p class="note">${reuse} runs of this data held out these same rows. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</section>`;
 }
 
 function renderKeptOut(prof) {
@@ -377,24 +379,39 @@ function renderImportances(run) {
 
 // ------------------------------------------------------------------ sidebar
 
+// A project is one prediction problem: a data file and the column to predict. Nothing stores it;
+// runs that share both are listed together, newest project first.
+// ponytail: the key is the path as recorded, so one file reached by two spellings makes two projects.
+const projectKey = (r) => `${r.data ?? ''}\n${r.target ?? ''}`;
+const PLANNER_SHORT = { fake: 'Offline', claude: 'Claude Code', codex: 'Codex', openai: 'OpenAI' };
+const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
 function renderRuns() {
-  const items = [];
-  if (state.live) {
-    const l = state.live;
-    items.push(`<li class="live"><button data-action="open-live" ${state.view === 'run' && state.run === l ? 'aria-current="true"' : ''}>
-      <span class="t"><code>${esc(l.target)}</code></span><span class="s">${esc(basename(l.data))}</span>
-      <span class="v">${l.running ? 'running' : l.error ? 'failed' : ''}</span></button></li>`);
-  }
-  for (const r of state.runs) {
-    if (state.live && r.dir === state.live.dir) continue;
-    const score = r.winner ? `${fmt(r.holdout ? r.holdout.score : r.winner.score)}` : 'no model';
-    const current = state.view === 'run' && state.run?.dir === r.dir && state.run !== state.live;
-    items.push(`<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
-      title="${esc(r.dir)}${r.holdout ? ', holdout score' : r.winner ? ', cross-validated score' : ''}">
-      <span class="t"><code>${esc(r.target ?? '?')}</code></span><span class="s">${esc(r.data ? basename(r.data) : r.dir)}</span>
-      <span class="v">${esc(score)}</span></button></li>`);
-  }
-  runList.innerHTML = items.join('') || '<li class="runs-empty">Finished runs appear here.</li>';
+  const rows = state.runs.filter((r) => r.dir !== state.live?.dir);
+  if (state.live) rows.unshift(state.live);
+  const projects = new Map();
+  for (const r of rows) projects.set(projectKey(r), [...(projects.get(projectKey(r)) ?? []), r]);
+  const onScreen = state.view === 'run' ? state.run : null;
+
+  runList.innerHTML = [...projects.values()].map((runs) => {
+    const items = runs.map((r) => {
+      const planner = PLANNER_SHORT[String(r.planner ?? '').split(':')[0]] ?? '';
+      if (r === state.live) {
+        return `<li class="live"><button data-action="open-live" ${onScreen === r ? 'aria-current="true"' : ''}>
+          <span class="t">Latest</span><span class="s">${esc(planner)}</span>
+          <span class="v">${r.running ? 'running' : r.error ? 'failed' : ''}</span></button></li>`;
+      }
+      const score = r.winner ? `${fmt(r.holdout ? r.holdout.score : r.winner.score)}` : 'no model';
+      const current = onScreen?.dir === r.dir && onScreen !== state.live;
+      return `<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
+        title="${esc(r.dir)}${r.holdout ? ', holdout score' : r.winner ? ', cross-validated score' : ''}">
+        <span class="t">${esc(when(r.mtime))}</span><span class="s">${esc(planner)}</span>
+        <span class="v">${esc(score)}</span></button></li>`;
+    });
+    const p = runs[0];
+    return `<li><h3 class="project" title="${esc(p.data ?? '')}"><code>${esc(p.target ?? '?')}</code> from ${esc(basename(p.data))}</h3>
+      <ul class="runs">${items.join('')}</ul></li>`;
+  }).join('') || '<li class="runs-empty">Finished runs appear here.</li>';
 }
 
 // ------------------------------------------------------------------ render + events
@@ -402,6 +419,7 @@ function renderRuns() {
 function render() {
   main.innerHTML = state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
   renderRuns();
+  syncChat();
 }
 
 async function refreshRuns() {
@@ -409,10 +427,11 @@ async function refreshRuns() {
   renderRuns();
 }
 
+const errText = (err) => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
 function fail(err) {
-  const msg = String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   state.form.busy = false;
-  state.form.error = msg;
+  state.form.error = errText(err);
   render();
 }
 
@@ -541,6 +560,143 @@ setInterval(() => {
   const el = main.querySelector('[data-meter="time"]');
   if (el) el.textContent = `${Math.round((Date.now() - live.startedAt) / 1000)} of ${live.limits.budget_s} s`;
 }, 1000);
+
+// ------------------------------------------------------------------ chat
+// Each run has its own conversation, and the panel shows the one for the run on screen. The New
+// run screen has a general one. The main process holds every transcript; this is a view of one.
+// The panel's markup lives in index.html, so a half-typed message survives every re-render.
+
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
+const AGENT_NOTES = {
+  claude: 'Claude Code runs in auto mode: it edits files and runs the commands it judges safe.',
+  codex: 'Codex runs sandboxed: it edits files and runs commands inside this folder, without network access.',
+};
+// thread: the run folder whose conversation is shown, '' for the general one.
+// working: the thread the agent is busy in, null while it is idle.
+const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false };
+const chatLog = document.getElementById('chat-log');
+const chatInput = document.getElementById('chat-input');
+const chatSend = document.getElementById('chat-send');
+const chatAgent = document.getElementById('chat-agent');
+
+// Just enough Markdown for agent replies: fenced code, inline code, bold, paragraphs. Escaped first.
+function md(text) {
+  return String(text).split(/```[^\n]*\n?([\s\S]*?)```/g).map((part, i) => (i % 2
+    ? `<pre><code>${esc(part.replace(/\n$/, ''))}</code></pre>`
+    : esc(part).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+      .split(/\n{2,}/).filter((p) => p.trim()).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join(''))).join('');
+}
+
+function renderChat() {
+  const here = chat.working === chat.thread;
+  const elsewhere = chat.working !== null && !here;
+  const items = chat.items.map((m) => {
+    if (m.kind === 'user') return `<li class="msg user">${esc(m.text)}</li>`;
+    if (m.kind === 'tool') return `<li class="msg tool" title="${esc(m.text)}">${esc(m.text)}</li>`;
+    if (m.kind === 'error') return `<li class="msg error" role="alert">${esc(m.text)}</li>`;
+    if (m.kind === 'note') return `<li class="msg note">${esc(m.text)}</li>`;
+    return `<li class="msg agent">${md(m.text)}</li>`;
+  });
+  if (here) items.push(`<li class="msg note busy">${chat.stopping ? 'Stopping' : `${AGENT_NAMES[chat.agent]} is working`}</li>`);
+  if (elsewhere) items.push('<li class="msg note">The agent is working in another conversation. It takes one message at a time.</li>');
+  chatLog.innerHTML = items.join('') || (chat.thread
+    ? `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about this run. “Why did this model win?” works.</p>
+        <p>This conversation is saved with the run. Asking for something different starts a new run beside it.</p></li>`
+    : `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about your data, or describe a change to make in this folder.</p>
+        <p>This conversation is not saved. Each run keeps its own: open a run to see it.</p></li>`);
+  chatLog.scrollTop = chatLog.scrollHeight;
+  chatSend.textContent = here ? 'Stop' : 'Send';
+  chatSend.classList.toggle('primary', !here);
+  chatSend.disabled = chat.stopping || elsewhere;
+  document.getElementById('chat-note').textContent = AGENT_NOTES[chat.agent];
+}
+
+// Show the conversation that belongs to what is on screen. Called on every render.
+async function syncChat() {
+  const thread = (state.view === 'run' && state.run?.dir) || '';
+  if (thread === chat.thread) return;
+  chat.thread = thread;
+  chat.items = [];
+  const saved = await api.chatLoad(thread);
+  if (thread !== chat.thread) return;   // the user moved on while this loaded
+  chat.items = saved.items;
+  if (saved.agent) chatAgent.value = chat.agent = saved.agent;
+  document.getElementById('chat-scope').textContent = thread ? 'About this run, in' : 'General, in';
+  document.getElementById('chat-change').hidden = !!thread;
+  const folder = document.getElementById('chat-folder');
+  folder.title = saved.folder;
+  folder.textContent = basename(saved.folder);
+  renderChat();
+}
+
+async function sendChat() {
+  const text = chatInput.value.trim();
+  if (!text || chat.working !== null) return;
+  chat.working = chat.thread;
+  chatInput.value = '';
+  renderChat();
+  try {
+    await api.chatSend({ agent: chat.agent, text, thread: chat.thread });
+  } catch (err) {
+    chat.working = null;
+    chatInput.value = text;
+    chat.items.push({ kind: 'error', text: errText(err) });
+    renderChat();
+  }
+}
+
+async function newChat(note) {
+  chat.items = await api.chatNew(chat.thread, note);
+  renderChat();
+  chatInput.focus();
+}
+
+Object.assign(actions, {
+  'chat-new'() {
+    if (chat.working !== null || !chat.items.length) return;
+    if (chat.thread && !confirm('Clear the conversation saved with this run?')) return;
+    newChat();
+  },
+  'chat-toggle'() {
+    document.body.classList.toggle('chat-hidden');
+    if (!document.body.classList.contains('chat-hidden')) chatInput.focus();
+  },
+  async 'chat-folder'() {
+    try {
+      const folder = await api.chatPickFolder();
+      if (!folder) return;
+      await api.chatNew('', `Now working in ${folder}.`);
+      chat.thread = null;   // load the general conversation again, now with its new folder
+      syncChat();
+    } catch (err) { chat.items.push({ kind: 'error', text: errText(err) }); renderChat(); }
+  },
+});
+
+document.getElementById('chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (chat.working !== chat.thread) { sendChat(); return; }
+  chat.stopping = true;
+  renderChat();
+  api.chatStop();
+});
+
+chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
+});
+
+// Switching agents keeps the transcript; the main process notes the switch on the next message.
+chatAgent.addEventListener('change', () => { chat.agent = chatAgent.value; renderChat(); });
+
+api.onChatEvent((ev) => {
+  if (ev.kind === 'done') {
+    chat.working = null;
+    chat.stopping = false;
+    refreshRuns();   // the agent may have started a run
+  } else if (ev.thread === chat.thread) {
+    chat.items.push({ kind: ev.kind, text: ev.text });
+  }
+  renderChat();
+});
 
 render();
 refreshRuns();

@@ -12,4 +12,10 @@ contextBridge.exposeInMainWorld('mlagent', {
   openReport: (dir) => ipcRenderer.invoke('open-report', dir),
   reveal: (dir) => ipcRenderer.invoke('reveal', dir),
   onRunEvent: (fn) => ipcRenderer.on('run-event', (_e, ev) => fn(ev)),
+  chatLoad: (thread) => ipcRenderer.invoke('chat-load', thread),
+  chatPickFolder: () => ipcRenderer.invoke('chat-pick-folder'),
+  chatNew: (thread, note) => ipcRenderer.invoke('chat-new', thread, note),
+  chatSend: (msg) => ipcRenderer.invoke('chat-send', msg),
+  chatStop: () => ipcRenderer.invoke('chat-stop'),
+  onChatEvent: (fn) => ipcRenderer.on('chat-event', (_e, ev) => fn(ev)),
 });
