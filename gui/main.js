@@ -104,6 +104,9 @@ ipcMain.handle('pick-data', async () => {
   return res.canceled ? null : res.filePaths[0];
 });
 
+ipcMain.handle('kaggle-search', (_e, q) => collectJson(['kaggle', 'search', '--', str(q, 'search words')]));
+ipcMain.handle('kaggle-tables', (_e, ref) => collectJson(['kaggle', 'tables', '--', str(ref, 'dataset')]));
+
 ipcMain.handle('columns', (_e, data) => collectJson(['profile', '--', str(data, 'data')]));
 
 ipcMain.handle('review', (_e, o) =>

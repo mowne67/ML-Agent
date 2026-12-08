@@ -48,6 +48,22 @@ estimate in the report. The packaged predictor is then refit on every row.
 Each run writes a predictor, schema, leaderboard, run record, and Markdown report to
 `runs/<timestamp>/` by default.
 
+## Kaggle datasets
+
+Create an API token at https://www.kaggle.com/settings/api and put `KAGGLE_API_TOKEN=...` in
+`.env`, or run `uv run kaggle auth login`. Then search, and run on any table:
+
+```bash
+uv run mlagent kaggle search "heart disease"     # JSON: ref, title, size, licence
+uv run mlagent kaggle tables owner/dataset       # the CSV and Parquet files inside
+uv run mlagent run kaggle:owner/dataset/heart.csv --target target --planner fake
+```
+
+The file name can be left off when the dataset holds one table. Tables are downloaded once
+into `~/.cache/mlagent/kaggle/` and never refreshed; delete that folder to fetch a newer
+version. Tables over 500 MB are refused. Check each dataset's licence before you use it.
+In the desktop app, **Search Kaggle** on the New run screen does the same.
+
 ## Desktop app
 
 ```bash

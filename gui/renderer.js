@@ -8,6 +8,8 @@ const runList = document.getElementById('runs');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const basename = (p) => (p ? (p.startsWith('demo:') ? `${p.slice(5)} sample` : p.split(/[\\/]/).pop()) : 'an unrecorded file');
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+const kaggleRef = (data) => data.slice(7).split('/').slice(0, 2).join('/');   // kaggle:owner/dataset/file -> owner/dataset
 
 const SAMPLES = { breast_cancer: 'Breast cancer (classification)', wine: 'Wine (3 classes)', diabetes: 'Diabetes (regression)' };
 const PLANNERS = { fake: 'Offline sequence, no account needed', claude: 'Claude Code', codex: 'Codex', llm: 'OpenAI API' };
@@ -27,6 +29,7 @@ const state = {
     data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
     holdout: 20, planner: 'fake', budget: 300, maxExperiments: 8,
     review: null, allow: new Set(), busy: false, error: null,
+    kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
   },
   run: null,               // view model of the run on screen, live or finished
   live: null,              // view model of the run in progress, if any
@@ -146,6 +149,32 @@ function leaderOf(run) {
 
 // ------------------------------------------------------------------ new run
 
+function renderKaggle(f) {
+  const k = f.kaggle;
+  const off = f.busy ? 'disabled' : '';
+  let html = `<form id="kaggle-form" class="kaggle" role="search">
+      <input type="search" name="q" value="${esc(k.query)}" placeholder="Search Kaggle datasets" aria-label="Search Kaggle datasets">
+      <button class="btn ${f.busy === 'kaggle' && !k.ref ? 'busy' : ''}" type="submit" ${off}>Search Kaggle</button>
+    </form>`;
+  if (f.busy === 'kaggle' && k.ref) html += `<p class="note busy">Looking for tables in ${esc(k.ref)}</p>`;
+  if (k.tables) {
+    html += `<p class="note">${esc(k.ref)} has ${k.tables.length} tables. Choose one.</p>
+      <ul class="picks">${k.tables.map((t) => `<li><button data-action="kaggle-table" data-name="${esc(t.name)}" ${off}>
+        <span class="t"><code>${esc(t.name)}</code></span><span class="m">${size(t.size)}</span></button></li>`).join('')}</ul>`;
+  } else if (k.results) {
+    html += k.results.length ? `<ul class="picks">${k.results.map((d) => `<li><button data-action="kaggle-pick" data-ref="${esc(d.ref)}" ${off}>
+        <span class="t">${esc(d.title)}</span>${d.subtitle ? `<span class="s">${esc(d.subtitle)}</span>` : ''}
+        <span class="m">${esc(d.ref)} · ${size(d.size)} · ${esc(d.license || 'no licence given')}${d.updated ? ` · updated ${esc(new Date(d.updated).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }))}` : ''}</span>
+      </button></li>`).join('')}</ul>` : '<p class="note">No datasets with CSV files matched.</p>';
+  }
+  return html;
+}
+
+function useKaggle(ref, name) {
+  state.form.kaggle = { ...state.form.kaggle, results: null, tables: null, ref: null };
+  setData(`kaggle:${ref}/${name}`);
+}
+
 function renderNew() {
   const f = state.form;
   const cols = f.columns;
@@ -168,7 +197,9 @@ function renderNew() {
           ${Object.entries(SAMPLES).map(([k, label]) => `<option value="${k}" ${f.data === `demo:${k}` ? 'selected' : ''}>${esc(label)}</option>`).join('')}
         </select>
       </div>
-      ${f.data ? `<p class="file"><code>${esc(basename(f.data))}</code> <span class="dim">${plural(f.nRows, 'row')}, ${plural(cols.length, 'column')}</span></p>` : ''}
+      ${renderKaggle(f)}
+      ${f.busy === 'columns' ? `<p class="note busy">${f.data.startsWith('kaggle:') ? `Downloading from Kaggle ${esc(kaggleRef(f.data))}` : 'Reading the table'}</p>`
+        : f.data && cols.length ? `<p class="file"><code>${esc(basename(f.data))}</code> <span class="dim">${f.data.startsWith('kaggle:') ? `from Kaggle ${esc(kaggleRef(f.data))}, ` : ''}${plural(f.nRows, 'row')}, ${plural(cols.length, 'column')}</span></p>` : ''}
     </section>`;
 
   if (cols.length) {
@@ -459,6 +490,22 @@ function runOptions() {
 const actions = {
   new() { state.view = 'new'; render(); main.focus(); },
   async pick() { const p = await api.pickData(); if (p) setData(p); },
+  async 'kaggle-pick'(el) {
+    const f = state.form;
+    const ref = el.dataset.ref;
+    Object.assign(f, { busy: 'kaggle', error: null });
+    f.kaggle.ref = ref;
+    render();
+    try {
+      const tables = await api.kaggleTables(ref);
+      f.busy = false;
+      if (!tables.length) throw new Error(`${ref} has no CSV or Parquet files.`);
+      if (tables.length === 1) { useKaggle(ref, tables[0].name); return; }
+      f.kaggle.tables = tables;
+      render();
+    } catch (err) { f.kaggle.ref = null; fail(err); }
+  },
+  'kaggle-table'(el) { useKaggle(state.form.kaggle.ref, el.dataset.name); },
   async review() {
     const f = state.form;
     Object.assign(f, { busy: 'review', error: null, review: null, allow: new Set() });
@@ -505,6 +552,25 @@ const actions = {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (el && !el.disabled) actions[el.dataset.action]?.(el);
+});
+
+// Kept in state as it is typed, so a re-render from a live run does not wipe it.
+main.addEventListener('input', (e) => { if (e.target.name === 'q') state.form.kaggle.query = e.target.value; });
+
+main.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'kaggle-form') return;
+  e.preventDefault();
+  const f = state.form;
+  const query = String(new FormData(e.target).get('q') || '').trim();
+  if (!query || f.busy) return;
+  f.kaggle = { query, results: null, ref: null, tables: null };
+  Object.assign(f, { busy: 'kaggle', error: null });
+  render();
+  try {
+    f.kaggle.results = await api.kaggleSearch(query);
+    f.busy = false;
+    render();
+  } catch (err) { fail(err); }
 });
 
 main.addEventListener('change', (e) => {

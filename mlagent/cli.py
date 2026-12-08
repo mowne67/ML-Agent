@@ -2,6 +2,8 @@
 
     mlagent run data.csv --target y
     mlagent run demo:breast_cancer --target target
+    mlagent run kaggle:owner/dataset/file.csv --target y
+    mlagent kaggle search "heart disease"   (JSON; `kaggle tables owner/dataset` lists its files)
     mlagent predict runs/2026-01-01T00-00-00 new_rows.csv
     mlagent profile data.csv --target y     (JSON, for the GUI's review step)
 """
@@ -18,7 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import tools
+from . import kaggle_data, tools
 from .controller import RunConfig, prepare, run
 from .planner import ClaudePlanner, CodexPlanner, DEFAULT_EFFORT, DEFAULT_MODEL, FakePlanner, LLMPlanner
 
@@ -41,7 +43,9 @@ def load_env(path: str | Path = ".env") -> None:
 
 
 def load_frame(source: str) -> pd.DataFrame:
-    """A path, or `demo:<sklearn dataset>` so the loop is runnable with no data."""
+    """A path, `kaggle:owner/dataset[/file]`, or `demo:<sklearn dataset>` so the loop runs with no data."""
+    if source.startswith("kaggle:"):
+        return kaggle_data.load(source)
     if not source.startswith("demo:"):
         return tools.load_data(source)
     import sklearn.datasets as skd
@@ -58,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     r = sub.add_parser("run", help="profile, search and package a predictor")
-    r.add_argument("data", help="path to CSV/Parquet, or demo:<sklearn dataset>")
+    r.add_argument("data", help="path to CSV/Parquet, kaggle:owner/dataset[/file], or demo:<sklearn dataset>")
     r.add_argument("--target", required=True)
     r.add_argument("--metric", default=None, help="sklearn scorer name; defaults from the task")
     r.add_argument("--budget", type=float, default=300.0, help="wall-clock seconds")
@@ -95,6 +99,10 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--folds", type=int, default=5)
     pr.add_argument("--seed", type=int, default=0)
 
+    k = sub.add_parser("kaggle", help="search Kaggle datasets, or list one dataset's tables (JSON)")
+    k.add_argument("action", choices=("search", "tables"))
+    k.add_argument("query", help="search words, or owner/dataset for tables")
+
     p = sub.add_parser("predict", help="score rows against a packaged run")
     p.add_argument("run_dir")
     p.add_argument("data")
@@ -102,7 +110,13 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     load_env()
-    return {"run": _run, "predict": _predict, "profile": _profile}[args.command](args)
+    return {"run": _run, "predict": _predict, "profile": _profile, "kaggle": _kaggle}[args.command](args)
+
+
+def _kaggle(args) -> int:
+    found = (kaggle_data.search if args.action == "search" else kaggle_data.tables)(args.query)
+    print(json.dumps(found))
+    return 0
 
 
 def make_planner(args):

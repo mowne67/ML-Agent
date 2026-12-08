@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('mlagent', {
   pickData: () => ipcRenderer.invoke('pick-data'),
+  kaggleSearch: (q) => ipcRenderer.invoke('kaggle-search', q),
+  kaggleTables: (ref) => ipcRenderer.invoke('kaggle-tables', ref),
   columns: (data) => ipcRenderer.invoke('columns', data),
   review: (opts) => ipcRenderer.invoke('review', opts),
   startRun: (opts) => ipcRenderer.invoke('start-run', opts),
