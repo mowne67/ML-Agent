@@ -1,0 +1,15 @@
+// The only surface the page gets. No Node, no filesystem, no shell.
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('mlagent', {
+  pickData: () => ipcRenderer.invoke('pick-data'),
+  columns: (data) => ipcRenderer.invoke('columns', data),
+  review: (opts) => ipcRenderer.invoke('review', opts),
+  startRun: (opts) => ipcRenderer.invoke('start-run', opts),
+  stopRun: () => ipcRenderer.invoke('stop-run'),
+  listRuns: () => ipcRenderer.invoke('list-runs'),
+  readRun: (dir) => ipcRenderer.invoke('read-run', dir),
+  openReport: (dir) => ipcRenderer.invoke('open-report', dir),
+  reveal: (dir) => ipcRenderer.invoke('reveal', dir),
+  onRunEvent: (fn) => ipcRenderer.on('run-event', (_e, ev) => fn(ev)),
+});

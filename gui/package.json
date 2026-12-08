@@ -1,0 +1,13 @@
+{
+  "name": "mlagent-gui",
+  "private": true,
+  "description": "Desktop front end for the mlagent CLI",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "app": "sh make-app.sh"
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  }
+}

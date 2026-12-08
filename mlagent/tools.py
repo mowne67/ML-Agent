@@ -30,8 +30,12 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import get_scorer
 from sklearn.linear_model import LogisticRegression, Ridge, RidgeClassifier
 from sklearn.model_selection import (
+    GroupKFold,
+    GroupShuffleSplit,
     KFold,
+    StratifiedGroupKFold,
     StratifiedKFold,
+    TimeSeriesSplit,
     cross_val_score,
     cross_validate,
     train_test_split,
@@ -82,18 +86,47 @@ def check_target(df: pd.DataFrame, target: str) -> None:
         raise ValueError(f"target column {target!r} has {int(df[target].isna().sum())} missing values")
 
 
-def split_holdout(df: pd.DataFrame, target: str, frac: float, seed: int = 0):
+def split_holdout(df: pd.DataFrame, target: str, frac: float, seed: int = 0,
+                  group_col: str | None = None, time_col: str | None = None):
     """Set rows aside before anything looks at the data. Returns (dev, holdout or None).
 
     Profiling, the leakage scan, the planner and the search all see only `dev`, so the
-    holdout score is the one number nothing in the run was tuned against.
+    holdout score is the one number nothing in the run was tuned against. With
+    `time_col` the rows come back in time order and the holdout is the most recent
+    slice; with `group_col` no group straddles the two sides.
     """
     check_target(df, target)
+    if group_col and time_col:
+        # ponytail: grouped *and* time-ordered splits are not supported; pick the one that leaks worse.
+        raise ValueError("use a group column or a time column, not both")
+    for col in filter(None, (group_col, time_col)):
+        if col not in df.columns or col == target:
+            raise ValueError(f"split column {col!r} must be a non-target column in the data")
+        if df[col].isna().any():
+            raise ValueError(f"split column {col!r} has {int(df[col].isna().sum())} missing values")
+    if time_col:
+        order = df[time_col] if is_numeric_dtype(df[time_col]) else pd.to_datetime(df[time_col])
+        df = df.iloc[np.argsort(order.to_numpy(), kind="stable")]
     if not frac:
         return df, None
-    stratify = df[target] if infer_task(df[target]) == "classification" else None
-    dev, hold = train_test_split(df, test_size=frac, random_state=seed, stratify=stratify)
-    return dev, hold
+    groups = df[group_col].to_numpy() if group_col else None
+    dev, hold = _split_once(infer_task(df[target]), df[target], frac, seed, groups, bool(time_col))
+    return df.iloc[dev], df.iloc[hold]
+
+
+def _split_once(task, y, frac, seed, groups=None, ordered=False):
+    """One train/test split as positions: the last `frac` of rows when ordered,
+    whole groups when grouped, stratified on the target otherwise."""
+    idx = np.arange(len(y))
+    if ordered:
+        cut = len(y) - max(1, round(len(y) * frac))
+        return idx[:cut], idx[cut:]
+    if groups is not None:
+        # ponytail: not stratified, and frac is a share of groups rather than rows.
+        # A StratifiedGroupKFold fold would fix both if class balance drifts.
+        return next(GroupShuffleSplit(n_splits=1, test_size=frac, random_state=seed).split(idx, groups=groups))
+    stratify = y if task == "classification" else None
+    return train_test_split(idx, test_size=frac, random_state=seed, stratify=stratify)
 
 
 def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str) -> float:
@@ -102,7 +135,7 @@ def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str) -> f
     return float(get_scorer(metric)(fitted, hold.drop(columns=[target]), hold[target]))
 
 
-def profile(df: pd.DataFrame, target: str, seed: int = 0) -> dict:
+def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: bool = False) -> dict:
     """Schema, missingness, cardinality, imbalance and leakage candidates."""
     check_target(df, target)
     y = df[target]
@@ -120,7 +153,8 @@ def profile(df: pd.DataFrame, target: str, seed: int = 0) -> dict:
 
     identifiers = [c for c in X.columns if _is_identifier(X[c], columns[c], len(df))]
     constants = [c for c, i in columns.items() if i["n_unique"] <= 1]
-    leakage = _leakage_scan(X, y, task, columns, skip=set(identifiers) | set(constants), seed=seed)
+    leakage = _leakage_scan(X, y, task, columns, skip=set(identifiers) | set(constants), seed=seed,
+                            groups=groups, ordered=ordered)
 
     prof = {
         "target": target,
@@ -160,7 +194,7 @@ def _is_identifier(series: pd.Series, info: dict, n_rows: int) -> bool:
     return bool(len(values) and np.all(np.mod(values, 1) == 0))
 
 
-def _leakage_scan(X, y, task, columns, skip, seed) -> dict[str, float]:
+def _leakage_scan(X, y, task, columns, skip, seed, groups=None, ordered=False) -> dict[str, float]:
     """Flag columns that predict the target almost perfectly on their own.
 
     ponytail: one shallow tree per column, O(n_cols) fits. Rows are subsampled
@@ -168,11 +202,13 @@ def _leakage_scan(X, y, task, columns, skip, seed) -> dict[str, float]:
     sample the columns too.
     """
     if len(X) > LEAKAGE_SCAN_ROWS:
-        idx = X.sample(LEAKAGE_SCAN_ROWS, random_state=seed).index
-        X, y = X.loc[idx], y.loc[idx]
+        # Sorted positions keep time order intact for an ordered run.
+        pos = np.sort(np.random.default_rng(seed).choice(len(X), LEAKAGE_SCAN_ROWS, replace=False))
+        X, y = X.iloc[pos], y.iloc[pos]
+        groups = None if groups is None else groups[pos]
 
     scoring = "r2" if task == "regression" else ("roc_auc" if y.nunique() == 2 else "accuracy")
-    cv = _cv(task, folds=3, seed=seed)
+    cv = _cv(task, 3, seed, y, groups, ordered)
     flagged: dict[str, float] = {}
 
     for c in X.columns:
@@ -197,9 +233,22 @@ def _leakage_scan(X, y, task, columns, skip, seed) -> dict[str, float]:
     return flagged
 
 
-def _cv(task: str, folds: int, seed: int):
-    cls = StratifiedKFold if task == "classification" else KFold
-    return cls(n_splits=folds, shuffle=True, random_state=seed)
+def _cv(task: str, folds: int, seed: int, y, groups=None, ordered: bool = False) -> list:
+    """Fold positions, materialised so sklearn needs no `groups` argument downstream.
+
+    Ordered rows get forward-only folds (train on the past, score the future).
+    Grouped rows never have one group on both sides of a fold.
+    """
+    classify = task == "classification"
+    if ordered:
+        splitter, groups = TimeSeriesSplit(n_splits=folds), None
+    elif groups is not None:
+        splitter = (StratifiedGroupKFold(n_splits=folds, shuffle=True, random_state=seed)
+                    if classify else GroupKFold(n_splits=folds))
+    else:
+        cls = StratifiedKFold if classify else KFold
+        splitter = cls(n_splits=folds, shuffle=True, random_state=seed)
+    return list(splitter.split(np.zeros(len(y)), y, groups))
 
 
 # -------------------------------------------------------------------------- build
@@ -264,12 +313,12 @@ def train(pipe: Pipeline, X: pd.DataFrame, y: pd.Series) -> Pipeline:
     return clone(pipe).fit(X, y)
 
 
-def evaluate(pipe, X, y, task, metric, seed=0, folds=5) -> dict:
+def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=False) -> dict:
     """The fixed validation protocol. Same splits, same seed, same metric for
     every candidate in a run, so the leaderboard compares like with like."""
     out = cross_validate(
         pipe, X, y,
-        cv=_cv(task, folds, seed),
+        cv=_cv(task, folds, seed, y, groups, ordered),
         scoring=metric,
         return_estimator=True,
         error_score="raise",
@@ -291,15 +340,15 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5) -> dict:
     }
 
 
-def explain(pipe, X, y, task, metric, seed=0, top=15) -> list[dict]:
+def explain(pipe, X, y, task, metric, seed=0, top=15, groups=None, ordered=False) -> list[dict]:
     """Permutation importance over the raw input columns, on a held-out split.
 
     ponytail: n_repeats=5 over every column. Cap the column set if this ever
     dominates run time on a wide dataset.
     """
-    stratify = y if task == "classification" else None
-    X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, random_state=seed, stratify=stratify)
-    fitted = clone(pipe).fit(X_tr, y_tr)
+    tr, te = _split_once(task, y, 0.25, seed, groups, ordered)
+    X_te, y_te = X.iloc[te], y.iloc[te]
+    fitted = clone(pipe).fit(X.iloc[tr], y.iloc[tr])
     result = permutation_importance(
         fitted, X_te, y_te, scoring=metric, n_repeats=5, random_state=seed, n_jobs=1
     )
@@ -390,7 +439,7 @@ def validate_X(df: pd.DataFrame, schema: dict) -> list[str]:
     missing = sorted(set(expected) - set(df.columns))
     if missing:
         errors.append(f"missing columns: {missing}")
-    unknown = sorted(set(df.columns) - set(expected) - {schema["target"]})
+    unknown = sorted(set(df.columns) - set(expected) - {schema["target"], *schema.get("split_columns", [])})
     if unknown:
         errors.append(f"unknown columns: {unknown}")
 
