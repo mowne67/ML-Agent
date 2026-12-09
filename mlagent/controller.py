@@ -15,6 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import policy, tools
+from .persistence import dataset_id, environment, run_lease, write_json
 from .planner import ExperimentPlan, baseline_plan
 
 MAX_CONSECUTIVE_REJECTIONS = 3
@@ -35,6 +36,7 @@ class RunConfig:
     time_col: str | None = None        # splits go forward in time; not a feature
     allow: tuple[str, ...] = ()        # columns the user explicitly permits despite the gate
     data: str | None = None            # where the rows came from; recorded, never read
+    parent_run: str | None = None
 
 
 @dataclass
@@ -90,10 +92,34 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
     return df, hold, full, prof, groups, ordered, split_cols
 
 
-def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None) -> dict:
+def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None,
+        *, resume: bool = False) -> dict:
+    out_dir = Path(out_dir)
+    with run_lease(out_dir):
+        return _run(df, cfg, planner, out_dir, on_event, resume=resume)
+
+
+def _run(df, cfg, planner, out_dir, on_event, *, resume):
     """`on_event` receives plain dicts as the run progresses (the GUI streams them)."""
     out_dir = Path(out_dir)
-    started_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    config = {**cfg.__dict__, "allow": list(cfg.allow)}
+    recipe = {"version": 1, "config": config, "dataset_id": dataset_id(df),
+              "environment": environment(),
+              "planner": {"kind": getattr(planner, "name", type(planner).__name__).split(":")[0],
+                          "model": getattr(planner, "model", None),
+                          "reasoning": getattr(planner, "effort", None)}}
+    saved = {}
+    if resume:
+        if json.loads((out_dir / "recipe.json").read_text()) != recipe:
+            raise ValueError("dataset, settings, planner or library versions changed since this run started")
+        saved = json.loads((out_dir / "run.json").read_text()) if (out_dir / "run.json").exists() else {}
+        if saved.get("status", "searching") not in {"searching", "finalizing"}:
+            raise ValueError("this run has already finished")
+    elif (out_dir / "run.json").exists() or (out_dir / "recipe.json").exists():
+        raise ValueError("run directory already contains a run; choose a new directory or resume it")
+    else:
+        write_json(out_dir / "recipe.json", recipe)
+    started_utc = saved.get("started_utc", datetime.now(timezone.utc).isoformat(timespec="seconds"))
     emit = on_event or (lambda event: None)
 
     df, hold, full, prof, groups, ordered, split_cols = prepare(df, cfg)
@@ -103,15 +129,54 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
 
     uses_tokens = hasattr(planner, "tokens")
     budget = Budget(cfg.budget_s, cfg.max_experiments, cfg.max_tokens if uses_tokens else 0)
-    experiments: list[dict] = []
+    budget.started -= saved.get("elapsed_s", 0)
+    budget.experiments = sum(e["status"] != "rejected" for e in saved.get("experiments", []))
+    if uses_tokens:
+        planner.tokens = saved.get("planner_tokens", 0)
+        planner.calls = saved.get("planner_calls", [])
+        budget.tokens = planner.tokens
+    experiments: list[dict] = saved.get("experiments", [])
     best = float("-inf")
     since_improvement = 0
     rejections_in_a_row = 0
     stop_reason = "max_experiments"
 
-    fingerprints: dict[str, int] = {}
+    checkpoint = saved.get("checkpoint", {})
+    best = checkpoint.get("best", best)
+    since_improvement = checkpoint.get("since_improvement", 0)
+    rejections_in_a_row = checkpoint.get("rejections_in_a_row", 0)
+    fingerprints: dict[str, int] = checkpoint.get("fingerprints", {})
+    if hasattr(planner, "_i"):
+        planner._i = sum(e["stage"] == "iterate" for e in experiments)
+
+    def progress(status="searching"):
+        board = _leaderboard(experiments, metric)
+        record = {
+            "started_utc": started_utc, "status": status, "config": {**config, "metric": metric},
+            "dataset_id": recipe["dataset_id"], "planner": getattr(planner, "name", type(planner).__name__),
+            "profile": prof, "experiments": experiments, "winner": board[0] if board else None,
+            "validation_protocol": {"cv": _cv_name(cfg, prof["task"]), "folds": cfg.folds,
+                "shuffle": not ordered, "seed": cfg.seed, "metric": metric,
+                "higher_is_better": True, "holdout_rows": 0 if hold is None else len(hold)},
+            "elapsed_s": round(budget.elapsed, 2), "planner_tokens": budget.tokens,
+            "planner_calls": getattr(planner, "calls", []),
+            "checkpoint": {"best": best if best != float("-inf") else None,
+                "since_improvement": since_improvement, "rejections_in_a_row": rejections_in_a_row,
+                "fingerprints": fingerprints},
+        }
+        if status == "finalizing":
+            record["stop_reason"] = saved.get("stop_reason", stop_reason)
+            if saved.get("holdout"):
+                record["holdout"] = saved["holdout"]
+        write_json(out_dir / "run.json", record)
+        return record
+
+    if best is None:
+        best = float("-inf")
+    if not saved:
+        progress()
     emit({
-        "event": "start", "data": cfg.data, "profile": prof, "metric": metric,
+        "event": "start", "experiments": experiments, "budget": {"elapsed_s": round(budget.elapsed, 2), "experiments": budget.experiments, "tokens": budget.tokens}, "data": cfg.data, "profile": prof, "metric": metric,
         "planner": getattr(planner, "name", type(planner).__name__),
         "validation": {"cv": _cv_name(cfg, prof["task"]), "folds": cfg.folds,
                        "holdout_rows": 0 if hold is None else len(hold)},
@@ -121,6 +186,7 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
 
     def record_and_emit(record: dict) -> None:
         experiments.append(record)
+        progress()
         emit({"event": "experiment", "record": record,
               "budget": {"elapsed_s": round(budget.elapsed, 2), "experiments": budget.experiments,
                          "tokens": budget.tokens}})
@@ -168,14 +234,18 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
 
     try:
         # 2. Baseline, before anything clever
-        baseline = attempt(baseline_plan(prof), "baseline")
-        budget.experiments += 1
-        record_and_emit(baseline)
-        if baseline["status"] == "ok":
-            best = baseline["score"]
+        if not experiments and saved.get("status") != "finalizing":
+            baseline = attempt(baseline_plan(prof), "baseline")
+            budget.experiments += 1
+            if baseline["status"] == "ok":
+                best = baseline["score"]
+            record_and_emit(baseline)
 
         # 3. Iterate
-        while True:
+        while saved.get("status") != "finalizing":
+            if rejections_in_a_row >= MAX_CONSECUTIVE_REJECTIONS:
+                stop_reason = "consecutive_rejections"
+                break
             reason = budget.exhausted()
             if reason:
                 stop_reason = reason
@@ -194,6 +264,7 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
             finally:
                 budget.tokens = getattr(planner, "tokens", 0)
 
+            progress()
             if plan is None:
                 stop_reason = "planner_exhausted"
                 break
@@ -201,10 +272,9 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
             record = attempt(plan, "iterate")
             if record["status"] != "rejected":
                 budget.experiments += 1
-            record_and_emit(record)
-
             if record["status"] == "rejected":
                 rejections_in_a_row += 1
+                record_and_emit(record)
                 if rejections_in_a_row >= MAX_CONSECUTIVE_REJECTIONS:
                     stop_reason = "consecutive_rejections"
                     break
@@ -215,6 +285,7 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
                 best, since_improvement = record["score"], 0
             else:
                 since_improvement += 1
+            record_and_emit(record)
     except KeyboardInterrupt:
         # Ctrl-C, or Stop in the GUI. The experiment in flight is lost; the ones
         # already measured are packaged as usual.
@@ -223,32 +294,16 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
     # 4. Stop and package
     emit({"event": "status", "text": "Refitting the winner and scoring the holdout"})
     leaderboard = _leaderboard(experiments, metric)
-    run_record = {
-        "started_utc": started_utc,
-        "finished_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "config": {**cfg.__dict__, "metric": metric, "allow": list(cfg.allow)},
-        "planner": getattr(planner, "name", type(planner).__name__),
-        "profile": prof,
-        "validation_protocol": {
-            "cv": _cv_name(cfg, prof["task"]),
-            "folds": cfg.folds,
-            "shuffle": not ordered,
-            "seed": cfg.seed,
-            "metric": metric,
-            "higher_is_better": True,
-            "holdout_rows": 0 if hold is None else len(hold),
-        },
-        "experiments": experiments,
-        "stop_reason": stop_reason,
-        "elapsed_s": round(budget.elapsed, 2),
-        "planner_tokens": budget.tokens,
-        "planner_calls": getattr(planner, "calls", []),
-    }
+    run_record = progress("finalizing")
+    run_record["stop_reason"] = saved.get("stop_reason", stop_reason)
+    if saved.get("holdout"):
+        run_record["holdout"] = saved["holdout"]
+    write_json(out_dir / "run.json", run_record)
 
     if not leaderboard:
         run_record["winner"] = None
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "run.json").write_text(json.dumps(run_record, indent=2, default=tools._jsonable))
+        write_json(out_dir / "run.json", run_record)
         raise RuntimeError(f"no candidate produced a valid score (stop reason: {stop_reason}); see {out_dir}/run.json")
 
     winner = leaderboard[0]
@@ -263,9 +318,10 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
                                               groups=groups, ordered=ordered)
     run_record["importances"] = [r for r in run_record["importances"] if r["column"] in used]
 
-    if hold is not None:
+    if hold is not None and "holdout" not in run_record:
         raw = tools.score_holdout(pipe, X, y, hold, cfg.target, metric)
         run_record["holdout"] = {"rows": len(hold), "score": round(_display(raw, metric), 6)}
+        write_json(out_dir / "run.json", run_record)
 
     # The holdout has done its one job; the packaged model learns from every row.
     fitted = tools.train(pipe, full.drop(columns=[cfg.target]), full[cfg.target])
@@ -275,6 +331,10 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None)
     (out_dir / "report.md").write_text(_report(run_record, leaderboard))
     run_record["artifacts"]["report.md"] = str(out_dir / "report.md")
     run_record["out_dir"] = str(out_dir)
+    run_record["status"] = "completed"
+    run_record["finished_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    run_record.pop("checkpoint", None)
+    write_json(out_dir / "run.json", run_record)
     return run_record
 
 

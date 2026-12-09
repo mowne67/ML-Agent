@@ -5,13 +5,16 @@
 set -e
 cd "$(dirname "$0")"
 APP="${1:-/Applications}/MLAgent.app"
+APP_VERSION=$(node -p 'require("./package.json").version')
 rm -rf "$APP"
 cp -R node_modules/electron/dist/Electron.app "$APP"
 mkdir "$APP/Contents/Resources/app"
-cp -R index.html main.js preload.js renderer.js style.css icon.svg "$APP/Contents/Resources/app/"
-echo '{"name": "mlagent-gui", "productName": "MLAgent", "main": "main.js"}' > "$APP/Contents/Resources/app/package.json"
+cp -R index.html main.js preload.js renderer.js chat-context.cjs style.css icon.svg "$APP/Contents/Resources/app/"
+node -e 'const fs = require("node:fs"); const pkg = require("./package.json"); fs.writeFileSync(process.argv[1], JSON.stringify({name: pkg.name, productName: "MLAgent", main: pkg.main, version: pkg.version}) + "\n");' "$APP/Contents/Resources/app/package.json"
 cp icon.icns "$APP/Contents/Resources/electron.icns"
 for key in CFBundleName CFBundleDisplayName; do plutil -replace $key -string MLAgent "$APP/Contents/Info.plist"; done
+plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$APP_VERSION" "$APP/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string local.mlagent.gui "$APP/Contents/Info.plist"
 codesign --force --deep --sign - "$APP" 2>/dev/null
 touch "$APP"

@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mlagent import policy, tools
 from mlagent.controller import RunConfig, run
 from mlagent.planner import (
-    ClaudePlanner, CodexPlanner, ExperimentPlan, FakePlanner, Hyperparam, LLMPlanner, PlanProposal,
+    ClaudePlanner, CodexPlanner, ExperimentPlan, FakePlanner, Hyperparam, LLMPlanner, OpenCodePlanner, PlanProposal,
 )
 
 
@@ -399,6 +399,39 @@ def test_codex_planner_injects_instructions_and_parses_the_plan(monkeypatch):
     assert seen["shell"] is False
     assert json.loads(seen["input"])["metric"] == "roc_auc"
     assert any(arg.startswith("developer_instructions=") for arg in seen["command"])
+
+
+def test_opencode_planner_denies_tools_and_parses_the_plan(monkeypatch):
+    prof = tools.profile(leaky_frame(), "y")
+    prof["metric"] = "roc_auc"
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        plan = proposal(model="rf", drop_columns=prof["excluded"]).model_dump_json()
+        events = [
+            {"type": "text", "part": {"text": f"Here it is:\n```json\n{plan}\n```"}},
+            {"type": "step_finish", "part": {"cost": 0.01, "tokens": {"input": 90, "output": 10, "reasoning": 4}}},
+        ]
+        return SimpleNamespace(returncode=0, stdout="\n".join(map(json.dumps, events)), stderr="")
+
+    monkeypatch.setattr("mlagent.planner.subprocess.run", fake_run)
+    planner = OpenCodePlanner(model="prov/m", effort="high")
+    plan = planner.propose(prof, [])
+
+    assert plan is not None and plan.model == "rf"
+    assert planner.tokens == 100 and planner.calls[0]["reasoning_tokens"] == 4
+    assert seen["shell"] is False and "prov/m#high" in seen["command"]
+    assert json.loads(seen["env"]["OPENCODE_CONFIG_CONTENT"]) == {"permission": {"*": "deny"}}
+    assert '"metric": "roc_auc"' in seen["input"]
+
+
+def test_opencode_planner_reports_errors(monkeypatch):
+    event = {"type": "error", "error": {"message": "Free usage limit reached."}}
+    monkeypatch.setattr("mlagent.planner.subprocess.run",
+                        lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps(event), stderr=""))
+    with pytest.raises(RuntimeError, match="Free usage limit"):
+        OpenCodePlanner().propose({**tools.profile(leaky_frame(), "y"), "metric": "roc_auc"}, [])
 
 
 def test_claude_planner_injects_instructions_and_parses_the_plan(monkeypatch):
