@@ -140,7 +140,7 @@ function fromRecord(r, dir) {
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: r.winner?.id ?? null, stopReason: r.stop_reason,
     holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
-    split: r.split, rows: r.rows, features: r.features,
+    split: r.split, rows: r.rows, features: r.features, config: r.config,
   };
 }
 
@@ -275,7 +275,10 @@ function renderRun(run) {
     </div>
     <div class="actions">${run.running
       ? `<button class="btn" data-action="stop" ${run.stopping ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>`
-      : run.dir && run.winnerId != null ? '<button class="btn" data-action="report">Open report</button><button class="btn" data-action="reveal">Show files</button>' : ''}
+      : run.dir && run.winnerId != null ? `<button class="btn" data-action="report">Open report</button><button class="btn" data-action="reveal">Show files</button>
+        <button class="btn" data-action="second-opinion">Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it</button>
+        ${run.config?.data ? `<select id="schedule" aria-label="Re-run on a schedule">${[['', 'Do not re-run'], ['daily', 'Re-run daily'], ['weekly', 'Re-run weekly']]
+          .map(([v, label]) => `<option value="${v}" ${(schedules[projectKey(run)]?.every ?? '') === v ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}` : ''}
     </div>
   </header>`;
 
@@ -453,7 +456,9 @@ function renderRuns() {
         <span class="v">${esc(r.winner ? score : '')}</span></button></li>`;
     });
     const p = runs[0];
-    return `<li><h3 class="project" title="${esc(p.data ?? 'These runs did not record their data file')}"><code>${esc(p.target ?? '?')}</code> from ${esc(tableName(p))}</h3>
+    const s = schedules[projectKey(p)];
+    const tags = s ? `<span class="sched${s.last?.moved ? ' moved' : ''}" title="${esc(s.last?.text ?? `Re-runs ${s.every}; next ${when(s.next)}`)}">${s.last?.moved ? 'score moved' : s.every}</span>` : '';
+    return `<li><h3 class="project" title="${esc(p.data ?? 'These runs did not record their data file')}"><span><code>${esc(p.target ?? '?')}</code> from ${esc(tableName(p))}</span>${tags}</h3>
       <ul class="runs">${items.join('')}</ul></li>`;
   }).join('') || '<li class="runs-empty">Finished runs appear here.</li>';
 }
@@ -537,6 +542,7 @@ const actions = {
       });
       state.live = { dir, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
       if (chat.working === '') chat.working = dir;   // the set-up conversation is now this run's
+      for (const q of chat.queue) if (q.thread === '') q.thread = dir;
       state.run = state.live;
       state.view = 'run';
       state.expanded.clear();
@@ -594,6 +600,7 @@ main.addEventListener('change', (e) => {
     if (el.checked) f.allow.add(el.dataset.allow); else f.allow.delete(el.dataset.allow);
     return;
   }
+  if (el.id === 'schedule') { setSchedule(el.value); return; }
   if (el.name === 'use') { f.use = el.value; f.review = null; render(); return; }
   const field = el.dataset.field;
   if (!field) return;
@@ -625,9 +632,11 @@ api.onRunEvent(async (ev) => {
       state.live = null;
       if (showing) state.run = finished;
       await refreshRuns();
+      if (live.scheduled) judge(live.scheduled, ev.dir);
     } else {
       live.error = `The run stopped with an error: ${ev.message}`;
       live.status = 'Failed';
+      if (live.scheduled) judge(live.scheduled, ev.dir, live.error);
     }
   }
   if (state.run === live || ev.event === 'exit') render(); else renderRuns();
@@ -649,48 +658,181 @@ setInterval(() => {
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 const AGENT_NOTES = {
-  claude: 'Claude Code runs in auto mode: it edits files and runs the commands it judges safe.',
-  codex: 'Codex runs sandboxed: it edits files and runs commands inside the MLAgent folder, without network access.',
+  'claude auto': 'Auto: Claude Code edits files and runs the commands it judges safe, and asks you about anything riskier.',
+  'claude ask': 'Ask first: Claude Code asks you before it edits a file or runs a command.',
+  'codex auto': 'Auto: Codex edits files and runs commands inside the MLAgent folder, and asks you before it reaches outside it or the network.',
+  'codex ask': 'Ask first: Codex asks you before it edits a file or runs anything that is not a plain read.',
 };
+// Claude Code takes aliases for its latest models; Codex lists its own (see loadModels).
+const CLAUDE_MODELS = [{ id: 'fable', name: 'Fable' }, { id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'haiku', name: 'Haiku' }];
+const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const SECOND_OPINION = 'Give this run a second opinion. Check it for target leakage, a validation split that does not match how the model will be used, holdout rows reused across runs, and anything else that makes the winning score untrustworthy. Read run.json and report.md in the run\'s folder, and the data if you need to. Do not change any files. List what you find, most serious first, and say plainly if you find nothing wrong.';
+// Categorical series colours, checked for colour-blind separation and contrast against --surface.
+const SERIES = ['#7a96f5', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'];
+
 // thread: the run folder whose conversation is shown, '' for the run being set up.
 // working: the thread the agent is busy in, null while it is idle.
-const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false };
-const chatLog = document.getElementById('chat-log');
-const chatInput = document.getElementById('chat-input');
-const chatSend = document.getElementById('chat-send');
-const chatAgent = document.getElementById('chat-agent');
+// queue: messages waiting for the agent, oldest first, each with its thread and settings.
+const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null } };
+const remembered = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a convenience only */ } };
+const prefs = remembered('mlagent.chat', { access: 'auto', claude: { model: '', effort: '' }, codex: { model: '', effort: '' } });
+const diffs = new Map();   // "base head path" -> { open, html }, so a re-render keeps an opened diff open
+const $ = (id) => document.getElementById(id);
+const chatLog = $('chat-log');
+const chatInput = $('chat-input');
+const chatAgent = $('chat-agent');
 
-// Just enough Markdown for agent replies: fenced code, inline code, bold, paragraphs. Escaped first.
+// Just enough Markdown for agent replies: fenced code, charts, inline code, bold, paragraphs. Escaped first.
+const prose = (s) => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+  .split(/\n{2,}/).filter((p) => p.trim()).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('');
 function md(text) {
-  return String(text).split(/```[^\n]*\n?([\s\S]*?)```/g).map((part, i) => (i % 2
-    ? `<pre><code>${esc(part.replace(/\n$/, ''))}</code></pre>`
-    : esc(part).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
-      .split(/\n{2,}/).filter((p) => p.trim()).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join(''))).join('');
+  const parts = String(text).split(/```([^\n`]*)\n?([\s\S]*?)```/g);   // text, lang, code, text, lang, code, ...
+  let html = '';
+  for (let i = 0; i < parts.length; i += 3) {
+    html += prose(parts[i]);
+    if (i + 2 < parts.length) html += parts[i + 1].trim() === 'chart' ? chartHtml(parts[i + 2]) : `<pre><code>${esc(parts[i + 2].replace(/\n$/, ''))}</code></pre>`;
+  }
+  return html;
+}
+
+// ```chart blocks: {"type": "bar"|"line", "title", "x": [labels], "series": [{"name", "values": [numbers]}]}.
+function chartHtml(json) {
+  let c;
+  try {
+    c = JSON.parse(json);
+    const ok = ['bar', 'line'].includes(c.type) && Array.isArray(c.x) && c.x.length && c.x.length <= 60
+      && Array.isArray(c.series) && c.series.length && c.series.length <= SERIES.length
+      && c.series.every((s) => Array.isArray(s.values) && s.values.length === c.x.length && s.values.every(Number.isFinite));
+    if (!ok) throw new Error();
+  } catch {
+    return `<pre><code>${esc(json)}</code></pre><p class="dim">The agent sent a chart the app cannot draw.</p>`;
+  }
+  const all = c.series.flatMap((s) => s.values);
+  const legend = c.series.length > 1 ? `<p class="legend">${c.series.map((s, k) => `<span><i style="background:${SERIES[k]}"></i>${esc(s.name)}</span>`).join('')}</p>` : '';
+  const table = `<details class="chart-table"><summary>Table</summary><table><tr><th></th>${c.series.map((s) => `<th>${esc(s.name)}</th>`).join('')}</tr>
+    ${c.x.map((x, j) => `<tr><th>${esc(x)}</th>${c.series.map((s) => `<td>${fmt(s.values[j])}</td>`).join('')}</tr>`).join('')}</table></details>`;
+  const head = `${c.title ? `<p class="chart-title">${esc(c.title)}</p>` : ''}${legend}`;
+  if (c.type === 'bar') {
+    // Bars start at zero; with negative values the zero line moves right.
+    const lo = Math.min(0, ...all);
+    const span = Math.max(0, ...all) - lo || 1;
+    const rows = c.x.map((x, j) => `<span class="bl" title="${esc(x)}">${esc(x)}</span><span class="bt">${c.series.map((s, k) => {
+      const v = s.values[j];
+      return `<i title="${esc(`${s.name}: ${fmt(v)}`)}" style="left:${((100 * (Math.min(v, 0) - lo)) / span).toFixed(1)}%;width:${Math.max(0.5, (100 * Math.abs(v)) / span).toFixed(1)}%;background:${SERIES[k]}"></i>`;
+    }).join('')}</span><span class="bv">${c.series.length === 1 ? fmt(c.series[0].values[j]) : ''}</span>`).join('');
+    return `<figure class="chart">${head}<div class="bars" style="--n:${c.series.length}">${rows}</div>${table}</figure>`;
+  }
+  const W = 360; const H = 180; const L = 44; const R = 10; const T = 8; const B = 24;
+  let lo = Math.min(...all); let hi = Math.max(...all);
+  if (hi - lo < 1e-12) { lo -= 1; hi += 1; }
+  const ticks = niceTicks(lo, hi);
+  lo = Math.min(lo, ticks.values[0]); hi = Math.max(hi, ticks.values[ticks.values.length - 1]);
+  const X = (j) => L + (c.x.length === 1 ? (W - L - R) / 2 : (j * (W - L - R)) / (c.x.length - 1));
+  const Y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
+  const every = Math.ceil(c.x.length / 6);   // at most six x labels
+  const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(c.title || 'Line chart')}">
+    ${ticks.values.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="ax" x="${L - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end">${v.toFixed(ticks.decimals)}</text>`).join('')}
+    ${c.x.map((x, j) => (j % every === 0 || j === c.x.length - 1 ? `<text class="ax" x="${X(j).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(String(x).slice(0, 12))}</text>` : '')).join('')}
+    ${c.series.map((s, k) => `<polyline fill="none" stroke="${SERIES[k]}" stroke-width="2" stroke-linejoin="round" points="${s.values.map((v, j) => `${X(j).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}"/>
+      ${s.values.map((v, j) => `<circle cx="${X(j).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="4" fill="${SERIES[k]}"><title>${esc(`${c.x[j]}, ${s.name}: ${fmt(v)}`)}</title></circle>`).join('')}`).join('')}
+  </svg>`;
+  return `<figure class="chart">${head}${svg}${table}</figure>`;
+}
+
+function diffHtml(text) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((l) => l.startsWith('@@'));
+  if (start < 0) return `<span class="dim">${text.includes('Binary files') ? 'A binary file changed.' : 'No line changes.'}</span>`;
+  return lines.slice(start).map((l) => {
+    const cls = l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : '';
+    return `<span class="${cls}">${esc(l) || ' '}</span>`;
+  }).join('');
+}
+
+const STATUS = { A: 'added', M: 'changed', D: 'deleted', T: 'changed' };
+function renderItem(m) {
+  if (m.kind === 'user') {
+    const files = (m.files || []).map((f) => `<span class="chip" title="${esc(f)}">${esc(basename(f))}</span>`).join('');
+    return `<li class="msg user">${esc(m.text)}${files ? `<span class="chips">${files}</span>` : ''}</li>`;
+  }
+  if (m.kind === 'tool') return `<li class="msg tool" title="${esc(m.text)}">${esc(m.text)}</li>`;
+  if (m.kind === 'error') return `<li class="msg error" role="alert">${esc(m.text)}</li>`;
+  if (m.kind === 'note') return `<li class="msg note">${esc(m.text)}</li>`;
+  if (m.kind === 'ask') {
+    const live = !m.answer && chat.working === chat.thread;
+    const state = { allowed: 'Allowed', declined: 'Declined' }[m.answer] ?? (live ? '' : 'Not answered before the agent stopped');
+    return `<li class="msg ask${live ? ' live' : ''}"><p><b>${esc(m.title)}?</b></p>
+      ${m.reason ? `<p class="dim">${esc(m.reason)}</p>` : ''}
+      ${m.detail ? `<pre><code>${esc(m.detail)}</code></pre>` : ''}
+      ${live ? `<p class="ask-row"><button class="btn primary" data-action="chat-answer" data-id="${esc(m.id)}" data-allow="1">Allow</button>
+        <button class="btn" data-action="chat-answer" data-id="${esc(m.id)}">Deny</button></p>` : `<p class="dim">${state}</p>`}</li>`;
+  }
+  if (m.kind === 'changes') {
+    return `<li class="msg changes"><p>${m.files.length === 1 ? 'Changed 1 file' : `Changed ${m.files.length} files`}</p><ul>${m.files.map((f) => {
+      const d = diffs.get(`${m.base} ${m.head} ${f.path}`);
+      return `<li><details data-base="${esc(m.base)}" data-head="${esc(m.head)}" data-path="${esc(f.path)}" ${d?.open ? 'open' : ''}>
+        <summary><span class="st">${STATUS[f.status[0]] ?? esc(f.status)}</span><code>${esc(f.path)}</code></summary>
+        <pre class="diff">${d?.html ?? '<span class="dim">Loading</span>'}</pre></details></li>`;
+    }).join('')}</ul></li>`;
+  }
+  return `<li class="msg agent">${md(m.text)}</li>`;
 }
 
 function renderChat() {
   const here = chat.working === chat.thread;
-  const elsewhere = chat.working !== null && !here;
-  const items = chat.items.map((m) => {
-    if (m.kind === 'user') return `<li class="msg user">${esc(m.text)}</li>`;
-    if (m.kind === 'tool') return `<li class="msg tool" title="${esc(m.text)}">${esc(m.text)}</li>`;
-    if (m.kind === 'error') return `<li class="msg error" role="alert">${esc(m.text)}</li>`;
-    if (m.kind === 'note') return `<li class="msg note">${esc(m.text)}</li>`;
-    return `<li class="msg agent">${md(m.text)}</li>`;
+  const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
+  const items = chat.items.map(renderItem);
+  if (here && chat.draft) items.push(`<li class="msg agent draft">${md(chat.draft)}</li>`);
+  if (here) items.push(`<li class="msg note busy">${chat.stopping ? 'Stopping' : `${AGENT_NAMES[chat.lastAgent ?? chat.agent]} is working`}</li>`);
+  else if (chat.working !== null) items.push('<li class="msg note">The agent is working in another conversation. Messages you send here wait their turn.</li>');
+  chat.queue.forEach((q, i) => {
+    if (q.thread === chat.thread) {
+      items.push(`<li class="msg user queued"><span class="q">Queued for ${AGENT_NAMES[q.agent]}</span>${esc(q.text)}
+        <button class="link" data-action="chat-unqueue" data-i="${i}">Remove</button></li>`);
+    }
   });
-  if (here) items.push(`<li class="msg note busy">${chat.stopping ? 'Stopping' : `${AGENT_NAMES[chat.agent]} is working`}</li>`);
-  if (elsewhere) items.push('<li class="msg note">The agent is working in another conversation. It takes one message at a time.</li>');
   chatLog.innerHTML = items.join('') || (chat.thread
-    ? `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about this run. “Why did this model win?” works.</p>
+    ? `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about this run. “Why did this model win?” or “Chart the fold scores” works.</p>
         <p>This conversation is saved with the run. Asking for something different starts a new run beside it.</p></li>`
     : `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about the run you are setting up: which column to predict, or how to split the rows.</p>
         <p>This conversation moves into the run when you start it.</p></li>`);
-  chatLog.scrollTop = chatLog.scrollHeight;
-  chatSend.textContent = here ? 'Stop' : 'Send';
-  chatSend.classList.toggle('primary', !here);
-  chatSend.disabled = chat.stopping || elsewhere;
-  document.getElementById('chat-note').textContent = AGENT_NOTES[chat.agent];
-  document.getElementById('chat-scope').textContent = chat.thread ? 'About this run' : 'About the run you are setting up';
+  if (stick) chatLog.scrollTop = chatLog.scrollHeight;
+  $('chat-stop').hidden = !here;
+  $('chat-stop').disabled = chat.stopping;
+  $('chat-send').textContent = chat.working === null ? 'Send' : 'Queue';
+  $('chat-note').textContent = AGENT_NOTES[`${chat.agent} ${prefs.access}`];
+  $('chat-scope').textContent = chat.thread ? 'About this run' : 'About the run you are setting up';
+  $('chat-files').innerHTML = chat.files.map((f, i) => `<li class="chip" title="${esc(f)}">${esc(basename(f))}
+    <button class="link" data-action="chat-unattach" data-i="${i}" aria-label="Remove ${esc(basename(f))}">&#x2715;</button></li>`).join('');
+}
+
+// While a reply streams, only its own element changes.
+function renderDraft() {
+  const el = chatLog.querySelector('.draft');
+  if (!el) { renderChat(); return; }
+  const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
+  el.innerHTML = md(chat.draft);
+  if (stick) chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+// The model and effort pickers follow the agent; each agent remembers its own choice.
+function renderPickers() {
+  const p = prefs[chat.agent];
+  const models = chat.models[chat.agent] ?? [];
+  const model = models.find((m) => m.id === p.model) ?? models.find((m) => m.isDefault);
+  const efforts = chat.agent === 'claude' ? CLAUDE_EFFORTS : model?.efforts ?? [];
+  const opt = (v, label, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(label)}</option>`;
+  $('chat-model').innerHTML = opt('', chat.models[chat.agent] ? 'Default model' : 'Loading models', p.model)
+    + models.map((m) => opt(m.id, m.name, p.model)).join('');
+  $('chat-effort').innerHTML = opt('', 'Default effort', p.effort) + efforts.map((e) => opt(e, `${e[0].toUpperCase()}${e.slice(1)} effort`, p.effort)).join('');
+  $('chat-access').value = prefs.access;
+}
+
+async function loadModels() {
+  if (chat.agent !== 'codex' || chat.models.codex) return;
+  try { chat.models.codex = await api.chatModels(); } catch { chat.models.codex = []; }
+  renderPickers();
 }
 
 // What the agent is told about the thread with every message: the setup, and the results so far.
@@ -730,27 +872,51 @@ async function syncChat() {
   if (thread === chat.thread) return;
   chat.thread = thread;
   chat.items = [];
+  chat.draft = '';
   const saved = await api.chatLoad(thread);
   if (thread !== chat.thread) return;   // the user moved on while this loaded
   chat.items = saved.items;
-  if (saved.agent) chatAgent.value = chat.agent = saved.agent;
+  if (saved.agent && saved.agent !== chat.agent) { chatAgent.value = chat.agent = saved.agent; renderPickers(); loadModels(); }
   renderChat();
 }
 
-async function sendChat() {
-  const text = chatInput.value.trim();
-  if (!text || chat.working !== null) return;
-  chat.working = chat.thread;
-  chatInput.value = '';
+// Messages wait in the queue until the agent is free; the settings are the ones in force when each was written.
+function enqueue(text, agent = chat.agent) {
+  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: threadContext(), access: prefs.access, ...prefs[agent] });
+  chat.files = [];
+  pump();
+  renderChat();
+}
+
+async function pump() {
+  if (chat.working !== null || !chat.queue.length) return;
+  const { thread, ...msg } = chat.queue.shift();
+  chat.working = thread;
+  chat.lastAgent = msg.agent;
+  chat.draft = '';
   renderChat();
   try {
-    await api.chatSend({ agent: chat.agent, text, thread: chat.thread, about: threadContext() });
+    await api.chatSend({ ...msg, thread });
   } catch (err) {
     chat.working = null;
-    chatInput.value = text;
-    chat.items.push({ kind: 'error', text: errText(err) });
+    if (thread === chat.thread) chat.items.push({ kind: 'error', text: errText(err) });
     renderChat();
+    pump();
   }
+}
+
+function submitChat() {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  chatInput.value = '';
+  enqueue(text);
+}
+
+function attach(paths) {
+  chat.files.push(...paths.filter((p) => p && !chat.files.includes(p)));
+  document.body.classList.remove('chat-hidden');
+  renderChat();
+  chatInput.focus();
 }
 
 Object.assign(actions, {
@@ -766,33 +932,162 @@ Object.assign(actions, {
     document.body.classList.toggle('chat-hidden');
     if (!document.body.classList.contains('chat-hidden')) chatInput.focus();
   },
+  'chat-stop'() { chat.stopping = true; renderChat(); api.chatStop(); },
+  async 'chat-answer'(el) {
+    const m = chat.items.find((i) => i.id === el.dataset.id);
+    const allow = !!el.dataset.allow;
+    if (await api.chatAnswer(el.dataset.id, allow) && m) m.answer = allow ? 'allowed' : 'declined';
+    else if (m) m.answer = 'expired';
+    renderChat();
+  },
+  'chat-unqueue'(el) { chat.queue.splice(Number(el.dataset.i), 1); renderChat(); },
+  'chat-unattach'(el) { chat.files.splice(Number(el.dataset.i), 1); renderChat(); },
+  async 'chat-attach'() { attach(await api.chatPickFiles()); },
+  'second-opinion'() {
+    document.body.classList.remove('chat-hidden');
+    enqueue(SECOND_OPINION, chat.agent === 'claude' ? 'codex' : 'claude');
+  },
 });
 
-document.getElementById('chat-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  if (chat.working !== chat.thread) { sendChat(); return; }
-  chat.stopping = true;
-  renderChat();
-  api.chatStop();
-});
-
+$('chat-form').addEventListener('submit', (e) => { e.preventDefault(); submitChat(); });
 chatInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitChat(); }
 });
 
 // Switching agents keeps the transcript; the main process notes the switch on the next message.
-chatAgent.addEventListener('change', () => { chat.agent = chatAgent.value; renderChat(); });
+chatAgent.addEventListener('change', () => { chat.agent = chatAgent.value; renderPickers(); loadModels(); render(); renderChat(); });
+$('chat-model').addEventListener('change', (e) => {
+  prefs[chat.agent].model = e.target.value;
+  prefs[chat.agent].effort = '';   // efforts differ between models
+  remember('mlagent.chat', prefs);
+  renderPickers();
+});
+$('chat-effort').addEventListener('change', (e) => { prefs[chat.agent].effort = e.target.value; remember('mlagent.chat', prefs); });
+$('chat-access').addEventListener('change', (e) => { prefs.access = e.target.value; remember('mlagent.chat', prefs); renderChat(); });
+
+// Diffs load when first opened. 'toggle' does not bubble, so it is caught on the way down.
+chatLog.addEventListener('toggle', async (e) => {
+  const d = e.target;
+  if (d.tagName !== 'DETAILS' || !d.dataset.base) return;
+  const key = `${d.dataset.base} ${d.dataset.head} ${d.dataset.path}`;
+  const entry = diffs.get(key) ?? {};
+  entry.open = d.open;
+  diffs.set(key, entry);
+  if (!d.open || entry.html) return;
+  try {
+    entry.html = diffHtml(await api.chatDiff(d.dataset.base, d.dataset.head, d.dataset.path));
+  } catch (err) {
+    entry.html = `<span class="dim">${esc(errText(err))}</span>`;
+  }
+  d.querySelector('.diff').innerHTML = entry.html;
+}, true);
+
+// Files dropped anywhere, or pasted into the message box, go to the agent with the next message.
+// Electron would otherwise open a dropped file in the window.
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  attach([...e.dataTransfer.files].map(api.pathOf));
+});
+chatInput.addEventListener('paste', async (e) => {
+  const files = [...e.clipboardData.files];
+  if (!files.length) return;
+  e.preventDefault();
+  // A copied file has a path; a screenshot exists only in the clipboard, so it is saved first.
+  attach(await Promise.all(files.map(async (f) => api.pathOf(f) || api.chatPaste(f.name || 'pasted.png', new Uint8Array(await f.arrayBuffer())))));
+});
 
 api.onChatEvent((ev) => {
-  if (ev.kind === 'done') {
+  const { thread, ...item } = ev;
+  if (item.kind === 'done') {
     chat.working = null;
     chat.stopping = false;
+    chat.draft = '';
+    for (const m of chat.items) if (m.kind === 'ask' && !m.answer) m.answer = 'expired';
     refreshRuns();   // the agent may have started a run
-  } else if (ev.thread === chat.thread) {
-    chat.items.push({ kind: ev.kind, text: ev.text });
+    pump();
+  } else if (thread !== chat.thread) {
+    return;
+  } else if (item.kind === 'delta') {
+    chat.draft += item.text;
+    renderDraft();
+    return;
+  } else {
+    if (item.kind === 'text') chat.draft = '';
+    chat.items.push(item);
   }
   renderChat();
 });
 
+// ------------------------------------------------------------------ scheduled re-runs
+// A project can re-run itself daily or weekly with the settings of the run that scheduled it, on the
+// data file as it is by then. Schedules live in this window's storage and fire while the app is open;
+// one missed while it was closed runs once at the next launch. A re-run that moves the score by more
+// than the last winner's fold deviation raises a notification and a flag in the sidebar.
+const PERIODS = { daily: 864e5, weekly: 6048e5 };
+const schedules = remembered('mlagent.schedules', {});   // projectKey -> { every, next, opts, title, last }
+const saveSchedules = () => remember('mlagent.schedules', schedules);
+
+function rerunOptions(run) {
+  const c = run.config;
+  const kind = String(run.planner ?? '').split(':')[0];
+  return {
+    data: c.data, target: c.target, holdout: c.holdout, groupCol: c.group_col || '', timeCol: c.time_col || '',
+    planner: kind === 'openai' ? 'llm' : kind, budget: c.budget_s, maxExperiments: c.max_experiments, allow: c.allow || [],
+  };
+}
+
+function setSchedule(every) {
+  const run = state.run;
+  const key = projectKey(run);
+  if (!every) delete schedules[key];
+  else schedules[key] = { every, next: Date.now() + PERIODS[every], opts: rerunOptions(run), title: `${run.target} from ${tableName(run)}`, last: schedules[key]?.last ?? null };
+  saveSchedules();
+  render();
+}
+
+async function tick() {
+  if (state.live?.running) return;
+  const entry = Object.entries(schedules).find(([, s]) => s.next <= Date.now());
+  if (!entry) return;
+  const [key, s] = entry;
+  while (s.next <= Date.now()) s.next += PERIODS[s.every];   // days missed while closed run once, not once each
+  saveSchedules();
+  try {
+    const { dir } = await api.startRun(s.opts);
+    state.live = { dir, running: true, target: s.opts.target, data: s.opts.data, profile: null, status: 'Scheduled re-run: setting rows aside and profiling the data', experiments: [], scheduled: key };
+    renderRuns();
+  } catch (err) {
+    s.last = { at: Date.now(), moved: false, text: `The scheduled re-run could not start: ${errText(err)}` };
+    saveSchedules();
+    new Notification('MLAgent', { body: `${s.title}: ${s.last.text}` });
+  }
+}
+
+// After a scheduled run: compare its quoted score with the project's previous run.
+function judge(key, dir, error) {
+  const s = schedules[key];
+  if (!s) return;
+  const runs = state.runs.filter((r) => projectKey(r) === key && r.winner);
+  const now = runs.find((r) => r.dir === dir);
+  const before = runs.find((r) => r.dir !== dir);
+  // Holdout scores when both runs have one, cross-validated scores otherwise; never one of each.
+  const holdout = !!(now?.holdout && before?.holdout);
+  const quoted = (r) => (holdout ? r.holdout.score : show(r.winner.score, r.winner.metric));
+  let moved = false;
+  let text = error || (now ? `Scored ${fmt(quoted(now))}.` : 'No candidate produced a score.');
+  if (now && before) {
+    moved = Math.abs(quoted(now) - quoted(before)) > before.winner.score_std;
+    text = `${moved ? 'The score moved' : 'The score held'}: ${fmt(quoted(before))} before, ${fmt(quoted(now))} now.`;
+  }
+  s.last = { at: Date.now(), dir, moved, text };
+  saveSchedules();
+  if (moved || error) new Notification(moved ? 'MLAgent: a score moved' : 'MLAgent: a scheduled re-run failed', { body: `${s.title}. ${text}` });
+}
+
+setInterval(tick, 60000);
+setTimeout(tick, 5000);
+
+renderPickers();
 render();
 refreshRuns();
