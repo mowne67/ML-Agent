@@ -145,6 +145,7 @@ ipcMain.handle('start-run', (_e, o) => {
     ...(o.sourceRun ? [`--recipe=${path.join(insideRuns(o.sourceRun), 'recipe.json')}`, `--parent-run=${o.sourceRun}`] : []), `--out=${path.join(RUNS, name)}`,
     `--target=${str(o.target, 'target')}`, ...splitFlags(o),
     `--planner=${o.planner}`,
+    ...(o.model && o.planner !== 'fake' ? [`--model=${model(o.model)}`] : []),
     `--budget=${num(o.budget, 'time budget', 10, 86400)}`,
     `--max-experiments=${num(o.maxExperiments, 'experiment limit', 1, 200)}`,
     '--allow', ...allow,
@@ -235,6 +236,7 @@ ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRun
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 const MODEL = /^[\w./:[\]-]{1,120}$/;   // OpenCode names models provider/model
+const model = (v) => { if (!MODEL.test(v)) throw new Error('unknown model'); return v; };
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 let turn = null;            // the agent at work: { proc, completed, stopping }
 const asks = new Map();     // approval id -> { item, t, respond(allow) }, while the agent waits for an answer

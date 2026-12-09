@@ -29,7 +29,7 @@ const state = {
   view: 'new',             // 'new' | 'run'
   form: {
     data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
-    holdout: 20, planner: 'fake', budget: 300, maxExperiments: 8,
+    holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 8,
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
   },
@@ -49,12 +49,19 @@ const lowerIsBetter = (m) => m.startsWith('neg_');
 const show = (raw, m) => (lowerIsBetter(m) ? -raw : raw);   // sklearn negates error metrics
 const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(4));
 
+// 'kind:model:effort'. OpenCode model ids can hold colons themselves (ollama/qwen3:27b).
+function plannerParts(p) {
+  const parts = String(p || '').split(':');
+  const model = parts.slice(1, -1).join(':') || parts[1];
+  return { kind: parts[0], model: model && model !== 'default' ? model : '' };
+}
+
 function plannerName(p) {
-  const [kind, model] = String(p || '').split(':');
+  const { kind, model } = plannerParts(p);
   if (kind === 'fake') return 'the offline sequence';
-  if (kind === 'claude') return model && model !== 'default' ? `Claude Code (${model})` : 'Claude Code';
-  if (kind === 'codex') return model && model !== 'default' ? `Codex (${model})` : 'Codex';
-  if (kind === 'opencode') return model && model !== 'default' ? `OpenCode (${model})` : 'OpenCode';
+  if (kind === 'claude') return model ? `Claude Code (${model})` : 'Claude Code';
+  if (kind === 'codex') return model ? `Codex (${model})` : 'Codex';
+  if (kind === 'opencode') return model ? `OpenCode (${model})` : 'OpenCode';
   if (kind === 'openai') return `OpenAI ${model}`;
   return p || 'an unknown planner';
 }
@@ -255,6 +262,7 @@ function renderNew() {
       <label class="field"><span>Planner</span><select data-field="planner">
         ${Object.entries(PLANNERS).map(([k, label]) => `<option value="${k}" ${k === f.planner ? 'selected' : ''}>${esc(label)}</option>`).join('')}
       </select></label>
+      ${plannerModelField(f)}
       <label class="field"><span>Time limit</span><input type="number" data-field="budget" min="10" step="30" value="${esc(f.budget)}"> seconds</label>
       <label class="field"><span>Experiment limit</span><input type="number" data-field="maxExperiments" min="1" max="200" value="${esc(f.maxExperiments)}"></label>
       <button class="btn primary" data-action="start" ${state.live?.running ? 'disabled' : ''}>Start run</button>
@@ -566,7 +574,7 @@ const actions = {
     const f = state.form;
     try {
       const { dir } = await api.startRun({
-        ...runOptions(), planner: f.planner, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
+        ...runOptions(), planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
       });
       state.live = { dir, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
       if (chat.working === '') chat.working = dir;   // the set-up conversation is now this run's
@@ -585,7 +593,8 @@ const actions = {
     Object.assign(state.form, { sourceRun: run.dir, target: c.target, holdout: c.holdout * 100,
       use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || '',
       timeCol: c.time_col || '', seed: c.seed, folds: c.folds,
-      planner: String(run.planner).split(':')[0] === 'openai' ? 'llm' : String(run.planner).split(':')[0],
+      planner: plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
+      model: plannerParts(run.planner).model,
       budget: c.budget_s, maxExperiments: c.max_experiments });
     render();
   },
@@ -654,6 +663,7 @@ main.addEventListener('change', (e) => {
   if (!field) return;
   if (field === 'sample') { if (el.value) setData(`demo:${el.value}`); return; }
   f[field] = el.value;
+  if (field === 'planner') { f.model = ''; render(); loadModels(f.planner); return; }
   // Anything that changes which rows or columns the run sees makes the review stale.
   if (['target', 'groupCol', 'timeCol', 'holdout'].includes(field)) { f.review = null; render(); }
 });
@@ -881,11 +891,25 @@ function renderPickers() {
   $('chat-access').value = prefs.access;
 }
 
-async function loadModels() {
-  const agent = chat.agent;
-  if (chat.models[agent]) return;
+// The chat and the planner picker share one list per agent.
+async function loadModels(agent = chat.agent) {
+  if (!Object.hasOwn(chat.models, agent) || chat.models[agent]) return;
   try { chat.models[agent] = await api.chatModels(agent); } catch { chat.models[agent] = []; }
   renderPickers();
+  if (state.view === 'new') render();
+}
+
+// The agent CLIs list their models; the offline sequence has none, and the OpenAI API takes MLAGENT_MODEL.
+function plannerModelField(f) {
+  if (!Object.hasOwn(chat.models, f.planner)) return '';
+  const models = chat.models[f.planner];
+  if (!models) loadModels(f.planner);
+  // A forked run may name a model the list no longer has; keep it selectable.
+  const list = f.model && !models?.some((m) => m.id === f.model) ? [{ id: f.model, name: f.model }, ...(models ?? [])] : models ?? [];
+  return `<label class="field"><span>Model</span><select data-field="model">
+    <option value="">${models ? 'Default model' : 'Loading models'}</option>
+    ${list.map((m) => `<option value="${esc(m.id)}" ${m.id === f.model ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
+  </select></label>`;
 }
 
 // What the agent is told about the thread with every message: the setup, and the results so far.
