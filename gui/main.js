@@ -6,11 +6,12 @@ nativeTheme.themeSource = 'dark';   // the app is dark only, native dialogs and 
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
+const { portableHistory } = require('./chat-context.cjs');
 
 // Opened from Finder (no TERM), macOS hands the app a bare PATH; borrow the login shell's
-// so the claude and codex planners are found.
+// so the claude, codex and opencode planners are found.
 if (process.platform === 'darwin' && !process.env.TERM) {
   try {
     const out = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'echo "__PATH__$PATH"'],
@@ -45,7 +46,7 @@ function findRoot() {
     dialog.showMessageBoxSync({ type: 'warning', message: `${dir} has no mlagent/cli.py. Choose the ML-Agent checkout.` });
   }
 }
-const PLANNERS = new Set(['fake', 'claude', 'codex', 'llm']);
+const PLANNERS = new Set(['fake', 'claude', 'codex', 'opencode', 'llm']);
 
 let win = null;
 let child = null;
@@ -86,8 +87,10 @@ const num = (v, name, lo, hi) => {
 
 function splitFlags(o) {
   const flags = [`--holdout=${num(o.holdout, 'holdout', 0, 0.5)}`];
-  if (o.groupCol) flags.push(`--group-col=${str(o.groupCol, 'group column')}`);
-  if (o.timeCol) flags.push(`--time-col=${str(o.timeCol, 'time column')}`);
+  flags.push(`--group-col=${o.groupCol ? str(o.groupCol, 'group column') : ''}`);
+  flags.push(`--time-col=${o.timeCol ? str(o.timeCol, 'time column') : ''}`);
+  if (o.seed != null) flags.push(`--seed=${num(o.seed, 'seed', 0, 4294967295)}`);
+  if (o.folds != null) flags.push(`--folds=${num(o.folds, 'folds', 2, 100)}`);
   return flags;
 }
 
@@ -96,6 +99,25 @@ function insideRuns(dir) {
   if (path.dirname(full) !== RUNS) throw new Error('not a run directory');
   return full;
 }
+
+function startScheduler() {
+  fs.mkdirSync(RUNS, { recursive: true });
+  const log = fs.openSync(path.join(RUNS, '.scheduler.log'), 'a');
+  const worker = spawn(PYTHON, ['-m', 'mlagent.cli', 'schedule', 'worker', `--root=${RUNS}`], {
+    cwd: ROOT, detached: true, stdio: ['ignore', log, log], env: process.env,
+  });
+  worker.on('error', (error) => console.error('Scheduler could not start', error));
+  worker.unref();
+  fs.closeSync(log);
+}
+
+ipcMain.handle('schedules', () => collectJson(['schedule', 'list', `--root=${RUNS}`]));
+ipcMain.handle('set-schedule', async (_e, dir, every) => {
+  if (!['daily', 'weekly', 'off'].includes(every)) throw new Error('unknown schedule');
+  const result = await collectJson(['schedule', 'set', `--root=${RUNS}`, `--run-dir=${insideRuns(dir)}`, `--every=${every}`]);
+  if (every !== 'off') startScheduler();
+  return result;
+});
 
 ipcMain.handle('pick-data', async () => {
   const res = await dialog.showOpenDialog(win, {
@@ -116,22 +138,32 @@ ipcMain.handle('review', (_e, o) =>
 ipcMain.handle('start-run', (_e, o) => {
   if (child) throw new Error('a run is already in progress');
   if (!PLANNERS.has(o.planner)) throw new Error('unknown planner');
-  const name = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  const name = new Date().toISOString().replace(/[-:.]/g, '');
   const allow = (o.allow || []).map((c) => str(c, 'allowed column'));
   const args = [
-    'run', '--events', `--out=${path.join(RUNS, name)}`,
+    'run', '--events',
+    ...(o.sourceRun ? [`--recipe=${path.join(insideRuns(o.sourceRun), 'recipe.json')}`, `--parent-run=${o.sourceRun}`] : []), `--out=${path.join(RUNS, name)}`,
     `--target=${str(o.target, 'target')}`, ...splitFlags(o),
     `--planner=${o.planner}`,
     `--budget=${num(o.budget, 'time budget', 10, 86400)}`,
     `--max-experiments=${num(o.maxExperiments, 'experiment limit', 1, 200)}`,
-    ...(allow.length ? ['--allow', ...allow] : []),
+    '--allow', ...allow,
     '--', str(o.data, 'data'),
   ];
 
+  return launchRun(args, name);
+});
+
+ipcMain.handle('resume-run', (_e, dir) => {
+  if (child) throw new Error('a run is already in progress');
+  return launchRun(['resume', '--events', '--', insideRuns(dir)], dir, false);
+});
+
+function launchRun(args, name, adoptDraft = true) {
   child = mlagent(args);
   // The conversation held while setting this run up becomes the run's own.
   const draft = threads.get('');
-  if (draft?.items.length) {
+  if (adoptDraft && draft?.items.length) {
     threads.delete('');
     draft.dir = name;
     threads.set(name, draft);
@@ -149,7 +181,7 @@ ipcMain.handle('start-run', (_e, o) => {
     send({ event: 'exit', code, message: code ? lastLine(err) : null, dir: name });
   });
   return { dir: name };
-});
+}
 
 // SIGINT becomes KeyboardInterrupt in Python, which the controller turns into "stop and keep best".
 ipcMain.handle('stop-run', () => { if (child) child.kill('SIGINT'); });
@@ -171,7 +203,7 @@ ipcMain.handle('list-runs', () => {
         const r = JSON.parse(fs.readFileSync(file, 'utf8'));
         return {
           dir: d.name, mtime: fs.statSync(file).mtimeMs, target: r.profile?.target,
-          data: r.config?.data ?? null, winner: r.winner, holdout: r.holdout ?? null,
+          status: r.status, data: r.config?.data ?? null, winner: r.winner, holdout: r.holdout ?? null,
           planner: r.planner, split: splitOf(r.config), ...shapeOf(r),
         };
       } catch {
@@ -184,7 +216,11 @@ ipcMain.handle('list-runs', () => {
 
 ipcMain.handle('read-run', (_e, dir) => {
   const r = JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'run.json'), 'utf8'));
-  return { ...r, split: splitOf(r.config), ...shapeOf(r) };
+  let parent = null;
+  if (r.config?.parent_run) {
+    try { parent = JSON.parse(fs.readFileSync(path.join(insideRuns(r.config.parent_run), 'run.json'), 'utf8')); } catch { /* parent may have been removed */ }
+  }
+  return { ...r, parent, hasRecipe: fs.existsSync(path.join(insideRuns(dir), 'recipe.json')), split: splitOf(r.config), ...shapeOf(r) };
 });
 ipcMain.handle('open-report', (_e, dir) => shell.openPath(path.join(insideRuns(dir), 'report.md')));
 ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRuns(dir), 'run.json')));
@@ -194,11 +230,11 @@ ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRun
 // runs/<id>/chat.json. The run being set up on the New run screen is thread '': its conversation
 // lives in memory and moves into the run when it starts. Agents always work in the checkout.
 // One agent works at a time, one process per message. The message reaches the agent over stdin,
-// never as an argument, so nothing typed in the chat can become a command-line flag. Both CLIs
+// never as an argument, so nothing typed in the chat can become a command-line flag. The CLIs
 // stream JSON both ways, which is how their approval requests reach the user and come back.
-const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-const MODEL = /^[\w.:[\]-]{1,80}$/;
+const MODEL = /^[\w./:[\]-]{1,120}$/;   // OpenCode names models provider/model
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 let turn = null;            // the agent at work: { proc, completed, stopping }
 const asks = new Map();     // approval id -> { item, t, respond(allow) }, while the agent waits for an answer
@@ -242,7 +278,7 @@ const short = (p) => (p && p.startsWith(ROOT + path.sep) ? path.relative(ROOT, p
 // Agents often wrap commands in a shell call or a `cd` into the folder they already run in.
 const command = (c) => String(c).replace(/^\/bin\/\w+ -lc /, '').replace(/^"([\s\S]*)"$|^'([\s\S]*)'$/, '$1$2')
   .replace(/^cd ("[^"]*"|'[^']*'|\S+) && /, '');
-const lost = (agent) => `${AGENT_NAMES[agent]} could not pick this conversation up again. Your next message starts a fresh one; it will not remember the messages above.`;
+const lost = (agent) => `${AGENT_NAMES[agent]} could not pick this conversation up again. Your next message starts a fresh one; it will receive saved conversation context.`;
 
 // One JSON message per line. A handler that throws must not take the app down with it.
 function onLines(stream, fn) {
@@ -322,16 +358,17 @@ function claudeTurn(o, t, context, out) {
   return run;
 }
 
-// One `codex app-server` process, JSON-RPC over stdio. `handle` gets its notifications and requests.
-function appServer(handle) {
-  const proc = spawn('codex', ['app-server'], { cwd: ROOT, env: process.env });
+// One JSON-RPC process over stdio. `handle` gets its notifications and requests; `base` goes into
+// every message (ACP wants jsonrpc: '2.0', Codex's app-server does without).
+function jsonRpc(bin, args, handle, base = {}) {
+  const proc = spawn(bin, args, { cwd: ROOT, env: process.env });
   const waiting = new Map();
   let next = 0;
-  const send = (m) => { if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify(m)}\n`); };
+  const send = (m) => { if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify({ ...base, ...m })}\n`); };
   const call = (method, params) => new Promise((resolve, reject) => { waiting.set(++next, { resolve, reject }); send({ id: next, method, params }); });
   const fail = (e) => { for (const w of waiting.values()) w.reject(e); waiting.clear(); };
   proc.on('error', fail);
-  proc.on('close', () => fail(new Error('Codex exited.')));
+  proc.on('close', () => fail(new Error(`${bin} exited.`)));
   proc.stdin.on('error', () => { /* it exited; 'close' reports it */ });
   onLines(proc.stdout, (m) => {
     if (m.id == null || m.method) return handle(m);
@@ -339,9 +376,16 @@ function appServer(handle) {
     waiting.delete(m.id);
     if (m.error) w?.reject(new Error(m.error.message)); else w?.resolve(m.result);
   });
+  return { proc, send, call };
+}
+
+// One `codex app-server` process.
+function appServer(handle) {
+  const rpc = jsonRpc('codex', ['app-server'], handle);
+  const { send, call } = rpc;
   const ready = call('initialize', { clientInfo: { name: 'mlagent', title: 'MLAgent', version: app.getVersion() }, capabilities: null })
     .then(() => send({ method: 'initialized', params: {} }));
-  return { proc, send, call, ready };
+  return { ...rpc, ready };
 }
 
 function codexItem(it, out) {
@@ -389,6 +433,90 @@ function codexTurn(o, t, context, out) {
     await rpc.call('turn/start', { threadId: th.id, input, model: o.model, effort: o.effort });
   })().catch((e) => { out.item({ kind: 'error', text: e.message }); rpc.proc.kill(); });
   return run;
+}
+
+// OpenCode over the Agent Client Protocol. `opencode acp` talks to OpenCode's background service, which
+// keeps the session and applies the user's own OpenCode permissions; anything set to "ask" comes here.
+// Ask first picks OpenCode's Plan agent, which cannot edit files.
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+function opencodeTurn(o, t, context, out) {
+  let live = false;            // a resumed session can replay its history; only this turn's updates count
+  let text = '';
+  const calls = new Map();     // tool call id -> { title, kind, rawInput }
+  const declined = new Set();
+  const flush = () => { if (text.trim()) out.item({ kind: 'text', text }); text = ''; };
+  const rpc = jsonRpc('opencode', ['acp'], (m) => {
+    const p = m.params || {};
+    if (m.method === 'session/update' && live) {
+      const u = p.update || {};
+      if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') { text += u.content.text; out.delta(u.content.text); }
+      else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+        if (u.sessionUpdate === 'tool_call') flush();
+        const c = Object.assign(calls.get(u.toolCallId) ?? {}, Object.fromEntries(Object.entries(u).filter(([, v]) => v != null)));
+        calls.set(u.toolCallId, c);
+        if ((c.status === 'completed' || c.status === 'failed') && !c.shown && !declined.has(u.toolCallId)) {
+          c.shown = true;
+          out.item({ kind: 'tool', text: `${opencodeTool(c)}${c.status === 'failed' ? ' (failed)' : ''}` });
+        }
+      }
+    } else if (m.method === 'session/request_permission') {
+      const c = { ...calls.get(p.toolCall?.toolCallId), ...p.toolCall };
+      const pick = (kind) => p.options?.find((x) => x.kind === kind)?.optionId;
+      out.ask(opencodeAsk(c), (allow) => {
+        if (!allow) declined.add(c.toolCallId);
+        const optionId = pick(allow ? 'allow_once' : 'reject_once');
+        rpc.send({ id: m.id, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } });
+      });
+    } else if (m.id != null && m.method) rpc.send({ id: m.id, error: { code: -32601, message: 'MLAgent cannot answer this request.' } });
+  }, { jsonrpc: '2.0' });
+  const run = { proc: rpc.proc, completed: false };
+  let session = null;
+  // Stopping asks OpenCode to cancel, so its service does not carry on without us; the prompt then returns.
+  run.cancel = () => {
+    if (session) rpc.send({ method: 'session/cancel', params: { sessionId: session } });
+    setTimeout(() => rpc.proc.kill(), session ? 5000 : 0);
+  };
+  (async () => {
+    await rpc.call('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'mlagent', title: 'MLAgent', version: app.getVersion() } });
+    const where = { cwd: ROOT, mcpServers: [] };
+    if (t.sessions.opencode) {
+      session = (await rpc.call('session/resume', { sessionId: t.sessions.opencode, ...where }).catch(() => null)) && t.sessions.opencode;
+      if (!session) out.item({ kind: 'note', text: lost('opencode') });
+    }
+    session ||= (await rpc.call('session/new', where)).sessionId;
+    t.sessions.opencode = session;
+    const set = (configId, value) => rpc.call('session/set_config_option', { sessionId: session, configId, value });
+    await set('mode', o.access === 'ask' ? 'plan' : 'build');
+    if (o.model) await set('model', o.model);
+    if (o.effort) await set('effort', o.effort).catch(() => { /* this model has no such effort; keep its default */ });
+    const images = o.files.filter((f) => IMAGE.test(f)).map((f) => ({
+      type: 'image', mimeType: MIME[path.extname(f).slice(1).toLowerCase()], data: fs.readFileSync(f).toString('base64') }));
+    live = true;
+    await rpc.call('session/prompt', { sessionId: session, prompt: [{ type: 'text', text: `${context}\n\n${o.message}` }, ...images] });
+    flush();
+    run.completed = true;
+    rpc.proc.kill();
+  })().catch((e) => { flush(); out.item({ kind: 'error', text: e.message }); rpc.proc.kill(); });
+  return run;
+}
+
+function opencodeAsk(c) {
+  const i = c.rawInput || {};
+  if (c.kind === 'execute') return { title: 'Run a command', detail: command(i.command ?? c.title ?? '') };
+  const file = short(i.filePath ?? i.path ?? c.locations?.[0]?.path ?? 'a file');
+  if (c.kind === 'edit') return { title: `Edit ${file}`, detail: i.newString ?? i.content ?? '' };
+  if (c.kind === 'read') return { title: `Read ${file}`, detail: '' };
+  return { title: `Use ${c.title || c.name || 'a tool'}`, detail: JSON.stringify(i, null, 2) };
+}
+
+function opencodeTool(c) {
+  const i = c.rawInput || {};
+  if (c.kind === 'execute') return `Ran ${command(i.command ?? c.title ?? '')}`;
+  if (c.kind === 'edit' || c.kind === 'delete' || c.kind === 'move') return `Edited ${short(i.filePath ?? i.path ?? c.locations?.[0]?.path ?? c.title)}`;
+  if (c.kind === 'read') return `Read ${short(i.filePath ?? i.path ?? c.locations?.[0]?.path ?? c.title)}`;
+  if (c.kind === 'search') return `Searched for ${i.pattern ?? i.query ?? c.title}`;
+  if (c.kind === 'fetch') return `Fetched ${i.url ?? c.title}`;
+  return `Used ${c.title || c.name || 'a tool'}`;
 }
 
 // What the checkout looks like on disk, as a git tree: tracked and untracked files, ignored ones aside.
@@ -443,9 +571,17 @@ ipcMain.handle('chat-new', (_e, dir) => {
   saveThread(t);
 });
 
-// Codex lists its models; Claude Code takes aliases, which the page knows.
+// Codex and OpenCode list their models; Claude Code takes aliases, which the page knows.
 let codexModels = null;
-ipcMain.handle('chat-models', () => {
+let opencodeModels = null;
+ipcMain.handle('chat-models', (_e, agent) => {
+  if (agent === 'opencode') {
+    // OpenCode lists ids only; each model's efforts show up only inside a session, so the page offers low to high.
+    opencodeModels ??= new Promise((resolve, reject) => execFile('opencode', ['models'], { cwd: ROOT, timeout: 30000 }, (e, stdout) => (e ? reject(e)
+      : resolve(stdout.split('\n').map((l) => l.trim()).filter((l) => MODEL.test(l)).map((id) => ({ id, name: id }))))))
+      .catch((e) => { opencodeModels = null; throw e; });
+    return opencodeModels;
+  }
   codexModels ??= (async () => {
     const rpc = appServer(() => {});
     try {
@@ -484,13 +620,13 @@ ipcMain.handle('chat-send', (_e, o) => {
   const text = str(o.text, 'message');
   const files = (Array.isArray(o.files) ? o.files : []).slice(0, 20).map(attachment);
   const t = thread(o.thread);
-  const context = chatContext(t.dir ? insideRuns(t.dir) : null, typeof o.about === 'string' ? o.about.slice(0, 12000) : '');
+  const context = [chatContext(t.dir ? insideRuns(t.dir) : null, typeof o.about === 'string' ? o.about.slice(0, 12000) : ''), portableHistory(t.items)].filter(Boolean).join('\n\n');
   const message = files.length ? `${text}\n\nAttached files:\n${files.map((f) => `- ${f}`).join('\n')}` : text;
   const resumed = t.sessions[o.agent];
   const send = (ev) => win && !win.isDestroyed() && win.webContents.send('chat-event', { thread: t.dir, ...ev });
   let finished = false;
   let answered = false;
-  const emit = (item) => { if (!finished) { t.items.push(item); send(item); } };
+  const emit = (item) => { if (!finished) { if (item.kind === 'text') item.agent = o.agent; t.items.push(item); send(item); } };
   const out = {
     item: (item) => { answered ||= item.kind !== 'error'; emit(item); },
     delta: (d) => { if (!finished && d) send({ kind: 'delta', text: d }); },
@@ -522,19 +658,19 @@ ipcMain.handle('chat-send', (_e, o) => {
   };
 
   if (t.agent && t.agent !== o.agent && t.items.length) {
-    emit({ kind: 'note', text: `Switched to ${AGENT_NAMES[o.agent]}. It only knows its own part of this conversation.` });
+    emit({ kind: 'note', text: `Switched to ${AGENT_NAMES[o.agent]}. Saved conversation context is included for continuity.` });
   }
   t.agent = o.agent;
   emit({ kind: 'user', text, files });
   saveThread(t);
 
   const opts = { message, files, access: o.access === 'ask' ? 'ask' : 'auto', model: o.model || null, effort: o.effort || null };
-  const run = (o.agent === 'claude' ? claudeTurn : codexTurn)(opts, t, context, out);
+  const run = { claude: claudeTurn, codex: codexTurn, opencode: opencodeTurn }[o.agent](opts, t, context, out);
   turn = run;
   run.proc.stdin.on('error', () => { /* the process failed to start; 'error' below reports it */ });
   run.proc.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
   run.proc.on('error', (e) => finish(e.code === 'ENOENT'
-    ? `${o.agent === 'claude' ? 'claude' : 'codex'} was not found. Install it, or check that it is on your login shell's PATH.` : e.message));
+    ? `${o.agent} was not found. Install it, or check that it is on your login shell's PATH.` : e.message));
   run.proc.on('close', (code, signal) => finish(!run.completed && !run.stopping && (code || signal) ? lastLine(err) : null));
 });
 
@@ -551,7 +687,7 @@ ipcMain.handle('chat-answer', (_e, id, allow) => {
 ipcMain.handle('chat-stop', () => {
   if (!turn) return;
   turn.stopping = true;
-  turn.proc.kill('SIGTERM');
+  if (turn.cancel) turn.cancel(); else turn.proc.kill('SIGTERM');
 });
 
 app.whenReady().then(() => {
@@ -560,6 +696,7 @@ app.whenReady().then(() => {
   RUNS = path.join(ROOT, 'runs');
   PYTHON = process.env.MLAGENT_PYTHON
     || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  if (fs.existsSync(path.join(RUNS, '.schedules'))) startScheduler();
   win = new BrowserWindow({
     width: 1440,
     height: 900,

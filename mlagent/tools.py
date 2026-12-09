@@ -398,7 +398,9 @@ def package(fitted: Pipeline, schema: dict, run: dict, leaderboard: list[dict], 
     out_dir.mkdir(parents=True, exist_ok=True)
     joblib.dump(fitted, out_dir / "predictor.joblib")
     (out_dir / "schema.json").write_text(json.dumps(schema, indent=2))
-    (out_dir / "run.json").write_text(json.dumps(run, indent=2, default=_jsonable))
+    from .persistence import write_json
+
+    write_json(out_dir / "run.json", run)
     pd.DataFrame(leaderboard).to_csv(out_dir / "leaderboard.csv", index=False)
     (out_dir / "requirements.lock").write_text(_env_lock())
     return {name: str(out_dir / name) for name in

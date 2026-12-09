@@ -14,7 +14,7 @@ const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n 
 const kaggleRef = (data) => data.slice(7).split('/').slice(0, 2).join('/');   // kaggle:owner/dataset/file -> owner/dataset
 
 const SAMPLES = { breast_cancer: 'Breast cancer (classification)', wine: 'Wine (3 classes)', diabetes: 'Diabetes (regression)' };
-const PLANNERS = { fake: 'Offline sequence, no account needed', claude: 'Claude Code', codex: 'Codex', llm: 'OpenAI API' };
+const PLANNERS = { fake: 'Offline sequence, no account needed', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', llm: 'OpenAI API' };
 const STOPS = {
   max_experiments: 'Used every experiment in the budget.',
   budget: 'Ran out of time.',
@@ -54,6 +54,7 @@ function plannerName(p) {
   if (kind === 'fake') return 'the offline sequence';
   if (kind === 'claude') return model && model !== 'default' ? `Claude Code (${model})` : 'Claude Code';
   if (kind === 'codex') return model && model !== 'default' ? `Codex (${model})` : 'Codex';
+  if (kind === 'opencode') return model && model !== 'default' ? `OpenCode (${model})` : 'OpenCode';
   if (kind === 'openai') return `OpenAI ${model}`;
   return p || 'an unknown planner';
 }
@@ -133,7 +134,7 @@ function planDiff(lead, plan) {
 function fromRecord(r, dir) {
   const v = r.validation_protocol || {};
   return {
-    dir, running: false, data: r.config?.data, target: r.profile.target, profile: r.profile,
+    parent: r.parent, datasetId: r.dataset_id, hasRecipe: r.hasRecipe, dir, running: false, savedStatus: r.status, data: r.config?.data, target: r.profile.target, profile: r.profile,
     metric: r.config.metric, planner: r.planner,
     validation: { cv: v.cv, folds: v.folds, holdout_rows: v.holdout_rows ?? 0 },
     limits: { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments, max_tokens: r.planner_tokens ? r.config.max_tokens : 0 },
@@ -187,7 +188,7 @@ function renderNew() {
 
   let html = `<div class="page">
     <header class="head"><div>
-      <h1>New run</h1>
+<h1>${f.sourceRun ? `Fork of ${esc(f.sourceRun)}` : 'New run'}</h1>
       <p class="dim">Pick a table and the column to predict. MLAgent checks the data before any model is trained, and asks you about anything it is unsure of.</p>
     </div></header>
 
@@ -267,13 +268,17 @@ function renderNew() {
 
 function renderRun(run) {
   const prof = run.profile;
+  const schedule = schedules[projectKey(run)];
+  const scheduledActive = schedule?.last?.running && schedule.last.dir === run.dir;
+  const interrupted = ['searching', 'finalizing'].includes(run.savedStatus);
   const head = `<header class="head">
     <div>
       <h1>Predicting <code>${esc(run.target)}</code> from ${esc(tableName(run))}</h1>
       ${prof ? `<p class="dim">${plural(prof.n_rows, 'row')} in the search, ${run.validation.holdout_rows.toLocaleString()} held out.
         ${esc(run.validation.cv)}, ${run.validation.folds} folds, scored by ${esc(metricName(run.metric))}. Planned by ${esc(plannerName(run.planner))}.</p>` : ''}
     </div>
-    <div class="actions">${run.running
+    <div class="actions">${!run.running && run.hasRecipe ? '<button class="btn" data-action="fork">Fork run</button>' : ''}${!run.running && !scheduledActive && interrupted
+      ? '<button class="btn" data-action="resume">Resume run</button>' : ''}${run.running
       ? `<button class="btn" data-action="stop" ${run.stopping ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>`
       : run.dir && run.winnerId != null ? `<button class="btn" data-action="report">Open report</button><button class="btn" data-action="reveal">Show files</button>
         <button class="btn" data-action="second-opinion">Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it</button>
@@ -301,7 +306,11 @@ function renderRun(run) {
 
   return `<div class="page">${head}${meters}${status}
     ${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}
+    ${schedule ? `<p class="note">Next scheduled run ${esc(when(schedule.next))}.
+      ${esc(schedule.last?.text || '')}
+      ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>` : ''}
     ${renderLedger(run)}
+    ${renderParent(run)}
     ${!run.running && run.winnerId != null ? renderVerdict(run) : ''}
     <div class="lower">${renderKeptOut(prof)}${run.running ? '' : renderImportances(run)}</div>
     <p class="foot">Deployment is a human decision. Nothing here approves this model for production.</p>
@@ -359,6 +368,20 @@ function renderLedger(run) {
   return `<div class="ledger-head"><h2>Experiments</h2><div class="ticks" aria-hidden="true">${tickLabels}</div><div></div></div>
     <ol class="ledger">${rows || '<li class="note">The baseline is being measured.</li>'}</ol>
     ${ok.length ? `<div class="key"><i></i>Within one fold deviation of the ${run.running ? 'leader' : 'winner'}. Better scores are to the right. Select a row to compare it fold by fold.</div>` : ''}`;
+}
+
+function renderParent(run) {
+  const parent = run.parent;
+  if (!parent) return '';
+  const current = leaderOf(run);
+  const previous = parent.experiments.find((e) => e.id === parent.winner?.id);
+  const sameSplit = ['seed', 'folds', 'holdout', 'group_col', 'time_col', 'metric']
+    .every((k) => run.config[k] === parent.config[k]);
+  const comparable = run.datasetId && run.datasetId === parent.dataset_id && sameSplit;
+  return `<section><h2>Compared with parent run ${esc(run.config.parent_run)}</h2>
+    ${comparable && current && previous ? renderCompare(current, previous, run.metric)
+      : '<p class="note">The data, metric or validation split differs, or a winner is missing. Paired fold comparison is unavailable.</p>'}
+    ${comparable && run.holdout && parent.holdout ? '<p class="note">These runs reuse holdout rows. Selecting between their holdout scores biases the estimate.</p>' : ''}</section>`;
 }
 
 function renderCompare(e, lead, m) {
@@ -421,7 +444,7 @@ function renderImportances(run) {
 // ponytail: the key is the path as recorded, so one file reached by two spellings makes two projects.
 // Runs from before the data file was recorded are told apart by the table's size instead.
 const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
-const PLANNER_SHORT = { fake: 'Offline', claude: 'Claude Code', codex: 'Codex', openai: 'OpenAI' };
+const PLANNER_SHORT = { fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
 const MODEL_NAMES = { hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge regression', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
 const modelName = (label) => MODEL_NAMES[String(label).split('(')[0]] ?? label;
@@ -449,9 +472,13 @@ function renderRuns() {
       }
       const score = r.winner ? `${fmt(r.holdout ? r.holdout.score : r.winner.score)}` : 'no model';
       const current = onScreen?.dir === r.dir && onScreen !== state.live;
+      const scheduled = schedules[projectKey(r)]?.last;
+      let title = r.winner ? modelName(r.winner.model) : 'No model';
+      if (['searching', 'finalizing'].includes(r.status)) title = 'Interrupted run';
+      if (scheduled?.running && scheduled.dir === r.dir) title = 'Scheduled run working';
       return `<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
         title="${esc(`${when(r.mtime)}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score` : 'No candidate produced a score'}`)}">
-        <span class="t">${esc(r.winner ? modelName(r.winner.model) : 'No model')}</span>
+        <span class="t">${esc(title)}</span>
         <span class="s">${esc([whenShort(r.mtime), planner].filter(Boolean).join(' · '))}</span>
         <span class="v">${esc(r.winner ? score : '')}</span></button></li>`;
     });
@@ -481,6 +508,7 @@ const errText = (err) => String(err?.message || err).replace(/^Error invoking re
 function fail(err) {
   state.form.busy = false;
   state.form.error = errText(err);
+  if (state.view === 'run' && state.run) state.run.error = errText(err);
   render();
 }
 
@@ -500,13 +528,13 @@ async function setData(data) {
 function runOptions() {
   const f = state.form;
   return {
-    data: f.data, target: f.target, holdout: Number(f.holdout) / 100,
+    sourceRun: f.sourceRun, seed: f.seed, folds: f.folds, data: f.data, target: f.target, holdout: Number(f.holdout) / 100,
     groupCol: f.use === 'groups' ? f.groupCol : '', timeCol: f.use === 'time' ? f.timeCol : '',
   };
 }
 
 const actions = {
-  new() { state.view = 'new'; render(); main.focus(); },
+  new() { state.form.sourceRun = null; state.form.seed = state.form.folds = null; state.view = 'new'; render(); main.focus(); },
   async pick() { const p = await api.pickData(); if (p) setData(p); },
   async 'kaggle-pick'(el) {
     const f = state.form;
@@ -546,6 +574,26 @@ const actions = {
       state.run = state.live;
       state.view = 'run';
       state.expanded.clear();
+      render();
+    } catch (err) { fail(err); }
+  },
+  async fork() {
+    const run = state.run;
+    const c = run.config;
+    state.view = 'new';
+    await setData(c.data);
+    Object.assign(state.form, { sourceRun: run.dir, target: c.target, holdout: c.holdout * 100,
+      use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || '',
+      timeCol: c.time_col || '', seed: c.seed, folds: c.folds,
+      planner: String(run.planner).split(':')[0] === 'openai' ? 'llm' : String(run.planner).split(':')[0],
+      budget: c.budget_s, maxExperiments: c.max_experiments });
+    render();
+  },
+  async resume() {
+    try {
+      const { dir } = await api.resumeRun(state.run.dir);
+      state.live = { ...state.run, dir, running: true, stopping: false, status: 'Resuming saved experiments' };
+      state.run = state.live;
       render();
     } catch (err) { fail(err); }
   },
@@ -616,7 +664,7 @@ api.onRunEvent(async (ev) => {
   if (ev.event === 'start') {
     Object.assign(live, {
       profile: ev.profile, metric: ev.metric, planner: ev.planner, validation: ev.validation, limits: ev.limits,
-      budget: { elapsed_s: 0, experiments: 0, tokens: 0 }, startedAt: Date.now(), winnerId: null,
+      experiments: ev.experiments || [], budget: ev.budget || { elapsed_s: 0, experiments: 0, tokens: 0 }, startedAt: Date.now() - (ev.budget?.elapsed_s || 0) * 1000, winnerId: null,
     });
   } else if (ev.event === 'experiment') {
     live.experiments.push(ev.record);
@@ -632,11 +680,11 @@ api.onRunEvent(async (ev) => {
       state.live = null;
       if (showing) state.run = finished;
       await refreshRuns();
-      if (live.scheduled) judge(live.scheduled, ev.dir);
+
     } else {
       live.error = `The run stopped with an error: ${ev.message}`;
       live.status = 'Failed';
-      if (live.scheduled) judge(live.scheduled, ev.dir, live.error);
+
     }
   }
   if (state.run === live || ev.event === 'exit') render(); else renderRuns();
@@ -656,16 +704,19 @@ setInterval(() => {
 // which moves into the run when it starts. The main process holds every transcript; this is a view of one.
 // The panel's markup lives in index.html, so a half-typed message survives every re-render.
 
-const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
 const AGENT_NOTES = {
   'claude auto': 'Auto: Claude Code edits files and runs the commands it judges safe, and asks you about anything riskier.',
   'claude ask': 'Ask first: Claude Code asks you before it edits a file or runs a command.',
   'codex auto': 'Auto: Codex edits files and runs commands inside the MLAgent folder, and asks you before it reaches outside it or the network.',
   'codex ask': 'Ask first: Codex asks you before it edits a file or runs anything that is not a plain read.',
+  'opencode auto': 'Auto: OpenCode follows your own OpenCode permission settings. By default it edits files and runs commands without asking; anything set to ask comes here.',
+  'opencode ask': 'Ask first: OpenCode uses its Plan agent, which cannot edit files. It can still run the commands your OpenCode settings allow.',
 };
-// Claude Code takes aliases for its latest models; Codex lists its own (see loadModels).
+// Claude Code takes aliases for its latest models; Codex and OpenCode list their own (see loadModels).
 const CLAUDE_MODELS = [{ id: 'fable', name: 'Fable' }, { id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'haiku', name: 'Haiku' }];
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const OPENCODE_EFFORTS = ['low', 'medium', 'high'];   // a model without one keeps its default
 const SECOND_OPINION = 'Give this run a second opinion. Check it for target leakage, a validation split that does not match how the model will be used, holdout rows reused across runs, and anything else that makes the winning score untrustworthy. Read run.json and report.md in the run\'s folder, and the data if you need to. Do not change any files. List what you find, most serious first, and say plainly if you find nothing wrong.';
 // Categorical series colours, checked for colour-blind separation and contrast against --surface.
 const SERIES = ['#7a96f5', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'];
@@ -673,10 +724,11 @@ const SERIES = ['#7a96f5', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'
 // thread: the run folder whose conversation is shown, '' for the run being set up.
 // working: the thread the agent is busy in, null while it is idle.
 // queue: messages waiting for the agent, oldest first, each with its thread and settings.
-const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null } };
+const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null, opencode: null } };
 const remembered = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a convenience only */ } };
 const prefs = remembered('mlagent.chat', { access: 'auto', claude: { model: '', effort: '' }, codex: { model: '', effort: '' } });
+prefs.opencode ??= { model: '', effort: '' };   // saved before OpenCode joined
 const diffs = new Map();   // "base head path" -> { open, html }, so a re-render keeps an opened diff open
 const $ = (id) => document.getElementById(id);
 const chatLog = $('chat-log');
@@ -821,7 +873,7 @@ function renderPickers() {
   const p = prefs[chat.agent];
   const models = chat.models[chat.agent] ?? [];
   const model = models.find((m) => m.id === p.model) ?? models.find((m) => m.isDefault);
-  const efforts = chat.agent === 'claude' ? CLAUDE_EFFORTS : model?.efforts ?? [];
+  const efforts = { claude: CLAUDE_EFFORTS, opencode: OPENCODE_EFFORTS }[chat.agent] ?? model?.efforts ?? [];
   const opt = (v, label, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(label)}</option>`;
   $('chat-model').innerHTML = opt('', chat.models[chat.agent] ? 'Default model' : 'Loading models', p.model)
     + models.map((m) => opt(m.id, m.name, p.model)).join('');
@@ -830,8 +882,9 @@ function renderPickers() {
 }
 
 async function loadModels() {
-  if (chat.agent !== 'codex' || chat.models.codex) return;
-  try { chat.models.codex = await api.chatModels(); } catch { chat.models.codex = []; }
+  const agent = chat.agent;
+  if (chat.models[agent]) return;
+  try { chat.models[agent] = await api.chatModels(agent); } catch { chat.models[agent] = []; }
   renderPickers();
 }
 
@@ -1020,74 +1073,46 @@ api.onChatEvent((ev) => {
 });
 
 // ------------------------------------------------------------------ scheduled re-runs
-// A project can re-run itself daily or weekly with the settings of the run that scheduled it, on the
-// data file as it is by then. Schedules live in this window's storage and fire while the app is open;
-// one missed while it was closed runs once at the next launch. A re-run that moves the score by more
-// than the last winner's fold deviation raises a notification and a flag in the sidebar.
-const PERIODS = { daily: 864e5, weekly: 6048e5 };
-const schedules = remembered('mlagent.schedules', {});   // projectKey -> { every, next, opts, title, last }
-const saveSchedules = () => remember('mlagent.schedules', schedules);
+// A separate worker owns schedules. The window refreshes status and reports completed jobs.
+const schedules = {};
+let schedulesLoaded = false;
 
-function rerunOptions(run) {
-  const c = run.config;
-  const kind = String(run.planner ?? '').split(':')[0];
-  return {
-    data: c.data, target: c.target, holdout: c.holdout, groupCol: c.group_col || '', timeCol: c.time_col || '',
-    planner: kind === 'openai' ? 'llm' : kind, budget: c.budget_s, maxExperiments: c.max_experiments, allow: c.allow || [],
-  };
-}
-
-function setSchedule(every) {
-  const run = state.run;
-  const key = projectKey(run);
-  if (!every) delete schedules[key];
-  else schedules[key] = { every, next: Date.now() + PERIODS[every], opts: rerunOptions(run), title: `${run.target} from ${tableName(run)}`, last: schedules[key]?.last ?? null };
-  saveSchedules();
-  render();
-}
-
-async function tick() {
-  if (state.live?.running) return;
-  const entry = Object.entries(schedules).find(([, s]) => s.next <= Date.now());
-  if (!entry) return;
-  const [key, s] = entry;
-  while (s.next <= Date.now()) s.next += PERIODS[s.every];   // days missed while closed run once, not once each
-  saveSchedules();
+async function setSchedule(every) {
   try {
-    const { dir } = await api.startRun(s.opts);
-    state.live = { dir, running: true, target: s.opts.target, data: s.opts.data, profile: null, status: 'Scheduled re-run: setting rows aside and profiling the data', experiments: [], scheduled: key };
+    await api.setSchedule(state.run.dir, every || 'off');
+    await refreshSchedules();
+    render();
+  } catch (error) { fail(error); }
+}
+
+async function refreshSchedules() {
+  try {
+    const saved = await api.schedules();
+    const previous = { ...schedules };
+    for (const key of Object.keys(schedules)) delete schedules[key];
+    for (const s of saved) {
+      const key = projectKey(s);
+      schedules[key] = { ...s, next: s.next * 1000 };
+      if (schedulesLoaded && s.last && !s.last.running && s.last.at !== previous[key]?.last?.at) {
+        new Notification('MLAgent scheduled run', { body: s.last.text });
+      }
+    }
+    if (!schedulesLoaded) {
+      // Transfer schedules saved by older desktop versions into the persistent worker.
+      const legacy = remembered('mlagent.schedules', {});
+      for (const [key, s] of Object.entries(legacy)) {
+        const run = state.runs.find((r) => projectKey(r) === key);
+        if (run && !schedules[key]) await api.setSchedule(run.dir, s.every);
+      }
+      remember('mlagent.schedules', {});
+    }
+    schedulesLoaded = true;
     renderRuns();
-  } catch (err) {
-    s.last = { at: Date.now(), moved: false, text: `The scheduled re-run could not start: ${errText(err)}` };
-    saveSchedules();
-    new Notification('MLAgent', { body: `${s.title}: ${s.last.text}` });
-  }
+  } catch (error) { console.error(error); }
 }
 
-// After a scheduled run: compare its quoted score with the project's previous run.
-function judge(key, dir, error) {
-  const s = schedules[key];
-  if (!s) return;
-  const runs = state.runs.filter((r) => projectKey(r) === key && r.winner);
-  const now = runs.find((r) => r.dir === dir);
-  const before = runs.find((r) => r.dir !== dir);
-  // Holdout scores when both runs have one, cross-validated scores otherwise; never one of each.
-  const holdout = !!(now?.holdout && before?.holdout);
-  const quoted = (r) => (holdout ? r.holdout.score : show(r.winner.score, r.winner.metric));
-  let moved = false;
-  let text = error || (now ? `Scored ${fmt(quoted(now))}.` : 'No candidate produced a score.');
-  if (now && before) {
-    moved = Math.abs(quoted(now) - quoted(before)) > before.winner.score_std;
-    text = `${moved ? 'The score moved' : 'The score held'}: ${fmt(quoted(before))} before, ${fmt(quoted(now))} now.`;
-  }
-  s.last = { at: Date.now(), dir, moved, text };
-  saveSchedules();
-  if (moved || error) new Notification(moved ? 'MLAgent: a score moved' : 'MLAgent: a scheduled re-run failed', { body: `${s.title}. ${text}` });
-}
-
-setInterval(tick, 60000);
-setTimeout(tick, 5000);
+setInterval(async () => { await refreshRuns(); await refreshSchedules(); }, 30000);
 
 renderPickers();
 render();
-refreshRuns();
+refreshRuns().then(refreshSchedules);

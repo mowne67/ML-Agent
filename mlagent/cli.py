@@ -22,7 +22,9 @@ import pandas as pd
 
 from . import kaggle_data, tools
 from .controller import RunConfig, prepare, run
-from .planner import ClaudePlanner, CodexPlanner, DEFAULT_EFFORT, DEFAULT_MODEL, FakePlanner, LLMPlanner
+from .planner import (
+    ClaudePlanner, CodexPlanner, DEFAULT_EFFORT, DEFAULT_MODEL, FakePlanner, LLMPlanner, OpenCodePlanner,
+)
 
 
 def load_env(path: str | Path = ".env") -> None:
@@ -62,8 +64,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     r = sub.add_parser("run", help="profile, search and package a predictor")
-    r.add_argument("data", help="path to CSV/Parquet, kaggle:owner/dataset[/file], or demo:<sklearn dataset>")
-    r.add_argument("--target", required=True)
+    r.add_argument("data", nargs="?", help="path to CSV/Parquet, kaggle:owner/dataset[/file], or demo:<sklearn dataset>")
+    r.add_argument("--target")
+    r.add_argument("--recipe", help="saved recipe.json whose settings this run inherits")
+    r.add_argument("--parent-run", help="run directory this experiment branches from")
     r.add_argument("--metric", default=None, help="sklearn scorer name; defaults from the task")
     r.add_argument("--budget", type=float, default=300.0, help="wall-clock seconds")
     r.add_argument("--max-experiments", type=int, default=8)
@@ -72,10 +76,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--holdout", type=float, default=0.2,
                    help="fraction of rows the search never sees, scored once at the end (0 disables)")
-    r.add_argument("--planner", choices=("llm", "codex", "claude", "fake"), default="llm",
+    r.add_argument("--planner", choices=("llm", "codex", "claude", "opencode", "fake"), default="llm",
                    help="use the OpenAI API, a logged-in agent CLI, or the offline sequence")
     r.add_argument("--model", default=None,
-                   help=f"planner model id (API default {DEFAULT_MODEL}; codex uses its CLI default)")
+                   help=f"planner model id (API default {DEFAULT_MODEL}; codex uses its CLI default; "
+                        "opencode takes provider/model)")
     r.add_argument("--reasoning", default=None,
                    choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
                    help=f"planner reasoning effort (default {DEFAULT_EFFORT})")
@@ -90,6 +95,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--events", action="store_true",
                    help="stream progress to stdout as JSON lines instead of the summary")
 
+    resume = sub.add_parser("resume", help="continue an interrupted run using its saved recipe")
+    resume.add_argument("run_dir")
+    resume.add_argument("--events", action="store_true")
+
     pr = sub.add_parser("profile", help="print what a run would see as JSON; lists columns without --target")
     pr.add_argument("data")
     pr.add_argument("--target", default=None)
@@ -103,14 +112,40 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("action", choices=("search", "tables"))
     k.add_argument("query", help="search words, or owner/dataset for tables")
 
+    scheduler = sub.add_parser("schedule", help="manage persistent background reruns")
+    scheduler.add_argument("action", choices=("list", "set", "worker"))
+    scheduler.add_argument("--root", default="runs")
+    scheduler.add_argument("--run-dir")
+    scheduler.add_argument("--every", choices=("daily", "weekly", "off"), default="daily")
+
     p = sub.add_parser("predict", help="score rows against a packaged run")
     p.add_argument("run_dir")
     p.add_argument("data")
     p.add_argument("--out", default=None, help="write predictions here instead of stdout")
 
     args = parser.parse_args(argv)
+    if args.command == "run":
+        if args.recipe:
+            recipe = json.loads(Path(args.recipe).read_text())
+            if recipe.get("version") != 1:
+                parser.error("unsupported recipe version")
+            defaults = dict(recipe["config"])
+            defaults["budget"] = defaults.pop("budget_s")
+            settings = recipe["planner"]
+            defaults.update(planner="llm" if settings["kind"] == "openai" else settings["kind"],
+                            model=settings["model"], reasoning=settings["reasoning"])
+            passed = sys.argv[1:] if argv is None else argv
+            provider = "llm" if settings["kind"] == "openai" else settings["kind"]
+            explicit_planner = any(a == "--planner" or a.startswith("--planner=") for a in passed)
+            if explicit_planner and args.planner != provider:
+                defaults.update(model=None, reasoning=None)
+            defaults.pop("parent_run", None)
+            r.set_defaults(**defaults)
+            args = parser.parse_args(argv)
+        if not args.data or not args.target:
+            parser.error("run requires a data source and --target, or --recipe")
     load_env()
-    return {"run": _run, "predict": _predict, "profile": _profile, "kaggle": _kaggle}[args.command](args)
+    return {"run": _run, "predict": _predict, "profile": _profile, "kaggle": _kaggle, "resume": _resume, "schedule": _schedule}[args.command](args)
 
 
 def _kaggle(args) -> int:
@@ -130,6 +165,10 @@ def make_planner(args):
         if not shutil.which("claude"):
             raise SystemExit("Claude Code CLI is not installed")
         return ClaudePlanner(model=args.model, effort=args.reasoning)
+    if args.planner == "opencode":
+        if not shutil.which("opencode"):
+            raise SystemExit("OpenCode CLI is not installed")
+        return OpenCodePlanner(model=args.model, effort=args.reasoning)
     if not os.environ.get("OPENAI_API_KEY"):
         raise SystemExit(
             "OPENAI_API_KEY is not set. Put it in .env, export it, "
@@ -138,23 +177,60 @@ def make_planner(args):
     return LLMPlanner(model=args.model, effort=args.reasoning)
 
 
+def _schedule(args):
+    from . import scheduler
+
+    root = Path(args.root).resolve()
+    if args.action == "worker":
+        scheduler.serve(root)
+    elif args.action == "list":
+        print(json.dumps(scheduler.entries(root)))
+    else:
+        if not args.run_dir:
+            raise ValueError("--run-dir is required")
+        print(json.dumps(scheduler.update(root, Path(args.run_dir).resolve(), args.every)))
+    return 0
+
+
+def _resume(args) -> int:
+    out_dir = Path(args.run_dir)
+    recipe = json.loads((out_dir / "recipe.json").read_text())
+    if recipe.get("version") != 1:
+        raise ValueError("unsupported recipe version")
+    cfg = RunConfig(**recipe["config"])
+    cfg.allow = tuple(cfg.allow)
+    if not cfg.data:
+        raise ValueError("this run did not record a data source")
+    settings = recipe["planner"]
+    planner = make_planner(argparse.Namespace(
+        planner="llm" if settings["kind"] == "openai" else settings["kind"],
+        model=settings["model"], reasoning=settings["reasoning"]))
+    return _execute(load_frame(cfg.data), cfg, planner, out_dir, args.events, resume=True)
+
+
 def _run(args) -> int:
+    if not args.data.startswith(("demo:", "kaggle:")):
+        args.data = str(Path(args.data).resolve())
     df = load_frame(args.data)
     out_dir = Path(args.out or Path("runs") / datetime.now().strftime("%Y%m%dT%H%M%S"))
     cfg = RunConfig(
-        target=args.target, metric=args.metric, budget_s=args.budget,
+        target=args.target, parent_run=args.parent_run, metric=args.metric, budget_s=args.budget,
         max_experiments=args.max_experiments, patience=args.patience,
         folds=args.folds, seed=args.seed, holdout=args.holdout,
-        group_col=args.group_col, time_col=args.time_col, allow=tuple(args.allow),
+        group_col=args.group_col or None, time_col=args.time_col or None, allow=tuple(args.allow),
         max_tokens=args.max_tokens, data=args.data,
     )
     planner = make_planner(args)
-    if args.events:
+    return _execute(df, cfg, planner, out_dir, args.events)
+
+
+def _execute(df, cfg, planner, out_dir, events, *, resume=False):
+    if events:
         emit = lambda event: print(json.dumps(event, default=tools._jsonable), flush=True)
-        run(df, cfg, planner, out_dir, on_event=emit)
+        run(df, cfg, planner, out_dir, on_event=emit, resume=resume)
         emit({"event": "done", "out_dir": str(out_dir)})
         return 0
-    record = run(df, cfg, planner, out_dir)
+    record = run(df, cfg, planner, out_dir, resume=resume)
 
     winner = record["winner"]
     print(f"\ntask={record['profile']['task']} metric={winner['metric']} "
@@ -180,7 +256,7 @@ def _profile(args) -> int:
         out = {"columns": [str(c) for c in df.columns], "n_rows": len(df)}
     else:
         cfg = RunConfig(target=args.target, holdout=args.holdout, folds=args.folds, seed=args.seed,
-                        group_col=args.group_col, time_col=args.time_col)
+                        group_col=args.group_col or None, time_col=args.time_col or None)
         dev, hold, _, prof, *_ = prepare(df, cfg)
         out = {"profile": prof, "dev_rows": len(dev), "holdout_rows": 0 if hold is None else len(hold)}
     print(json.dumps(out, default=tools._jsonable))

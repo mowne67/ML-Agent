@@ -388,6 +388,74 @@ class ClaudePlanner:
         return None if proposal.stop else proposal.to_plan()
 
 
+class OpenCodePlanner:
+    """Proposes experiments through the local OpenCode CLI and whatever providers it is logged in to."""
+
+    def __init__(self, model: str | None = None, effort: str | None = None) -> None:
+        self.model = model
+        self.effort = effort
+        self.tokens = 0
+        self.calls: list[dict] = []
+
+    @property
+    def name(self) -> str:
+        return f"opencode:{self.model or 'default'}:{self.effort or 'default'}"
+
+    def propose(self, prof: dict, history: list[dict]) -> ExperimentPlan | None:
+        # OpenCode has no system prompt or schema flag, so both travel in the message.
+        message = (
+            INSTRUCTIONS.format(bounds=_bounds_doc())
+            + "\n\nReply with one JSON object and nothing else. It must match this JSON schema:\n"
+            + json.dumps(_plan_schema())
+            + "\n\nThe dataset context:\n"
+            + json.dumps(context(prof, history), default=str)
+        )
+        command = ["opencode", "run", "--standalone", "--format", "json", "--archived"]
+        if self.model:
+            # OpenCode names an effort as a model variant: provider/model#variant.
+            command += ["--model", f"{self.model}#{self.effort}" if self.effort else self.model]
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                command,
+                input=message,
+                text=True,
+                capture_output=True,
+                shell=False,
+                cwd=tmp,
+                timeout=180,
+                # A private server with every permission denied gives the model no tools at all.
+                env={**os.environ, "OPENCODE_CONFIG_CONTENT": json.dumps({"permission": {"*": "deny"}})},
+            )
+        text, error = "", ""
+        call = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0, "cost_usd": 0}
+        for line in result.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            part = event.get("part") or {}
+            if event.get("type") == "text":
+                text += part.get("text", "")
+            elif event.get("type") == "step_finish":
+                tokens = part.get("tokens") or {}
+                call["input_tokens"] += tokens.get("input", 0)
+                call["output_tokens"] += tokens.get("output", 0)
+                call["reasoning_tokens"] += tokens.get("reasoning", 0)
+                call["cost_usd"] += part.get("cost", 0) or 0
+            elif event.get("type") == "error":
+                error = (event.get("error") or {}).get("message", "") or str(event.get("error"))
+        if result.returncode or error:
+            raise RuntimeError(f"opencode failed: {error or result.stderr.strip() or 'unknown error'}")
+        call["total_tokens"] = call["input_tokens"] + call["output_tokens"]
+        self.tokens += call["total_tokens"]
+        self.calls.append(call)
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end < start:
+            raise RuntimeError("opencode returned no plan")
+        proposal = PlanProposal.model_validate_json(text[start:end + 1])
+        return None if proposal.stop else proposal.to_plan()
+
+
 def _plan_schema() -> dict:
     from openai.lib._pydantic import to_strict_json_schema
 
