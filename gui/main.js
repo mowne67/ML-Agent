@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const { spawn, execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 
 // Opened from Finder (no TERM), macOS hands the app a bare PATH; borrow the login shell's
 // so the claude and codex planners are found.
@@ -192,17 +193,16 @@ ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRun
 // Every chat belongs to a thread: a run, with its conversation saved beside it in
 // runs/<id>/chat.json. The run being set up on the New run screen is thread '': its conversation
 // lives in memory and moves into the run when it starts. Agents always work in the checkout.
-// One agent works at a time, run as its own CLI. The message goes in on stdin, so nothing typed
-// in the chat can become a command-line flag.
-const AGENTS = {
-  claude: (session, context) => ['claude', ['-p', '--output-format', 'stream-json', '--verbose',
-    '--permission-mode', 'auto', '--append-system-prompt', context, ...(session ? ['--resume', session] : [])]],
-  codex: (session) => ['codex', ['exec', ...(session ? ['resume'] : []), '--json', '--skip-git-repo-check',
-    '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"', ...(session ? [session] : []), '-']],
-};
+// One agent works at a time, one process per message. The message reaches the agent over stdin,
+// never as an argument, so nothing typed in the chat can become a command-line flag. Both CLIs
+// stream JSON both ways, which is how their approval requests reach the user and come back.
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
-let chat = null;          // the agent process, while it works
-const threads = new Map();   // run dir, or '' -> { dir, agent, sessions: { agent: session id }, items }
+const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+const MODEL = /^[\w.:[\]-]{1,80}$/;
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+let turn = null;            // the agent at work: { proc, completed, stopping }
+const asks = new Map();     // approval id -> { item, t, respond(allow) }, while the agent waits for an answer
+const threads = new Map();  // run dir, or '' -> { dir, agent, sessions: { agent: session id }, items }
 
 function thread(dir) {
   dir = dir ? String(dir) : '';
@@ -211,7 +211,7 @@ function thread(dir) {
   let saved = {};
   if (file) try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* no conversation yet */ }
   const t = {
-    dir, agent: Object.hasOwn(AGENTS, saved.agent) ? saved.agent : null,
+    dir, agent: Object.hasOwn(AGENT_NAMES, saved.agent) ? saved.agent : null,
     sessions: { ...saved.sessions }, items: Array.isArray(saved.items) ? saved.items : [],
   };
   threads.set(dir, t);
@@ -232,6 +232,7 @@ function chatContext(runPath, about) {
     runPath
       ? `This conversation is about one run, the one in ${runPath}. Unless the user says otherwise, "this run", "the model" and "the data" mean that run. A finished run is a record: do not edit its files. To try something different, start a new run with the mlagent CLI (README.md has the commands) and let it write to a new folder under runs/. The app lists it beside this one.`
       : 'This conversation is about a run the user is setting up and has not started. It becomes that run\'s conversation when the run starts.',
+    'The chat draws charts. To show one, write a fenced code block whose language is `chart`, holding JSON such as {"type":"bar","title":"Fold scores","x":["Fold 1","Fold 2"],"series":[{"name":"ROC AUC","values":[0.91,0.93]}]}. "type" is "bar" (one horizontal bar per x label) or "line" (x in order). Up to six series, numbers only in "values". Do not make image files for charts.',
   ];
   if (about) lines.push(`What the app shows for it right now:\n${about}`);
   return lines.join('\n\n');
@@ -241,6 +242,16 @@ const short = (p) => (p && p.startsWith(ROOT + path.sep) ? path.relative(ROOT, p
 // Agents often wrap commands in a shell call or a `cd` into the folder they already run in.
 const command = (c) => String(c).replace(/^\/bin\/\w+ -lc /, '').replace(/^"([\s\S]*)"$|^'([\s\S]*)'$/, '$1$2')
   .replace(/^cd ("[^"]*"|'[^']*'|\S+) && /, '');
+const lost = (agent) => `${AGENT_NAMES[agent]} could not pick this conversation up again. Your next message starts a fresh one; it will not remember the messages above.`;
+
+// One JSON message per line. A handler that throws must not take the app down with it.
+function onLines(stream, fn) {
+  readline.createInterface({ input: stream }).on('line', (line) => {
+    let m;
+    try { m = JSON.parse(line); } catch { return; }   // a stray print is not a message
+    try { fn(m); } catch (e) { console.error(e); }
+  });
+}
 
 function claudeTool(name, i = {}) {
   if (name === 'Bash') return `Ran ${command(i.command)}`;
@@ -250,31 +261,173 @@ function claudeTool(name, i = {}) {
   return `Used ${name}`;
 }
 
-// Both CLIs stream JSON lines; the panel only needs text, one-line tool notes and errors.
-function fromClaude(e, emit, t) {
-  if (e.type === 'system' && e.subtype === 'init') t.sessions.claude = e.session_id;
-  else if (e.type === 'assistant') {
-    for (const c of e.message.content) {
-      if (c.type === 'text' && c.text.trim()) emit({ kind: 'text', text: c.text });
-      else if (c.type === 'tool_use') emit({ kind: 'tool', text: claudeTool(c.name, c.input) });
-    }
-  } else if (e.type === 'result' && e.is_error) emit({ kind: 'error', text: e.result || e.subtype });
+function claudeAsk(name, i = {}) {
+  if (name === 'Bash') return { title: 'Run a command', detail: command(i.command) };
+  if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) {
+    return { title: `Edit ${short(i.file_path || i.notebook_path)}`, detail: i.new_string ?? i.content ?? i.new_source ?? '' };
+  }
+  if (name === 'WebFetch') return { title: 'Fetch a web page', detail: i.url };
+  return { title: `Use ${name}`, detail: JSON.stringify(i, null, 2) };
 }
 
-function fromCodex(e, emit, t) {
-  const it = e.item || {};
-  if (e.type === 'thread.started') t.sessions.codex = e.thread_id;
-  else if (e.type === 'turn.failed') emit({ kind: 'error', text: e.error?.message || 'The turn failed.' });
-  else if (e.type === 'error') emit({ kind: 'error', text: e.message });
-  else if (e.type !== 'item.completed') return;
-  else if (it.type === 'agent_message') emit({ kind: 'text', text: it.text });
-  else if (it.type === 'command_execution') {
-    emit({ kind: 'tool', text: `Ran ${command(it.command)}${it.exit_code ? ` (exit ${it.exit_code})` : ''}` });
-  } else if (it.type === 'file_change') emit({ kind: 'tool', text: `Edited ${it.changes.map((c) => short(c.path)).join(', ')}` });
-  else if (it.type === 'web_search') emit({ kind: 'tool', text: `Searched the web for ${it.query}` });
-  else if (it.type === 'mcp_tool_call') emit({ kind: 'tool', text: `Used ${it.server} ${it.tool}` });
-  // reasoning, todo lists and Codex's startup warnings stay out of the transcript
+// Claude Code over its SDK protocol: stream-json both ways, permission prompts as control requests.
+function claudeTurn(o, t, context, out) {
+  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json',
+    '--include-partial-messages', '--permission-prompt-tool=stdio',
+    '--permission-mode', o.access === 'ask' ? 'manual' : 'auto', '--append-system-prompt', context,
+    ...(o.model ? ['--model', o.model] : []), ...(o.effort ? ['--effort', o.effort] : []),
+    ...[...new Set(o.files.map((f) => path.dirname(f)))].flatMap((d) => ['--add-dir', d]),
+    ...(t.sessions.claude ? ['--resume', t.sessions.claude] : [])];
+  const run = { proc: spawn('claude', args, { cwd: ROOT, env: process.env }), completed: false };
+  const write = (m) => { if (run.proc.stdin.writable) run.proc.stdin.write(`${JSON.stringify(m)}\n`); };
+  write({ type: 'user', message: { role: 'user', content: o.message }, parent_tool_use_id: null, session_id: '' });
+  const blocks = [];
+  const calls = new Map();      // tool_use id -> its line, written once the tool has run
+  const declined = new Set();
+  onLines(run.proc.stdout, (e) => {
+    if (e.parent_tool_use_id) return;   // a subagent's own steps
+    if (e.type === 'system' && e.subtype === 'init') t.sessions.claude = e.session_id;
+    else if (e.type === 'stream_event') {
+      const ev = e.event;
+      const b = blocks[ev.index];
+      if (ev.type === 'content_block_start') blocks[ev.index] = { ...ev.content_block, text: '', json: '' };
+      else if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') { b.text += ev.delta.text; out.delta(ev.delta.text); }
+      else if (ev.type === 'content_block_delta' && ev.delta.type === 'input_json_delta') b.json += ev.delta.partial_json;
+      else if (ev.type === 'content_block_stop' && b?.type === 'text' && b.text.trim()) out.item({ kind: 'text', text: b.text });
+      else if (ev.type === 'content_block_stop' && b?.type === 'tool_use') {
+        let input = {};
+        try { input = JSON.parse(b.json || '{}'); } catch { /* cut short; the name is enough */ }
+        calls.set(b.id, claudeTool(b.name, input));
+      }
+    } else if (e.type === 'user') {
+      for (const c of Array.isArray(e.message?.content) ? e.message.content : []) {
+        if (c.type === 'tool_result' && calls.has(c.tool_use_id) && !declined.has(c.tool_use_id)) {
+          out.item({ kind: 'tool', text: `${calls.get(c.tool_use_id)}${c.is_error ? ' (failed)' : ''}` });
+        }
+      }
+    } else if (e.type === 'control_request' && e.request?.subtype === 'can_use_tool') {
+      const r = e.request;
+      // eslint-disable-next-line no-control-regex
+      out.ask({ ...claudeAsk(r.tool_name, r.input), reason: String(r.decision_reason || '').replace(/\x1b\[[0-9;]*m/g, '') }, (allow) => {
+        if (!allow) declined.add(r.tool_use_id);
+        write({ type: 'control_response', response: { subtype: 'success', request_id: e.request_id,
+          response: allow ? { behavior: 'allow', updatedInput: r.input } : { behavior: 'deny', message: 'The user declined this in the MLAgent chat.' } } });
+      });
+    } else if (e.type === 'result') {
+      if (e.is_error) out.item({ kind: 'error', text: e.result || e.subtype });
+      run.completed = true;
+      run.proc.stdin.end();
+    }
+  });
+  return run;
 }
+
+// One `codex app-server` process, JSON-RPC over stdio. `handle` gets its notifications and requests.
+function appServer(handle) {
+  const proc = spawn('codex', ['app-server'], { cwd: ROOT, env: process.env });
+  const waiting = new Map();
+  let next = 0;
+  const send = (m) => { if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify(m)}\n`); };
+  const call = (method, params) => new Promise((resolve, reject) => { waiting.set(++next, { resolve, reject }); send({ id: next, method, params }); });
+  const fail = (e) => { for (const w of waiting.values()) w.reject(e); waiting.clear(); };
+  proc.on('error', fail);
+  proc.on('close', () => fail(new Error('Codex exited.')));
+  proc.stdin.on('error', () => { /* it exited; 'close' reports it */ });
+  onLines(proc.stdout, (m) => {
+    if (m.id == null || m.method) return handle(m);
+    const w = waiting.get(m.id);
+    waiting.delete(m.id);
+    if (m.error) w?.reject(new Error(m.error.message)); else w?.resolve(m.result);
+  });
+  const ready = call('initialize', { clientInfo: { name: 'mlagent', title: 'MLAgent', version: app.getVersion() }, capabilities: null })
+    .then(() => send({ method: 'initialized', params: {} }));
+  return { proc, send, call, ready };
+}
+
+function codexItem(it, out) {
+  if (it.type === 'agentMessage') { if (it.text?.trim()) out.item({ kind: 'text', text: it.text }); return; }
+  if (it.status === 'declined') return;   // the answered card already says so
+  if (it.type === 'commandExecution') out.item({ kind: 'tool', text: `Ran ${command(it.command)}${it.exitCode ? ` (exit ${it.exitCode})` : ''}` });
+  else if (it.type === 'fileChange') out.item({ kind: 'tool', text: `Edited ${it.changes.map((c) => short(c.path)).join(', ')}` });
+  else if (it.type === 'webSearch') out.item({ kind: 'tool', text: `Searched the web for ${it.query}` });
+  else if (it.type === 'mcpToolCall') out.item({ kind: 'tool', text: `Used ${it.server} ${it.tool}` });
+  // reasoning, plans and the echo of the user's own message stay out of the transcript
+}
+
+function codexTurn(o, t, context, out) {
+  const started = new Map();   // item id -> the item as it started; file approvals name its changes
+  const reply = (id) => (allow) => rpc.send({ id, result: { decision: allow ? 'accept' : 'decline' } });
+  const rpc = appServer((m) => {
+    const p = m.params || {};
+    if (m.method === 'item/agentMessage/delta') out.delta(p.delta);
+    else if (m.method === 'item/started') started.set(p.item.id, p.item);
+    else if (m.method === 'item/completed') codexItem(p.item, out);
+    else if (m.method === 'item/commandExecution/requestApproval') {
+      out.ask({ title: 'Run a command', detail: command(p.command ?? ''), reason: p.reason }, reply(m.id));
+    } else if (m.method === 'item/fileChange/requestApproval') {
+      const changes = started.get(p.itemId)?.changes || [];
+      out.ask({ title: `Edit ${changes.map((c) => short(c.path)).join(', ') || 'files'}`, detail: changes.map((c) => c.diff).join('\n'), reason: p.reason }, reply(m.id));
+    } else if (m.method === 'error' && !p.willRetry) out.item({ kind: 'error', text: p.error?.message || 'Codex reported an error.' });
+    else if (m.method === 'turn/completed') {
+      if (p.turn.status === 'failed' && p.turn.error) out.item({ kind: 'error', text: p.turn.error.message });
+      run.completed = true;
+      rpc.proc.kill();
+    } else if (m.id != null) rpc.send({ id: m.id, error: { code: -32601, message: 'MLAgent cannot answer this request.' } });
+  });
+  const run = { proc: rpc.proc, completed: false };
+  (async () => {
+    await rpc.ready;
+    const settings = { cwd: ROOT, approvalPolicy: o.access === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write' };
+    let th = t.sessions.codex && (await rpc.call('thread/resume', { threadId: t.sessions.codex, ...settings }).catch(() => null))?.thread;
+    if (!th) {
+      if (t.sessions.codex) out.item({ kind: 'note', text: lost('codex') });
+      th = (await rpc.call('thread/start', settings)).thread;
+    }
+    t.sessions.codex = th.id;
+    const input = [{ type: 'text', text: `${context}\n\n${o.message}`, text_elements: [] },
+      ...o.files.filter((f) => IMAGE.test(f)).map((f) => ({ type: 'localImage', path: f }))];
+    await rpc.call('turn/start', { threadId: th.id, input, model: o.model, effort: o.effort });
+  })().catch((e) => { out.item({ kind: 'error', text: e.message }); rpc.proc.kill(); });
+  return run;
+}
+
+// What the checkout looks like on disk, as a git tree: tracked and untracked files, ignored ones aside.
+// It is built in a scratch index, so the user's own staging is never touched. Null outside git.
+const git = (args, env = process.env) => execFileSync('git', args,
+  { cwd: ROOT, env, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
+
+function snapshot() {
+  try {
+    const index = path.join(app.getPath('temp'), `mlagent-${process.pid}.index`);
+    fs.rmSync(index, { force: true });
+    // Starting from git's own index reuses its file stat cache, so only changed files are read.
+    try { fs.copyFileSync(path.resolve(ROOT, git(['rev-parse', '--git-path', 'index']).trim()), index); } catch { /* no index yet */ }
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    git(['add', '-A'], env);
+    return git(['write-tree'], env).trim();
+  } catch {
+    return null;
+  }
+}
+
+function changesSince(before) {
+  const after = before && snapshot();
+  if (!after || after === before) return null;
+  const parts = git(['diff', '--name-status', '--no-renames', '-z', before, after]).split('\0');
+  const files = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) files.push({ status: parts[i], path: parts[i + 1] });
+  return files.length ? { kind: 'changes', base: before, head: after, files } : null;
+}
+
+const SHA = /^[0-9a-f]{40,64}$/;
+ipcMain.handle('chat-diff', (_e, base, head, file) => {
+  if (!SHA.test(base) || !SHA.test(head)) throw new Error('not a snapshot');
+  try {
+    return git(['diff', '--no-color', '--no-ext-diff', base, head, '--', str(file, 'file')]).slice(0, 300000);
+  } catch {
+    throw new Error('Git no longer has this change, so its diff cannot be shown.');
+  }
+});
 
 ipcMain.handle('chat-load', (_e, dir) => {
   const t = thread(dir);
@@ -283,38 +436,87 @@ ipcMain.handle('chat-load', (_e, dir) => {
 
 // Forgets the conversation: the transcript and the agents' sessions.
 ipcMain.handle('chat-new', (_e, dir) => {
-  if (chat) throw new Error('Wait for the agent to finish, or stop it, first.');
+  if (turn) throw new Error('Wait for the agent to finish, or stop it, first.');
   const t = thread(dir);
   t.sessions = {};
   t.items = [];
   saveThread(t);
 });
 
+// Codex lists its models; Claude Code takes aliases, which the page knows.
+let codexModels = null;
+ipcMain.handle('chat-models', () => {
+  codexModels ??= (async () => {
+    const rpc = appServer(() => {});
+    try {
+      await rpc.ready;
+      return (await rpc.call('model/list', {})).data.filter((m) => !m.hidden).map((m) => ({
+        id: m.model, name: m.displayName, isDefault: m.isDefault, efforts: m.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+      }));
+    } finally { rpc.proc.kill(); }
+  })().catch((e) => { codexModels = null; throw e; });
+  return codexModels;
+});
+
+ipcMain.handle('chat-pick-files', async () => (await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] })).filePaths);
+
+// A pasted screenshot has no file of its own; it gets one in the temp folder.
+ipcMain.handle('chat-paste', (_e, name, bytes) => {
+  if (!ArrayBuffer.isView(bytes) || bytes.byteLength > 20e6) throw new Error('Pasted files must be under 20 MB.');
+  const dir = path.join(app.getPath('temp'), 'mlagent-pastes');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${Date.now()}-${path.basename(String(name || 'pasted.png')).replace(/[^\w.-]/g, '_')}`);
+  fs.writeFileSync(file, bytes);
+  return file;
+});
+
+function attachment(f) {
+  const p = str(f, 'attachment');
+  if (!path.isAbsolute(p) || !fs.statSync(p, { throwIfNoEntry: false })?.isFile()) throw new Error(`${p} is not a file`);
+  return p;
+}
+
 ipcMain.handle('chat-send', (_e, o) => {
-  if (chat) throw new Error('The agent is still working on the last message.');
-  if (!Object.hasOwn(AGENTS, o.agent)) throw new Error('unknown agent');
+  if (turn) throw new Error('The agent is still working on the last message.');
+  if (!Object.hasOwn(AGENT_NAMES, o.agent)) throw new Error('unknown agent');
+  if (o.model && !MODEL.test(o.model)) throw new Error('unknown model');
+  if (o.effort && !EFFORTS.has(o.effort)) throw new Error('unknown effort');
   const text = str(o.text, 'message');
+  const files = (Array.isArray(o.files) ? o.files : []).slice(0, 20).map(attachment);
   const t = thread(o.thread);
   const context = chatContext(t.dir ? insideRuns(t.dir) : null, typeof o.about === 'string' ? o.about.slice(0, 12000) : '');
+  const message = files.length ? `${text}\n\nAttached files:\n${files.map((f) => `- ${f}`).join('\n')}` : text;
   const resumed = t.sessions[o.agent];
-  const [cmd, args] = AGENTS[o.agent](resumed, context);
   const send = (ev) => win && !win.isDestroyed() && win.webContents.send('chat-event', { thread: t.dir, ...ev });
-  const emit = (item) => { t.items.push(item); send(item); };
-  const translate = o.agent === 'claude' ? fromClaude : fromCodex;
-  let err = '';
-  let answered = false;
   let finished = false;
-  const finish = (ev) => {
+  let answered = false;
+  const emit = (item) => { if (!finished) { t.items.push(item); send(item); } };
+  const out = {
+    item: (item) => { answered ||= item.kind !== 'error'; emit(item); },
+    delta: (d) => { if (!finished && d) send({ kind: 'delta', text: d }); },
+    ask: (a, respond) => {
+      const item = { kind: 'ask', id: randomUUID(), title: a.title, detail: String(a.detail ?? '').slice(0, 6000), reason: a.reason || '' };
+      emit(item);
+      asks.set(item.id, { item, t, respond });
+    },
+  };
+  const before = snapshot();
+  let err = '';
+  const finish = (error) => {
     if (finished) return;
-    finished = true;
-    chat = null;
-    if (ev.error) emit({ kind: 'error', text: ev.error });
-    if (ev.stopped) emit({ kind: 'note', text: 'Stopped.' });
-    if (ev.error && resumed && !answered) {
+    for (const a of asks.values()) a.item.answer ||= 'expired';
+    asks.clear();
+    if (error) emit({ kind: 'error', text: error });
+    if (run.stopping) emit({ kind: 'note', text: 'Stopped.' });
+    if (error && resumed && !answered) {
       // Most likely the CLI no longer has the session. Without this, every later message would fail the same way.
       delete t.sessions[o.agent];
-      emit({ kind: 'note', text: `${AGENT_NAMES[o.agent]} could not pick this conversation up again. Your next message starts a fresh one; it will not remember the messages above.` });
+      emit({ kind: 'note', text: lost(o.agent) });
     }
+    const changes = changesSince(before);
+    if (changes) emit(changes);
+    finished = true;
+    turn = null;
     saveThread(t);
     send({ kind: 'done' });
   };
@@ -323,25 +525,34 @@ ipcMain.handle('chat-send', (_e, o) => {
     emit({ kind: 'note', text: `Switched to ${AGENT_NAMES[o.agent]}. It only knows its own part of this conversation.` });
   }
   t.agent = o.agent;
-  emit({ kind: 'user', text });
+  emit({ kind: 'user', text, files });
   saveThread(t);
 
-  chat = spawn(cmd, args, { cwd: ROOT, env: process.env });
-  chat.stdin.on('error', () => { /* the process failed to start; 'error' below reports it */ });
-  chat.stdin.end(o.agent === 'codex' ? `${context}\n\n${text}` : text);
-  readline.createInterface({ input: chat.stdout }).on('line', (line) => {
-    try {
-      translate(JSON.parse(line), (item) => { answered ||= item.kind !== 'error'; emit(item); }, t);
-    } catch { /* not an event */ }
-  });
-  chat.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
-  chat.on('error', (e) => finish({
-    error: e.code === 'ENOENT' ? `${cmd} was not found. Install it, or check that it is on your login shell's PATH.` : e.message,
-  }));
-  chat.on('close', (code, signal) => finish({ error: code && !signal ? lastLine(err) : null, stopped: !!signal }));
+  const opts = { message, files, access: o.access === 'ask' ? 'ask' : 'auto', model: o.model || null, effort: o.effort || null };
+  const run = (o.agent === 'claude' ? claudeTurn : codexTurn)(opts, t, context, out);
+  turn = run;
+  run.proc.stdin.on('error', () => { /* the process failed to start; 'error' below reports it */ });
+  run.proc.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
+  run.proc.on('error', (e) => finish(e.code === 'ENOENT'
+    ? `${o.agent === 'claude' ? 'claude' : 'codex'} was not found. Install it, or check that it is on your login shell's PATH.` : e.message));
+  run.proc.on('close', (code, signal) => finish(!run.completed && !run.stopping && (code || signal) ? lastLine(err) : null));
 });
 
-ipcMain.handle('chat-stop', () => { if (chat) chat.kill('SIGTERM'); });
+ipcMain.handle('chat-answer', (_e, id, allow) => {
+  const a = asks.get(id);
+  if (!a) return false;
+  asks.delete(id);
+  a.item.answer = allow ? 'allowed' : 'declined';
+  saveThread(a.t);
+  a.respond(!!allow);
+  return true;
+});
+
+ipcMain.handle('chat-stop', () => {
+  if (!turn) return;
+  turn.stopping = true;
+  turn.proc.kill('SIGTERM');
+});
 
 app.whenReady().then(() => {
   ROOT = findRoot();
@@ -368,6 +579,6 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   if (child) child.kill('SIGINT');
-  if (chat) chat.kill('SIGTERM');
+  if (turn) turn.proc.kill('SIGTERM');
 });
 app.on('window-all-closed', () => app.quit());

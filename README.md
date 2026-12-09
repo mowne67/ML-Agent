@@ -85,8 +85,23 @@ The chat panel on the right talks to Claude Code or Codex, and every conversatio
 run. Opening a run shows its conversation, saved in `runs/<id>/chat.json`; the agent is told the
 run's setup and results with each message, and asking for something different starts a new run
 beside the old one. On the New run screen the conversation is about the run you are setting up,
-and it moves into that run when it starts. Agents work in this checkout. Claude Code runs in
-auto mode; Codex runs sandboxed to the folder without network access. Both use your own CLI login.
+and it moves into that run when it starts. Agents work in this checkout and use your own CLI login.
+
+- **Replies stream** as they are written. Messages sent while the agent works wait in a queue.
+- **Permissions:** *Auto* lets Claude Code act on what it judges safe and keeps Codex sandboxed to the
+  folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
+  the agent wants beyond that appears as a card to allow or deny.
+- **Model and effort** are chosen per agent above the transcript. Codex lists its own models.
+- **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
+  its diff. This needs the checkout to be a git repository; your staging area is not touched.
+- **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
+- **Attachments:** drop files on the window, paste a screenshot, or use **+**.
+- **Ask Codex to check it** (or Claude Code, whichever is not selected) asks the other agent for a
+  second opinion on a finished run, without changing files.
+- **Re-run daily or weekly** from the page of a run that recorded its data file repeats the run with the same settings on the data
+  file as it is by then. It runs while the app is open, or at the next launch if one was missed. A
+  re-run whose score moves by more than the previous winner's fold deviation raises a notification
+  and marks the project in the sidebar.
 
 On macOS, `npm run app` (inside `gui/`) installs a double-clickable `/Applications/MLAgent.app`.
 The app remembers this checkout; run it again after changing GUI code.

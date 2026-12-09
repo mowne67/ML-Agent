@@ -1,5 +1,5 @@
 // The only surface the page gets. No Node, no filesystem, no shell.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('mlagent', {
   pickData: () => ipcRenderer.invoke('pick-data'),
@@ -18,5 +18,11 @@ contextBridge.exposeInMainWorld('mlagent', {
   chatNew: (thread) => ipcRenderer.invoke('chat-new', thread),
   chatSend: (msg) => ipcRenderer.invoke('chat-send', msg),
   chatStop: () => ipcRenderer.invoke('chat-stop'),
+  chatAnswer: (id, allow) => ipcRenderer.invoke('chat-answer', id, allow),
+  chatDiff: (base, head, file) => ipcRenderer.invoke('chat-diff', base, head, file),
+  chatModels: () => ipcRenderer.invoke('chat-models'),
+  chatPickFiles: () => ipcRenderer.invoke('chat-pick-files'),
+  chatPaste: (name, bytes) => ipcRenderer.invoke('chat-paste', name, bytes),
+  pathOf: (file) => webUtils.getPathForFile(file),   // '' for a file that exists only in the clipboard
   onChatEvent: (fn) => ipcRenderer.on('chat-event', (_e, ev) => fn(ev)),
 });
