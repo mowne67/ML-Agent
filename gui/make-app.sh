@@ -9,7 +9,7 @@ APP_VERSION=$(node -p 'require("./package.json").version')
 rm -rf "$APP"
 cp -R node_modules/electron/dist/Electron.app "$APP"
 mkdir "$APP/Contents/Resources/app"
-cp -R index.html main.js preload.js renderer.js chat-context.cjs style.css icon.svg "$APP/Contents/Resources/app/"
+cp -R index.html main.js preload.js renderer.js theme.js chat-context.cjs style.css icon.svg fonts "$APP/Contents/Resources/app/"
 node -e 'const fs = require("node:fs"); const pkg = require("./package.json"); fs.writeFileSync(process.argv[1], JSON.stringify({name: pkg.name, productName: "MLAgent", main: pkg.main, version: pkg.version}) + "\n");' "$APP/Contents/Resources/app/package.json"
 cp icon.icns "$APP/Contents/Resources/electron.icns"
 for key in CFBundleName CFBundleDisplayName; do plutil -replace $key -string MLAgent "$APP/Contents/Info.plist"; done

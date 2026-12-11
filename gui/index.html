@@ -2,52 +2,62 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
   <title>MLAgent</title>
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <aside class="side">
-    <div class="brand"><img src="icon.svg" alt="">MLAgent</div>
-    <button class="btn primary wide" data-action="new">New run</button>
-    <h2 class="side-title">Runs</h2>
+    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent<small>Your experiment workspace</small></span></div>
+    <button class="btn primary wide new-run" data-action="new"><span aria-hidden="true">+</span> New run</button>
+    <div class="side-label"><h2 class="side-title">Your runs</h2><span id="run-count" class="run-count">0</span></div>
     <ul id="runs" class="projects" aria-label="Runs, grouped by data and target"></ul>
+    <footer class="side-foot"><span class="workspace-mark" aria-hidden="true">M</span><span>Local workspace<small>Models stay on your machine</small></span></footer>
   </aside>
+  <header class="workspace-bar">
+    <button class="btn icon quiet navigation-toggle" data-action="navigation-toggle" aria-label="Toggle run navigation" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="page-location">New run</strong></div>
+    <div class="toolbar-actions">
+      <button class="btn quiet assistant-toggle" data-action="chat-toggle" aria-controls="assistant-panel" aria-expanded="true">Assistant</button>
+      <button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button>
+    </div>
+  </header>
   <main id="main" tabindex="-1"></main>
-  <aside class="chat" aria-label="Chat with a coding agent">
+  <aside id="assistant-panel" class="chat" aria-label="Chat with a coding agent">
+    <div class="assistant-title"><span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span><h2>Run assistant</h2><button class="btn icon quiet" data-action="chat-toggle" aria-label="Hide chat" title="Hide assistant">&#x2715;</button></div>
     <header class="chat-head">
       <select id="chat-agent" aria-label="Agent">
         <option value="claude">Claude Code</option>
         <option value="codex">Codex</option>
         <option value="opencode">OpenCode</option>
       </select>
-      <button class="btn" data-action="chat-new">Clear chat</button>
-      <button class="btn icon" data-action="chat-toggle" aria-label="Hide chat" title="Hide chat">&#x2715;</button>
+      <button class="btn quiet" data-action="chat-new" title="Clear this conversation">Clear chat</button>
     </header>
     <div class="chat-opts">
-      <select id="chat-model" aria-label="Model"></select>
-      <select id="chat-effort" aria-label="Reasoning effort"></select>
-      <select id="chat-access" aria-label="Permissions">
+      <label><span>Model</span><select id="chat-model"></select></label>
+      <label><span>Reasoning</span><select id="chat-effort" aria-label="Reasoning effort"></select></label>
+      <label class="access-picker"><span>Permissions</span><select id="chat-access">
         <option value="auto">Auto</option>
         <option value="ask">Ask first</option>
-      </select>
+      </select></label>
     </div>
     <p class="chat-scope" id="chat-scope"></p>
     <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
     <form id="chat-form" class="composer">
       <ul id="chat-files" class="chips" aria-label="Attached files"></ul>
       <textarea id="chat-input" rows="3" aria-label="Message"
-                placeholder="Ask about this run, or drop a file here"></textarea>
+                placeholder="Ask about your data or this run…"></textarea>
       <div class="composer-row">
         <button class="btn icon" type="button" data-action="chat-attach" aria-label="Attach files" title="Attach files">+</button>
-        <span id="chat-note"></span>
         <button class="btn" type="button" id="chat-stop" data-action="chat-stop" hidden>Stop</button>
         <button class="btn primary" id="chat-send" type="submit">Send</button>
       </div>
+      <p id="chat-note"></p>
     </form>
   </aside>
-  <button class="btn chat-show" data-action="chat-toggle">Chat</button>
   <script src="renderer.js"></script>
 </body>
 </html>
