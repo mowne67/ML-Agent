@@ -1,6 +1,6 @@
 [project]
 name = "mlagent"
-version = "0.5.1"
+version = "0.6.0"
 description = "Agentic AutoML: the planner proposes, deterministic code decides."
 requires-python = ">=3.10"
 dependencies = [

@@ -84,6 +84,10 @@ experiments appear as they finish, and **Stop and keep best** packages what has 
 measured so far. Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
+Use the sun/moon button in the toolbar to switch between dark and light mode; the app
+remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
+the assistant starts closed so the dataset and experiment results have room.
+
 The sidebar groups runs by data file and target column, so every attempt at one prediction
 problem sits together. When several runs of one file held out the same rows, the run page says
 so: the best of their holdout scores is no longer an unbiased estimate.

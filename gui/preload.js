@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('mlagent', {
+  setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
   pickData: () => ipcRenderer.invoke('pick-data'),
   kaggleSearch: (q) => ipcRenderer.invoke('kaggle-search', q),
   kaggleTables: (ref) => ipcRenderer.invoke('kaggle-tables', ref),

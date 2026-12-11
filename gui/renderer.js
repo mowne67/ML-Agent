@@ -6,14 +6,23 @@ const main = document.getElementById('main');
 const runList = document.getElementById('runs');
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const basename = (p) => (p ? (p.startsWith('demo:') ? `${p.slice(5)} sample` : p.split(/[\\/]/).pop()) : 'an unrecorded file');
+const basename = (p) => (p ? (p.startsWith('demo:') ? `${p.slice(5).replace(/_/g, ' ')} sample` : p.split(/[\\/]/).pop()) : 'an unrecorded file');
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 // Runs from before the data file was recorded are named by the table's size.
 const tableName = (r) => (r.data ? basename(r.data) : r.rows ? `a table of ${plural(r.rows, 'row')}` : 'an unrecorded file');
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 const kaggleRef = (data) => data.slice(7).split('/').slice(0, 2).join('/');   // kaggle:owner/dataset/file -> owner/dataset
+const ICONS = {
+  table: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M4 9h16M4 15h16M10 9v12"/>',
+  upload: '<path d="M12 16V4m-4 4 4-4 4 4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  clusters: '<circle cx="7" cy="7" r="2"/><circle cx="6" cy="16" r="2"/><circle cx="15" cy="9" r="2"/><circle cx="17" cy="17" r="2"/><path d="m9 7 4 2M8 16l7 1"/>',
+  bars: '<path d="M5 20V10m7 10V4m7 16V8"/>',
+  trend: '<path d="M3 18 8 12l5 3 8-11M3 21h18"/>',
+  spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.table}</svg>`;
 
-const SAMPLES = { breast_cancer: 'Breast cancer (classification)', wine: 'Wine (3 classes)', diabetes: 'Diabetes (regression)' };
 const PLANNERS = { fake: 'Offline sequence, no account needed', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', llm: 'OpenAI API' };
 const STOPS = {
   max_experiments: 'Used every experiment in the budget.',
@@ -186,6 +195,25 @@ function useKaggle(ref, name) {
   setData(`kaggle:${ref}/${name}`);
 }
 
+function renderData(f) {
+  const loaded = f.columns.length > 0;
+  const off = f.busy ? 'disabled' : '';
+  const samples = [
+    ['breast_cancer', 'Breast cancer', 'Binary classification', 'clusters'],
+    ['wine', 'Wine', 'Multiclass classification', 'bars'],
+    ['diabetes', 'Diabetes', 'Regression', 'trend'],
+  ];
+  const choices = `<div class="sample-grid">${samples.map(([key, name, detail, glyph]) => `<button class="sample" data-action="sample" data-sample="${key}" ${off}><span class="sample-symbol ${key}">${icon(glyph)}</span><strong>${name}</strong><span>${detail}</span></button>`).join('')}</div>`;
+  return `<section class="data-section" aria-labelledby="data-heading">
+    <div class="section-heading"><h2 id="data-heading">${loaded ? 'Your dataset' : 'Choose your dataset'}</h2><span class="dim">CSV or Parquet</span></div>
+    ${loaded ? `<div class="dataset-selected"><span class="file-symbol">${icon('table')}</span><div><strong>${esc(basename(f.data))}</strong><p class="dim">${plural(f.nRows, 'row')} <span aria-hidden="true">/</span> ${plural(f.columns.length, 'column')}${f.data.startsWith('kaggle:') ? ` · ${esc(kaggleRef(f.data))}` : ''}</p></div><button class="btn" data-action="pick" ${off}>Change file</button></div>`
+      : `<div class="data-intake"><div class="data-illustration" aria-hidden="true"><div class="sheet"><span></span><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="upload-symbol">${icon('upload')}</span></div><h3>A table. A target. Your next model.</h3><p>Start with a dataset. We’ll check it before training.</p><button class="btn primary" data-action="pick" ${off}>${icon('upload')} Choose a file</button><span class="intake-hint">Your data is processed on your machine.</span></div>`}
+    ${f.busy === 'columns' ? `<p class="note busy" role="status">${f.data.startsWith('kaggle:') ? `Downloading ${esc(kaggleRef(f.data))}` : 'Reading the table'}</p>` : ''}
+    <details class="dataset-search" ${f.kaggle.query || f.kaggle.results || f.kaggle.tables || f.busy === 'kaggle' ? 'open' : ''}><summary>Find a dataset on Kaggle</summary>${renderKaggle(f)}</details>
+    ${loaded ? `<details class="sample-alternatives"><summary>Use a different built-in dataset</summary>${choices}</details>` : `<div class="section-heading samples-heading"><h3>Or try a built-in dataset</h3><span class="dim">No setup needed</span></div>${choices}`}
+  </section>`;
+}
+
 function renderNew() {
   const f = state.form;
   const cols = f.columns;
@@ -193,25 +221,14 @@ function renderNew() {
     .map((c) => `<option value="${esc(c)}" ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
   const others = cols.filter((c) => c !== f.target);
 
-  let html = `<div class="page">
+  const stage = f.review ? 2 : cols.length ? 1 : 0;
+  let html = `<div class="page setup-page">
     <header class="head"><div>
-<h1>${f.sourceRun ? `Fork of ${esc(f.sourceRun)}` : 'New run'}</h1>
-      <p class="dim">Pick a table and the column to predict. MLAgent checks the data before any model is trained, and asks you about anything it is unsure of.</p>
-    </div></header>
-
-    <section class="step">
-      <h2>Data</h2>
-      <div class="inline">
-        <button class="btn" data-action="pick">Choose a CSV or Parquet file</button>
-        <select data-field="sample" aria-label="Sample datasets">
-          <option value="">Or use a sample dataset</option>
-          ${Object.entries(SAMPLES).map(([k, label]) => `<option value="${k}" ${f.data === `demo:${k}` ? 'selected' : ''}>${esc(label)}</option>`).join('')}
-        </select>
-      </div>
-      ${renderKaggle(f)}
-      ${f.busy === 'columns' ? `<p class="note busy">${f.data.startsWith('kaggle:') ? `Downloading from Kaggle ${esc(kaggleRef(f.data))}` : 'Reading the table'}</p>`
-        : f.data && cols.length ? `<p class="file"><code>${esc(basename(f.data))}</code> <span class="dim">${f.data.startsWith('kaggle:') ? `from Kaggle ${esc(kaggleRef(f.data))}, ` : ''}${plural(f.nRows, 'row')}, ${plural(cols.length, 'column')}</span></p>` : ''}
-    </section>`;
+      <h1>${f.sourceRun ? 'Fork this experiment' : 'Start a new run'}</h1>
+      <p class="dim">${f.sourceRun ? `Build on ${esc(f.sourceRun)} with a new experiment.` : 'Bring your data. Find the model that works.'}</p>
+    </div><span class="setup-badge">${icon('table')} Tabular machine learning</span></header>
+    <ol class="setup-progress" aria-label="Run setup">${['Dataset', 'Prediction', 'Review & train'].map((label, i) => `<li class="${i < stage ? 'done' : i === stage ? 'current' : ''}" ${i === stage ? 'aria-current="step"' : ''}><span>${i < stage ? icon('check') : i + 1}</span>${label}</li>`).join('')}</ol>
+    ${renderData(f)}`;
 
   if (cols.length) {
     html += `<section class="step">
@@ -233,7 +250,7 @@ function renderNew() {
       </fieldset>
       <label class="field"><span>Rows set aside for a final check</span>
         <input type="number" data-field="holdout" min="0" max="50" step="5" value="${esc(f.holdout)}"> %</label>
-      <button class="btn primary ${f.busy === 'review' ? 'busy' : ''}" data-action="review" ${f.busy ? 'disabled' : ''}>${f.busy === 'review' ? 'Checking the data' : 'Check the data'}</button>
+      <button class="btn primary ${f.busy === 'review' ? 'busy' : ''}" data-action="review" ${f.busy || !others.length ? 'disabled' : ''}>${f.busy === 'review' ? 'Checking the data' : 'Check the data'}</button>
       ${others.length ? '' : '<p class="error">The table needs at least one column besides the target.</p>'}
     </section>`;
   }
@@ -281,7 +298,8 @@ function renderRun(run) {
   const interrupted = ['searching', 'finalizing'].includes(run.savedStatus);
   const head = `<header class="head">
     <div>
-      <h1>Predicting <code>${esc(run.target)}</code> from ${esc(tableName(run))}</h1>
+      <p class="run-dataset">${icon('table')}${esc(tableName(run))}<span class="run-state ${run.running ? 'active' : ''}">${run.running ? 'Running' : interrupted ? 'Interrupted' : run.winnerId != null ? 'Completed' : 'Stopped'}</span></p>
+      <h1>Predicting <code>${esc(run.target)}</code></h1>
       ${prof ? `<p class="dim">${plural(prof.n_rows, 'row')} in the search, ${run.validation.holdout_rows.toLocaleString()} held out.
         ${esc(run.validation.cv)}, ${run.validation.folds} folds, scored by ${esc(metricName(run.metric))}. Planned by ${esc(plannerName(run.planner))}.</p>` : ''}
     </div>
@@ -317,11 +335,11 @@ function renderRun(run) {
     ${schedule ? `<p class="note">Next scheduled run ${esc(when(schedule.next))}.
       ${esc(schedule.last?.text || '')}
       ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>` : ''}
+    ${!run.running && run.winnerId != null ? renderVerdict(run) : ''}
     ${renderLedger(run)}
     ${renderParent(run)}
-    ${!run.running && run.winnerId != null ? renderVerdict(run) : ''}
     <div class="lower">${renderKeptOut(prof)}${run.running ? '' : renderImportances(run)}</div>
-    <p class="foot">Deployment is a human decision. Nothing here approves this model for production.</p>
+    <p class="foot">Deployment is a human decision. Review the model before using it in production.</p>
   </div>`;
 }
 
@@ -373,7 +391,7 @@ function renderLedger(run) {
   }).join('');
 
   const tickLabels = x ? ticks.values.map((v) => `<span style="left:${x(v).toFixed(2)}%">${show(v, m).toFixed(ticks.decimals)}</span>`).join('') : '';
-  return `<div class="ledger-head"><h2>Experiments</h2><div class="ticks" aria-hidden="true">${tickLabels}</div><div></div></div>
+  return `<div class="ledger-title"><h2>Experiments <span>${run.experiments.length}</span></h2><span class="dim">${esc(metricName(m))}</span></div><div class="ledger-head"><span>Model & rationale</span><div class="ticks" aria-hidden="true">${tickLabels}</div><span class="ledger-score-label">Score</span></div>
     <ol class="ledger">${rows || '<li class="note">The baseline is being measured.</li>'}</ol>
     ${ok.length ? `<div class="key"><i></i>Within one fold deviation of the ${run.running ? 'leader' : 'winner'}. Better scores are to the right. Select a row to compare it fold by fold.</div>` : ''}`;
 }
@@ -422,10 +440,10 @@ function renderVerdict(run) {
     : `<div class="quote"><span class="big">${fmt(show(w.score, m))}</span>
         <span>Cross-validated ${esc(metricName(m))}. No rows were held out, so this run has no unbiased score.</span></div>`;
   const reuse = run.holdout ? state.runs.filter((r) => r.holdout && r.split === run.split && projectKey(r) === projectKey(run)).length : 0;
-  return `<section class="verdict">${quote}
+  return `<section class="verdict" aria-label="Winning model">${quote}<div class="verdict-description">
     <p><code>${esc(w.label)}</code> won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>.</p>
     <p class="note">${tie}</p>
-    ${reuse > 1 ? `<p class="note">${reuse} runs of this data held out these same rows. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</section>`;
+    ${reuse > 1 ? `<p class="note">${reuse} runs of this data held out these same rows. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</div></section>`;
 }
 
 function renderKeptOut(prof) {
@@ -468,6 +486,7 @@ function renderRuns() {
   const projects = new Map();
   for (const r of rows) projects.set(projectKey(r), [...(projects.get(projectKey(r)) ?? []), r]);
   const onScreen = state.view === 'run' ? state.run : null;
+  document.getElementById('run-count').textContent = rows.length;
 
   runList.innerHTML = [...projects.values()].map((runs) => {
     const items = runs.map((r) => {
@@ -493,7 +512,7 @@ function renderRuns() {
     const p = runs[0];
     const s = schedules[projectKey(p)];
     const tags = s ? `<span class="sched${s.last?.moved ? ' moved' : ''}" title="${esc(s.last?.text ?? `Re-runs ${s.every}; next ${when(s.next)}`)}">${s.last?.moved ? 'score moved' : s.every}</span>` : '';
-    return `<li><h3 class="project" title="${esc(p.data ?? 'These runs did not record their data file')}"><span><code>${esc(p.target ?? '?')}</code> from ${esc(tableName(p))}</span>${tags}</h3>
+    return `<li><h3 class="project" title="${esc(p.data ?? 'These runs did not record their data file')}"><span>${icon('table')}<span>${esc(tableName(p))}<small>Predicting ${esc(p.target ?? '?')}</small></span></span>${tags}</h3>
       <ul class="runs">${items.join('')}</ul></li>`;
   }).join('') || '<li class="runs-empty">Finished runs appear here.</li>';
 }
@@ -501,6 +520,9 @@ function renderRuns() {
 // ------------------------------------------------------------------ render + events
 
 function render() {
+  document.body.classList.remove('navigation-open');
+  document.querySelector('.navigation-toggle').setAttribute('aria-expanded', 'false');
+  document.getElementById('page-location').textContent = state.view === 'run' ? 'Run overview' : state.form.sourceRun ? 'Fork run' : 'New run';
   main.innerHTML = state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
   renderRuns();
   syncChat();
@@ -542,8 +564,13 @@ function runOptions() {
 }
 
 const actions = {
+  'navigation-toggle'() {
+    const open = document.body.classList.toggle('navigation-open');
+    document.querySelector('.navigation-toggle').setAttribute('aria-expanded', String(open));
+  },
+  sample(el) { setData(`demo:${el.dataset.sample}`); },
   new() { state.form.sourceRun = null; state.form.seed = state.form.folds = null; state.view = 'new'; render(); main.focus(); },
-  async pick() { const p = await api.pickData(); if (p) setData(p); },
+  async pick() { try { const p = await api.pickData(); if (p) setData(p); } catch (err) { fail(err); } },
   async 'kaggle-pick'(el) {
     const f = state.form;
     const ref = el.dataset.ref;
@@ -729,7 +756,7 @@ const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const OPENCODE_EFFORTS = ['low', 'medium', 'high'];   // a model without one keeps its default
 const SECOND_OPINION = 'Give this run a second opinion. Check it for target leakage, a validation split that does not match how the model will be used, holdout rows reused across runs, and anything else that makes the winning score untrustworthy. Read run.json and report.md in the run\'s folder, and the data if you need to. Do not change any files. List what you find, most serious first, and say plainly if you find nothing wrong.';
 // Categorical series colours, checked for colour-blind separation and contrast against --surface.
-const SERIES = ['#7a96f5', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'];
+const SERIES = ['#5975db', '#d76a32', '#149b80', '#b58a28', '#d35b91', '#549a37'];
 
 // thread: the run folder whose conversation is shown, '' for the run being set up.
 // working: the thread the agent is busy in, null while it is idle.
@@ -854,17 +881,14 @@ function renderChat() {
         <button class="link" data-action="chat-unqueue" data-i="${i}">Remove</button></li>`);
     }
   });
-  chatLog.innerHTML = items.join('') || (chat.thread
-    ? `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about this run. “Why did this model win?” or “Chart the fold scores” works.</p>
-        <p>This conversation is saved with the run. Asking for something different starts a new run beside it.</p></li>`
-    : `<li class="chat-empty"><p>Ask ${AGENT_NAMES[chat.agent]} about the run you are setting up: which column to predict, or how to split the rows.</p>
-        <p>This conversation moves into the run when you start it.</p></li>`);
+  const prompts = chat.thread ? ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'] : ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'];
+  chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${chat.thread ? 'Make sense of your results' : 'A second pair of eyes'}</h3><p>${chat.thread ? 'Explore what worked, compare candidates, or check your model with ' : 'Choose a target, plan your validation, or talk through your data with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">${chat.thread ? 'This conversation is saved with your run.' : 'Your conversation stays with the run you start.'}</p></li>`;
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
   $('chat-stop').hidden = !here;
   $('chat-stop').disabled = chat.stopping;
   $('chat-send').textContent = chat.working === null ? 'Send' : 'Queue';
   $('chat-note').textContent = AGENT_NOTES[`${chat.agent} ${prefs.access}`];
-  $('chat-scope').textContent = chat.thread ? 'About this run' : 'About the run you are setting up';
+  $('chat-scope').textContent = chat.thread ? `Context: ${tableName(state.run)}` : 'Context: your new run';
   $('chat-files').innerHTML = chat.files.map((f, i) => `<li class="chip" title="${esc(f)}">${esc(basename(f))}
     <button class="link" data-action="chat-unattach" data-i="${i}" aria-label="Remove ${esc(basename(f))}">&#x2715;</button></li>`).join('');
 }
@@ -991,12 +1015,13 @@ function submitChat() {
 
 function attach(paths) {
   chat.files.push(...paths.filter((p) => p && !chat.files.includes(p)));
-  document.body.classList.remove('chat-hidden');
+  showChat(true);
   renderChat();
   chatInput.focus();
 }
 
 Object.assign(actions, {
+  'chat-prompt'(el) { chatInput.value = el.dataset.prompt; chatInput.focus(); },
   'chat-new'() {
     if (chat.working !== null || !chat.items.length) return;
     if (chat.thread && !confirm('Clear the conversation saved with this run?')) return;
@@ -1006,8 +1031,9 @@ Object.assign(actions, {
     chatInput.focus();
   },
   'chat-toggle'() {
-    document.body.classList.toggle('chat-hidden');
+    showChat(document.body.classList.contains('chat-hidden'));
     if (!document.body.classList.contains('chat-hidden')) chatInput.focus();
+    else document.querySelector('.assistant-toggle').focus();
   },
   'chat-stop'() { chat.stopping = true; renderChat(); api.chatStop(); },
   async 'chat-answer'(el) {
@@ -1021,7 +1047,7 @@ Object.assign(actions, {
   'chat-unattach'(el) { chat.files.splice(Number(el.dataset.i), 1); renderChat(); },
   async 'chat-attach'() { attach(await api.chatPickFiles()); },
   'second-opinion'() {
-    document.body.classList.remove('chat-hidden');
+    showChat(true);
     enqueue(SECOND_OPINION, chat.agent === 'claude' ? 'codex' : 'claude');
   },
 });
@@ -1136,6 +1162,26 @@ async function refreshSchedules() {
 }
 
 setInterval(async () => { await refreshRuns(); await refreshSchedules(); }, 30000);
+
+function showChat(visible) {
+  document.body.classList.toggle('chat-hidden', !visible);
+  document.querySelector('.assistant-toggle').setAttribute('aria-expanded', String(visible));
+}
+const narrowWindow = matchMedia('(max-width: 1100px)');
+if (narrowWindow.matches) showChat(false);
+narrowWindow.addEventListener('change', (event) => { if (event.matches) showChat(false); });
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (document.body.classList.contains('navigation-open')) {
+    document.body.classList.remove('navigation-open');
+    const toggle = document.querySelector('.navigation-toggle');
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.focus();
+  } else if (narrowWindow.matches && !document.body.classList.contains('chat-hidden')) {
+    showChat(false);
+    document.querySelector('.assistant-toggle').focus();
+  }
+});
 
 renderPickers();
 render();
