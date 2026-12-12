@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Edit generated pipeline settings in a synchronized graph and track execution.
+- Use a separate Python console, IPython notebook magics, table previews,
+  saved PNG plots, kernel controls and project environments.
+- Open project code in VS Code or Cursor and evaluate trusted custom estimators,
+  transformers and scorers on saved development splits.
+
 ## 0.17.0
 
 - Add XGBoost, LightGBM, CatBoost, Extra Trees, KNN, voting, stacking and

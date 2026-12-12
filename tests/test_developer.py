@@ -39,3 +39,37 @@ def test_development_only(tmp_path, split):
     source.iloc[:-1].to_csv(path, index=False)
     with pytest.raises(ValueError, match="Dataset changed"):
         reference(asdict(cfg), fingerprint, plan)
+
+
+def test_local_components_use_original_development_folds(tmp_path):
+    import hashlib
+    import pandas as pd
+    from mlagent import FakePlanner, run
+    from mlagent.developer import evaluate_component
+
+    frame = load_frame("demo:wine")
+    cfg = RunConfig(target="target", data="demo:wine", folds=3, max_experiments=1)
+    record = run(frame, cfg, FakePlanner(), tmp_path / "base")
+    module = tmp_path / "custom.py"
+    module.write_text("""from sklearn.ensemble import ExtraTreesClassifier
+from sklearn.preprocessing import FunctionTransformer
+from sklearn.metrics import make_scorer, balanced_accuracy_score
+def transform(x):
+    return x * 2
+transformer = FunctionTransformer(transform)
+estimator = ExtraTreesClassifier(n_estimators=5, random_state=1)
+scorer = make_scorer(balanced_accuracy_score)
+metric_name = "Balanced"
+""")
+    digest = hashlib.sha256(module.read_bytes()).hexdigest()
+    out = tmp_path / "exp"
+    result = evaluate_component(record, module, digest, out)
+    assert result["metric"] == "Balanced" and result["reference"] is None
+    assert len(result["fold_scores"]) == 3
+    assert (out / "source.py").read_bytes() == module.read_bytes()
+    old = pd.read_parquet(tmp_path / "base/oof-1.parquet")
+    new = pd.read_parquet(out / "predictions.parquet")
+    pd.testing.assert_frame_equal(old[["row", "fold"]], new[["row", "fold"]])
+    module.write_text("raise RuntimeError()")
+    with pytest.raises(ValueError, match="changed"):
+        evaluate_component(record, module, digest, tmp_path / "other")

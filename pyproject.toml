@@ -22,6 +22,9 @@ dependencies = [
     "catboost>=1.2.8",
     "optuna>=4",
     "statsmodels>=0.14",
+    "ipython>=8.25",
+    "matplotlib>=3.8",
+    "matplotlib-inline>=0.1.7",
 ]
 
 [dependency-groups]

@@ -67,6 +67,24 @@ function experimentAncestry(run) {
   return chain.join(' → ');
 }
 
+function pythonExperiments(d) {
+  const {files=[],results=[]}=d.components||{};
+  const table=results.map(r=>{
+    const signed=v=>fmt(r.reference==null?v:show(v,r.metric));
+    return [esc(r.module)+'<small>'+esc(r.version.slice(0,10))+'</small>',esc(r.components.join(', ')),
+      esc(r.metric),signed(r.score),r.reference==null?'—':signed(r.reference),r.fold_scores.map(signed).join(' · '),
+      xpButton('component-files','Files',false,r.key)];
+  });
+  return `<section class="xp-local"><header><h2>Local Python experiments</h2>
+    ${xpButton('template','New component in Code',d.testing)}</header>
+    <p class="dim">Choose a saved .py file defining an estimator, transformer or sklearn scorer. The experiment uses the original development folds. Custom scores stay separate from the managed leaderboard.</p>
+    <div class="actions"><select id="xp-module" aria-label="Python component">${studioOptions(files.map(f=>[f.name,f.name]),d.module)}</select>
+    ${xpButton('test-module',d.testing?'Evaluating…':'Evaluate Python',!files.length||d.testing)}
+    ${d.testing?xpButton('stop-module','Stop'):''}</div>
+    ${d.localError?`<p class="error" role="alert">${esc(d.localError)}</p>`:''}
+    ${table.length?evTable(['Source','Components','Metric','CV','Reference','Folds','Evidence'],table):''}</section>`;
+}
+
 function renderExperiments(run) {
   const d = run.studio, q = d.queue;
   return `<div class="page evaluation xp"><header class="head"><div><h1>Experiment Studio</h1>
@@ -92,6 +110,7 @@ function renderExperiments(run) {
       <div class="ev-controls"><button class="btn primary" ${state.live?.running || d.busy ? 'disabled':''}>Run queue as branch</button>
       <span class="dim">${state.live?.running ? 'Another run is active' : 'Parent · '+esc(run.dir)}</span></div>
     </form>
+    ${pythonExperiments(d)}
     <header><h2>Candidate history</h2><input type="search" id="xp-search" placeholder="Search models, tags or notes" value="${esc(d.search)}"></header>
     <section id="xp-history">${xpHistory(run,d)}</section>`}</div>`;
 }
@@ -132,6 +151,7 @@ function bindExperiments() {
       try {
         const runs = projectRuns().filter(r=>r.dir !== run.dir && r.status==='completed' && r.datasetId===run.datasetId && r.target===run.target && r.metric===run.metric && r.split===run.split && r.folds===run.config.folds &&
           (!r.partitions || !run.partitions || r.partitions.validation===run.partitions.validation));
+        d.components=await api.developer(project.id,{action:'components',dir:run.dir});
         experimentBounds ??= await api.experimentOptions();
         for (const r of [run,...runs]) {
           let record;
@@ -143,6 +163,30 @@ function bindExperiments() {
       } catch (err) { d.error = errText(err); }
       d.loading = false;
       if (state.run===run) render();
+    },
+    async 'xp-template'() {
+      const owner=desk(), task=state.run.profile.task;
+      await openTab('code');
+      await owner.code.ready;
+      await owner.code.dispatch('template',task);
+    },
+    'xp-component-files':el=>api.developer(project.id,{action:'component-folder',dir:state.run.dir,key:el.dataset.index}),
+    'xp-stop-module':()=>api.developer(project.id,{action:'stop-component'}),
+    async 'xp-test-module'() {
+      const run=state.run,d=current(),id=project.id;
+      const file=d.components.files.find(f=>f.name===$('xp-module').value);
+      if(!file||d.testing||!confirm('Run '+file.name+' with your local permissions? Only run code you trust.')) return;
+      d.testing=true;d.localError='';d.module=file.name;
+      const updateLocal=()=>{
+        if(state.run===run&&run.studio===d&&state.view==='run') {
+          const section=main.querySelector('.xp-local');
+          if(section) section.outerHTML=pythonExperiments(d);
+        }
+      };
+      updateLocal();
+      try { d.components=await api.developer(id,{action:'evaluate-component',dir:run.dir,...file}); }
+      catch(err) { d.localError=errText(err); }
+      finally {d.testing=false;updateLocal();}
     },
     'xp-close'() { delete state.run.studio; render(); main.scrollTop=0; },
     'xp-edit': el => update(Number(el.dataset.index)),

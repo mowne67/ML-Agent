@@ -272,7 +272,10 @@ missing and overflow bins. At 50 or more rows, a shift of at least 20% or an
 increase in missingness of at least 10 percentage points triggers a review
 recommendation. Use fresh labeled data to assess model quality before retraining.
 
-### Code (0.13)
+### Code and visual pipelines (development branch)
+
+Run `uv sync` in the checkout, then `npm start` from `gui`. The features in this
+section follow the 0.17.0 release.
 
 Open **Code** in a project to try a Wine example or import a Python script or
 Jupyter v4 notebook. **Run** saves the file and runs it with the interpreter shown
@@ -280,10 +283,23 @@ above Output. Use **Shift+Enter** for the script or current cell and **⌘S** or
 **Ctrl+S** to save. Changing the filename saves a copy. **Reload** reads the saved
 file again if you have edited it elsewhere.
 
-- **Notebook** supports Python cells, Markdown previews and text output. Cells
-  share variables until you stop or reset Python, change files, reload the app
-  or quit. **Run all** stops at the first error. Save after execution to keep
-  outputs. This is plain Python without IPython magics or rich displays.
+- **Notebook** runs an IPython session with Markdown previews, text, tables
+  and PNG plots. Try `%time`, `%whos` or `%matplotlib inline`. Cells share
+  variables until you stop or restart the kernel, switch files, reload or
+  quit. The next cell starts a fresh process. **Run all** stops at the first
+  error. Save after execution to keep outputs. Tables show up to 101 rows
+  and 50 columns. Rich output excludes executable HTML and widget scripts.
+- **Python console** has a separate namespace for each project. Enter runs a
+  command and Shift+Enter adds a line. Reset clears variables. Interrupting a
+  busy session terminates its process.
+- **Environment** lists installed packages. Create an isolated project
+  environment with uv from the locked runtime dependencies. Install a trusted
+  package by name or exact version, remove by name, or switch back to MLAgent.
+  Stop active sessions before changing packages. The interpreter choice covers
+  project scripts, notebooks, console, local experiments and the terminal PATH.
+  Managed training continues to use the checkout environment.
+- **VS Code** and **Cursor** open the current project's code folder in the
+  installed editor. Save first to share changes. Reload after external edits.
 - **Terminal** starts an interactive shell in the project's code folder on macOS
   and Linux. Use it for commands that need input. **End shell** closes that
   session. Switching projects preserves each project's open editor and processes.
@@ -298,6 +314,25 @@ uncommenting the two lines that replace the estimator with Extra Trees and run
 it again. The generated script checks the dataset fingerprint, rebuilds the
 development folds and leaves the holdout and saved leaderboard untouched.
 Exported scripts need the MLAgent Python environment and the original data source.
+
+**Pipeline graph** reads the generated double-quoted `plan` dictionary above
+`config`. Edit numeric imputation, category encoding, scaling, model, class
+balance or hyperparameters from the graph or Python. Changing family clears
+its parameters. Status tracks script preparation and cross-validation. The
+diagram covers the generated plan. Subsequent Python overrides can change
+the executed model.
+
+In **Experiment Studio → Local Python experiments**, start a component in
+Code or choose a saved project module. Define any combination of `estimator`,
+`transformer` and `scorer`. The transformer receives the preprocessed matrix
+before the estimator. Use an sklearn scorer such as `make_scorer(my_metric)`
+and optionally set `metric_name`. Higher scores rank better, including negated
+losses. Confirm execution only for trusted modules. They run locally with
+your permissions and can read or change files. The evaluation uses the
+winner's development folds and saves the component source, fold scores and
+out-of-fold predictions under the project code folder's `.experiments`.
+Custom scores are separate from the automated queue, replay and registry.
+Choose **Files** to inspect a result.
 
 ### Agent Lab (0.12)
 

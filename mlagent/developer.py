@@ -21,3 +21,65 @@ def reference(config, fingerprint, plan):
     if not set(profile["excluded"]).issubset(candidate.drop_columns):
         raise ValueError("Keep the required exclusions from the reference run.")
     return X, y, folds, tools.build(candidate, profile, cfg.seed)
+
+
+def evaluate_component(record, source, version, dest):
+    """Run an explicitly trusted local plugin, never a plan supplied by a provider."""
+    import hashlib
+    import math
+    import sys
+    import tempfile
+    from pathlib import Path
+    from types import ModuleType
+    from .persistence import write_json, environment
+
+    text = source.read_bytes()
+    if hashlib.sha256(text).hexdigest() != version:
+        raise ValueError("The module changed. Reload and review the saved code first.")
+    cfg = record["config"]
+    winner = next(e for e in record["experiments"] if e["id"] == record["winner"]["id"])
+    X, y, splits, pipe = reference(cfg, record["dataset_id"], winner["plan"])
+    module = ModuleType("mlagent_component_" + version)
+    module.__file__ = str(source)
+    sys.modules[module.__name__] = module
+    exec(compile(text, str(source), "exec"), module.__dict__)
+    estimator = getattr(module, "estimator", None)
+    transform = getattr(module, "transformer", None)
+    metric = getattr(module, "scorer", None)
+    if all(item is None for item in (estimator, transform, metric)):
+        raise ValueError("Define estimator, transformer or scorer in the selected Python file.")
+    if estimator is not None:
+        pipe.set_params(model=estimator)
+    if transform is not None:
+        pipe.steps.insert(-1, ("custom", transform))
+    if metric is not None and not callable(metric):
+        raise ValueError("scorer must follow the sklearn scorer interface.")
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        stage = Path(temp) / "result"
+        stage.mkdir()
+        result = tools.evaluate(pipe, X, y, record["profile"]["task"],
+                                cfg["metric"] if metric is None else metric,
+                                splits=splits, predictions=stage / "predictions.parquet")
+        if not math.isfinite(result["score"]):
+            raise ValueError("The custom experiment produced a nonfinite validation score.")
+        result.update(module=source.name, version=version, dataset=record["dataset_id"],
+                      environment=environment(), interpreter=sys.executable,
+                      metric=cfg["metric"] if metric is None else getattr(module, "metric_name", "Custom scorer"),
+                      reference=winner["score"] if metric is None else None,
+                      components=[k for k in ("estimator", "transformer", "scorer")
+                                  if getattr(module, k, None) is not None])
+        (stage / "source.py").write_bytes(text)
+        write_json(stage / "result.json", result)
+        stage.rename(dest)
+    return result
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    from pathlib import Path
+    folder, source, digest, out = sys.argv[1:]
+    record = json.loads((Path(folder) / "run.json").read_text())
+    evaluate_component(record, Path(source), digest, Path(out))

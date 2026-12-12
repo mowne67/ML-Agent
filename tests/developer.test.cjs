@@ -79,3 +79,41 @@ test('stopping a running script frees its slot and prevents stale output',async 
   assert.ok(events.every(e=>e.token==='second'));
   assert.equal(events.map(e=>e.data).join(''),'done\n');
 });
+
+test('IPython magics, plots and dedicated console are isolated',async t=>{
+  const {request,events,wait}=fixture(t);
+  await request('console',{token:'c',source:'%time answer=42\nanswer'});
+  await wait(e=>e.done);
+  assert.match(events.map(e=>e.data).join(''),/42/);
+  events.length=0;
+  await request('cell',{name:'plots.ipynb',token:'b',source:'%matplotlib inline\nimport matplotlib.pyplot as plt\nprint("answer" in globals())\nplt.plot([1,3,2]);'});
+  await wait(e=>e.done);
+  assert.match(events.map(e=>e.data).join(''),/False/);
+  assert.ok(events.some(e=>e.rich?.['image/png']?.startsWith('iVBOR')),events.map(e=>e.data).join(''));
+});
+
+test('environment changes require idle sessions and cannot install into app Python', async t=>{
+  const {request}=fixture(t);
+  const info=await request('environment',{op:'list'});
+  assert.equal(info.project,false);
+  assert.ok(info.packages.some(p=>p.name.toLowerCase()==='ipython'));
+  await assert.rejects(request('environment',{op:'install',spec:'requests'}),/project environment/);
+  await request('console',{token:'c',source:'1'});
+  await assert.rejects(request('environment',{op:'create'}),/Reset/);
+});
+
+test('project Python, package operations and editor selection are scoped to a project',async t=>{
+  const {request}=fixture(t);
+  const info=await request('environment',{op:'create'});
+  assert.equal(info.project,true);
+  assert.ok(info.packages.some(p=>p.name==='scikit-learn'));
+  assert.equal((await request('list')).python,info.python);
+  await assert.rejects(request('environment',{op:'install',spec:'--system'}),/name/);
+  const added=await request('environment',{op:'install',spec:'iniconfig'});
+  assert.ok(added.packages.some(p=>p.name==='iniconfig'));
+  const removed=await request('environment',{op:'uninstall',spec:'iniconfig'});
+  assert.ok(!removed.packages.some(p=>p.name==='iniconfig'));
+  assert.equal((await request('environment',{op:'default'})).project,false);
+  assert.equal((await request('environment',{op:'select'})).python,info.python);
+  await assert.rejects(request('editor',{editor:'anything'}),/Cursor/);
+});
