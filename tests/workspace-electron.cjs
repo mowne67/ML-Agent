@@ -59,6 +59,15 @@ app.whenReady().then(async () => {
   await exec("enqueue('Setup question')");
   await until("chat.working === null && chat.items.length");
   assert.match(contexts[1], /setting up[\s\S]*Identify the cultivar/);
+  const seriesPath=path.join(root, 'series.csv');
+  fs.writeFileSync(seriesPath, 'month,sales\n'+Array.from({length:60},(_,i)=>i+','+(i%5)).join('\n'));
+  await exec(`setData(${JSON.stringify(seriesPath)})`);
+  await exec(`(() => {const select=document.querySelector('[data-field=task]');select.value='forecast';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await exec("$('analysis-form').requestSubmit()");
+  await until("!state.form.busy");
+  assert.equal(await exec("state.form.error"), null);
+  assert.ok(await exec("document.querySelector('.analysis-result svg')"));
+  await exec("actions['reset-setup']()");
   await exec("document.querySelector('[data-action=studio]').click()");
   await until("state.view === 'studio' && !studioState().busy");
   await exec(`const sample = document.querySelector('[data-studio=sample]');
@@ -99,8 +108,24 @@ app.whenReady().then(async () => {
   assert.equal(await exec("document.querySelectorAll('.version-entry').length"), 2);
   await exec("document.querySelector('[data-action=studio-train]').click()");
   await until("document.querySelector('[data-action=review]:enabled')");
+  await exec(`(() => {const select = document.querySelector('[data-field=task]'); select.value='cluster'; select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await exec("$('analysis-form').requestSubmit()");
+  await until("!state.form.busy");
+  assert.equal(await exec("state.form.error"),null);
+  assert.ok(await exec("document.querySelector('.analysis-result tbody tr')"));
+  assert.ok(await exec("document.querySelectorAll('.cluster-sizes i').length>=2"));
+  await exec(`(() => {const select = document.querySelector('[data-field=task]'); select.value='supervised'; select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await exec("document.querySelector('[data-action=review]').click()");
   await until("document.querySelector('[data-action=start]:enabled')");
+  await exec("actions.features()");
+  await exec(`$('fe-step').elements.name.value='interaction';
+    $('fe-step').requestSubmit();`);
+  await exec("actions['fe-preview']()");
+  assert.equal(await exec("featureDraft().error"), '');
+  assert.equal(await exec("featureDraft().preview.columns[0]"), 'interaction');
+  await exec("actions['fe-apply']()");
+  assert.equal(await exec("state.form.features.steps[0].name"), 'interaction');
+  await exec("closeTab('features')");
   await exec("state.form.maxExperiments = 2; actions.overview(); actions.new()");
   assert.match(await exec('state.form.data'), /Wine-v2.parquet$/);
   assert.equal(await exec("state.form.columns.includes('ash')"), false);
@@ -148,7 +173,9 @@ app.whenReady().then(async () => {
   async function setOption(name, value) {
     await exec(`(() => { const el=document.querySelector('[data-xp="${name}"]'); el.value=${JSON.stringify(value)}; el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
   }
+  assert.ok(await exec("document.querySelector('[data-xp=model] option[value=xgboost]')"));
   await setOption('model','ridge');
+  await setOption('balance','weighted');
   await setOption('hp.alpha','2');
   await setOption('tags','candidate');
   await setOption('workers','2');
@@ -172,8 +199,13 @@ app.whenReady().then(async () => {
   assert.equal(await exec("state.run.savedStatus"),"completed");
   assert.equal(await exec("state.run.experiments.length"),3);
   assert.equal(await exec('state.run.config.parent_run'),parentDir);
+  assert.equal(await exec('state.run.config.features.steps[0].name'), 'interaction');
+  await until("document.querySelector('#fe-compare')");
+  await exec("$('fe-compare').selectedIndex=1; $('fe-compare').dispatchEvent(new Event('change',{bubbles:true}))");
+  await until("document.querySelector('#fe-comparison tbody tr')");
   assert.match(await exec("state.run.selection"),/No candidate/);
   assert.equal(await exec('state.run.experiments[0].tags'),'candidate');
+  assert.equal(await exec('state.run.experiments[0].plan.balance'),'weighted');
   await exec("actions.experiments()");
   await until("document.querySelector('#xp-form')");
   assert.equal(await exec("state.run.studio.history.length"),5);
@@ -209,6 +241,7 @@ app.whenReady().then(async () => {
   await reload;
   await until("document.querySelector('.verdict')");
   assert.equal(await exec("project.name"), 'Wine study');
+  assert.equal(await exec("featureSets().length"), 1);
   await exec("actions['move-run'](); $('move-form').requestSubmit()");
   await until("project.id === 'local' && state.view === 'run'");
   assert.doesNotMatch(await exec('threadContext()'), /Identify the cultivar|Only pre-harvest/);

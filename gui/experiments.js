@@ -20,13 +20,17 @@ function experimentProgress(run) {
 
 function xpEditor(run,d) {
   const item = d.queue.candidates[d.index], p = item.plan;
-  const models = Object.keys(experimentBounds).filter(k=> k !== 'logreg' || run.profile.task === 'classification');
+  const models = Object.keys(experimentBounds).filter(k=> (k !== 'logreg' || run.profile.task === 'classification') &&
+    (!run.profile.structured_split || !['stacking','blending'].includes(k)));
+  const balancing = ['stacking','blending'].includes(p.model)?['none']:p.model==='knn'?
+    ['none','oversample','undersample']:['none','weighted','oversample','undersample'];
   const opts = list => list.map(v=>[v,v]);
   return `<section class="xp-editor">
     <header><h2>${d.index ? 'Candidate #'+(d.index+1) : 'Baseline'} </h2>
     <div class="actions">${xpButton('duplicate','Duplicate')}${xpButton('pin','Pin as baseline',!d.index)}${xpButton('remove','Remove',d.queue.candidates.length===1)}</div></header>
     <p class="dim">${item.source ? 'Branched from '+esc(item.source) : 'Manual configuration'}</p>
     <div class="xp-fields">${xpSelect('Model','model',p.model,models.map(k=>[k,xpModel(k)]))}
+      ${run.profile.task==='classification'? xpSelect('Class balance','balance',p.balance||'none',opts(balancing)):''}
       ${xpSelect('Scale','scale',p.scale,opts(['none','standard']))}
       ${xpSelect('Numeric imputation','impute_numeric',p.impute_numeric,opts(['median','mean']))}
       ${xpSelect('Categorical encoding','encode_categorical',p.encode_categorical,opts(['onehot','ordinal']))}</div>
@@ -201,6 +205,7 @@ function bindExperiments() {
     else p[key]=v;
     if (key==='model') {
       p.hyperparams={};
+      if (['stacking','blending'].includes(v) || (v==='knn' && p.balance==='weighted')) p.balance='none';
       const original = d.history.find(h=>h.dir+' #'+h.id===item.source);
       if (original && original.plan.rationale===p.rationale) p.rationale='';
       update(d.index);

@@ -23,7 +23,7 @@ const ICONS = {
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.table}</svg>`;
 
-const PLANNERS = { fake: 'Offline sequence, no account needed', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', llm: 'OpenAI API' };
+const PLANNERS = { optuna:'Optuna · Bayesian sweep with fold pruning', fake: 'Offline sequence, no account needed', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', llm: 'OpenAI API' };
 const STOPS = {
   goal_reached: 'The validation score reached the approved target.',
   queue_complete: 'All queued experiments have been processed.',
@@ -74,6 +74,7 @@ function plannerParts(p) {
 function plannerName(p) {
   const { kind, model } = plannerParts(p);
   if (kind === 'manual') return 'Experiment Studio';
+  if (kind === 'optuna') return 'Optuna TPE';
   if (kind === 'fake') return 'the offline sequence';
   if (kind === 'claude') return model ? `Claude Code (${model})` : 'Claude Code';
   if (kind === 'codex') return model ? `Codex (${model})` : 'Codex';
@@ -143,6 +144,7 @@ function planDiff(lead, plan) {
   for (const [f, w] of Object.entries(words)) {
     if (lead[f] !== plan[f]) out.push(`This ${w[plan[f]]}; the leader ${w[lead[f]]}`);
   }
+  if ((plan.balance||'none') !== (lead.balance||'none')) out.push(`Class balance ${plan.balance||'none'} vs ${lead.balance||'none'}`);
   const ld = new Set(lead.drop_columns);
   const pd = new Set(plan.drop_columns);
   const more = [...pd].filter((c) => !ld.has(c));
@@ -163,7 +165,7 @@ function fromRecord(r, dir) {
     limits: { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments, max_tokens: r.planner_tokens ? r.config.max_tokens : 0 },
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: ['searching','finalizing'].includes(r.status) ? null : r.winner?.id ?? null, stopReason: r.stop_reason,
-    holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
+    selectedFeatures:r.selected_features, holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
     split: r.split, rows: r.rows, features: r.features, config: r.config,
   };
 }
@@ -248,10 +250,14 @@ function renderNew() {
       <h1>${f.sourceRun ? 'Fork this experiment' : 'Start a new run'}</h1>
       <p class="dim">${f.sourceRun ? `Build on ${esc(f.sourceRun)} with a new experiment.` : 'Choose a dataset to train and compare models.'}</p>
     </div>${f.data ? '<button class="btn" data-action="reset-setup">Reset setup</button>' : ''}</header>
-    ${setupProgress(f)}
+    ${!f.task||f.task==="supervised"?setupProgress(f):""}
     ${renderData(f)}`;
 
   if (cols.length) {
+    if (!f.sourceRun) html += `<label class="field"><span>Task</span><select data-field="task">${studioOptions([
+      ['supervised','Classification or regression'],['forecast','Time-series forecast'],['cluster','Clustering']
+    ],f.task||'supervised')}</select></label>`;
+    if (f.task==='forecast'||f.task==='cluster') return html + analysisSetup(f) + '</div>';
     html += `<section class="step">
       <h2>What to predict</h2>
       <label class="field"><span>Column to predict</span><select data-field="target">${opts(f.target)}</select></label>
@@ -286,11 +292,13 @@ function renderNew() {
   if (f.review) {
     const { profile: p, dev_rows: dev, holdout_rows: hold } = f.review;
     const flagged = p.excluded;
+    const metrics = [...new Set([p.metric, f.metric, ...(p.task==='classification'?
+      ['accuracy','balanced_accuracy','f1_macro','f1_weighted']:['neg_root_mean_squared_error','neg_mean_absolute_error','r2'])].filter(Boolean))];
     html += `<section class="step">
       <h2>Before training</h2>
       <div class="facts">
         <p>The search will see ${plural(dev, 'row')}. ${hold ? `${plural(hold, 'row')} are set aside and scored once, after the search is over.` : 'No rows are set aside, so the only scores will be from cross-validation.'}</p>
-        <p>${esc(taskSentence(p))} Candidates are scored by ${esc(metricName(p.metric))}${lowerIsBetter(p.metric) ? ', where lower is better' : ''}.</p>
+        <p>${esc(taskSentence(p))} Candidates are scored by ${esc(metricName(f.metric||p.metric))}${lowerIsBetter(f.metric||p.metric) ? ', where lower is better' : ''}.</p>
       </div>
       ${flagged.length ? `<h3>${flagged.length === 1 ? 'One column' : `${flagged.length} columns`} will be kept out of training</h3>
         <ul class="flags">${flagged.map((c) => {
@@ -301,11 +309,16 @@ function renderNew() {
         }).join('')}</ul>`
         : '<p class="note">No columns were flagged as leaks, IDs or constants.</p>'}
 
+      <h3>Feature engineering</h3>
+      <div class="actions"><button class="btn" data-action="features">Feature Engineering Studio</button>
+      ${f.features ? `<span>${esc(f.features.name)} · ${f.features.steps.length} derived</span><button class="link" data-action="fe-clear">Remove</button>` : '<span class="dim">Use original inputs or add derived features.</span>'}</div>
       <h3>Search</h3>
+      <label class="field"><span>Selection metric</span><select data-field="metric">${studioOptions(metrics.map(m=>[m,metricName(m)]),f.metric||p.metric)}</select></label>
       <label class="field"><span>Planner</span><select data-field="planner">
         ${Object.entries(PLANNERS).map(([k, label]) => `<option value="${k}" ${k === f.planner ? 'selected' : ''}>${esc(label)}</option>`).join('')}
       </select></label>
       ${plannerModelField(f)}
+      ${f.planner==='optuna'?'<p class="note">The baseline counts toward the experiment limit. After three completed trials, Optuna can prune underperforming trials between folds. Allow at least five experiments for adaptive search.</p>':''}
       <label class="field"><span>Time limit</span><input type="number" data-field="budget" min="10" step="30" value="${esc(f.budget)}"> seconds</label>
       <label class="field"><span>Experiment limit</span><input type="number" data-field="maxExperiments" min="1" max="200" value="${esc(f.maxExperiments)}"></label>
       <button class="btn primary" data-action="start" ${state.live?.running ? 'disabled' : ''}>Start run</button>
@@ -366,6 +379,7 @@ function renderRun(run) {
     ${!run.running && run.winnerId != null ? renderVerdict(run) : ''}
     ${run.paused ? '<p class="note">Queue paused. Resume to continue from the last completed batch.</p>' : ''}
     ${run.queue ? experimentProgress(run) : ''}
+    ${featureSummary(run)}
     ${renderLedger(run)}
     ${renderParent(run)}
     <div class="lower">${renderKeptOut(prof)}${run.running ? '' : renderImportances(run)}</div>
@@ -404,6 +418,9 @@ function renderLedger(run) {
       const r = x(e.score + e.score_std);
       track = `<div class="track">${grid}${band}<i class="w" style="left:${l.toFixed(2)}%;width:${(r - l).toFixed(2)}%;--c:50%"></i></div>`;
       score = `<div class="score">${fmt(show(e.score, m))}<small>±${fmt(e.score_std)}</small></div>`;
+    } else if (e.status === 'pruned') {
+      what = `<code>${esc(e.label)}</code><span class="tag gate">pruned</span><p>${esc(e.error)}</p>`;
+      score = '<div class="score dim">partial</div>';
     } else if (e.status === 'rejected') {
       what = `<code>${esc(e.label)}</code><span class="tag gate">rejected by the gate</span>
         <p class="why">${esc(e.rejection_reasons[0])}</p>`;
@@ -512,10 +529,10 @@ function renderImportances(run) {
 // ponytail: the key is the path as recorded, so one file reached by two spellings makes two projects.
 // Runs from before the data file was recorded are told apart by the table's size instead.
 const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
-const PLANNER_SHORT = { manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
-const MODEL_NAMES = { hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge regression', linear_svc: 'Linear SVM' };
+const PLANNER_SHORT = { optuna:'Optuna', manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
+const MODEL_NAMES = { xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge regression', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
-const modelName = (label) => MODEL_NAMES[String(label).split('(')[0]] ?? label;
+const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0]] ?? label;
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 // Short enough for the sidebar: the time for a run from today, the date for an older one.
 const whenShort = (ms) => (new Date(ms).toDateString() === new Date().toDateString()
@@ -603,16 +620,18 @@ function render() {
   document.body.classList.remove('navigation-open');
   document.querySelector('.navigation-toggle').setAttribute('aria-expanded', 'false');
   renderTabs();
+  document.querySelector('.fe-link').setAttribute('aria-pressed', state.view === 'features');
   main.classList.toggle('code-main',state.view==='code');
   document.querySelector('.code-link').setAttribute('aria-pressed',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
   document.querySelector('.studio-link').setAttribute('aria-pressed', state.view === 'studio');
   document.querySelector('.lab-link').setAttribute('aria-pressed',state.view==='lab');
   $('lab-badge').textContent = labState().saved.pending ? 'Review' : labState().busy ? '…' : '';
-  document.getElementById('page-location').textContent = state.view === 'replay' ? 'Reproduce' : state.view === 'production' ? 'Production' : state.view === 'code' ? 'Code' : state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'project' ? 'Overview' : state.view === 'run' ? (state.run?.studio ? 'Experiment Studio' : state.run?.evaluation ? 'Evaluation Studio' : 'Run overview') : state.form.sourceRun ? 'Fork run' : 'New run';
+  document.getElementById('page-location').textContent = state.view === 'features' ? 'Features' : state.view === 'replay' ? 'Reproduce' : state.view === 'production' ? 'Production' : state.view === 'code' ? 'Code' : state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'project' ? 'Overview' : state.view === 'run' ? (state.run?.studio ? 'Experiment Studio' : state.run?.evaluation ? 'Evaluation Studio' : 'Run overview') : state.form.sourceRun ? 'Fork run' : 'New run';
   document.querySelector('.production-link').setAttribute('aria-pressed',state.view==='production');
   $('prod-badge').textContent = desk().production?.data?.live ? 'Live' : '';
-  if (state.view === 'replay') main.innerHTML=renderReplay();
+  if (state.view === 'features') main.innerHTML=renderFeatures();
+  else if (state.view === 'replay') main.innerHTML=renderReplay();
   else if (state.view === 'production') mountProduction();
   else if (state.view === 'code') codeTools.mount();
   else main.innerHTML = state.view === 'lab' ? renderLab() : state.view === 'studio' ? renderStudio() : state.view === 'project' ? overview() : state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
@@ -648,7 +667,7 @@ function fail(err) {
 
 async function setData(data) {
   const f = state.form;
-  Object.assign(f, { data, columns: [], review: null, error: null, busy: 'columns', allow: new Set() });
+  Object.assign(f, { data, metric:null, analysis:null, result:null, features:null, featureDraft:null, forkAllowed:null, columns: [], review: null, error: null, busy: 'columns', allow: new Set() });
   render();
   try {
     const res = await api.columns(data);
@@ -703,6 +722,13 @@ const actions = {
     render();
     try {
       f.review = await api.review(runOptions());
+      if (f.pendingSet) {
+        f.featureDraft = newFeatureDraft(f.pendingSet.recipe, f.pendingSet.id);
+        f.pendingSet = null;
+        if (state.form === f && state.view === 'new') await openTab('features');
+      }
+      f.allow = new Set((f.forkAllowed || []).filter(c => f.review.profile.excluded.includes(c)));
+      f.forkAllowed = null;
       f.busy = false;
       render();
       main.querySelector('.setup-page .step:last-child')?.scrollIntoView({ block: 'nearest' });
@@ -715,7 +741,7 @@ const actions = {
       f.busy = 'start';
       render();
       const { dir } = await api.startRun({
-        project: project.id, ...runOptions(), planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
+        project: project.id, ...runOptions(), metric:f.metric||f.review.profile.metric, features:f.features || null, planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
       });
       state.live = { dir, project: project.id, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
       const draft = 'draft:' + project.id;
@@ -742,7 +768,7 @@ const actions = {
     state.form = desk().form = newForm();
     openTab('new');
     await setData(c.data);
-    Object.assign(state.form, { sourceRun: run.dir, target: c.target, holdout: c.holdout * 100,
+    Object.assign(state.form, { sourceRun: run.dir, metric:c.metric, forkAllowed:c.allow, features:c.features || null, target: c.target, holdout: c.holdout * 100,
       use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || '',
       timeCol: c.time_col || '', seed: c.seed, folds: c.folds,
       planner: plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
@@ -787,6 +813,8 @@ main.addEventListener('input', (e) => {
   if (e.target.dataset.field === 'holdout') {
     state.form.holdout = e.target.value;
     state.form.review = null;
+    if (state.form.featureDraft) state.form.featureDraft.preview = null;
+    state.form.features = null;
     main.querySelector('.step + .step')?.remove();
     main.querySelector('.setup-progress').outerHTML = setupProgress(state.form);
     updateSplit();
@@ -814,17 +842,26 @@ main.addEventListener('change', (e) => {
   const el = e.target;
   if (el.dataset.allow) {
     if (el.checked) f.allow.add(el.dataset.allow); else f.allow.delete(el.dataset.allow);
+    if (f.featureDraft) f.featureDraft.preview = null;
+    if (!el.checked && f.features?.steps.some(s => [s.column,s.other].includes(el.dataset.allow))) {
+      f.features = null;
+      f.error = 'Feature set removed because an input was excluded. Edit the set in Features to use it again.';
+      render();
+    }
     return;
   }
   if (el.id === 'schedule') { setSchedule(el.value); return; }
-  if (el.name === 'use') { f.use = el.value; f.review = null; render(); return; }
+  if (el.name === 'use') { f.features = f.featureDraft = null; f.use = el.value; f.review = null; render(); return; }
   const field = el.dataset.field;
   if (!field) return;
   if (field === 'sample') { if (el.value) setData(`demo:${el.value}`); return; }
   f[field] = el.value;
+  if (field === 'metric') { render(); return; }
+  if (field === 'target') f.metric=null;
+  if (field === 'task') { f.result=null; f.error=null; render(); return; }
   if (field === 'planner') { f.model = ''; render(); loadModels(f.planner); return; }
   // Anything that changes which rows or columns the run sees makes the review stale.
-  if (['target', 'groupCol', 'timeCol'].includes(field)) { f.review = null; render(); }
+  if (['target', 'groupCol', 'timeCol'].includes(field)) { f.features = f.featureDraft = null; f.review = null; render(); }
 });
 
 api.onRunEvent(async (ev) => {
@@ -1000,7 +1037,7 @@ function renderItem(m) {
 }
 
 function chatScope() {
-  const scope = state.view === 'replay' ? 'Reproduce' : state.view === 'production' ? 'Production' : state.view === 'code' ? 'Code' : state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'run' ? tableName(state.run) : state.view === 'project' ? 'Project brief and recent runs' : 'New run';
+  const scope = state.view === 'features' ? 'Features' : state.view === 'replay' ? 'Reproduce' : state.view === 'production' ? 'Production' : state.view === 'code' ? 'Code' : state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'run' ? tableName(state.run) : state.view === 'project' ? 'Project brief and recent runs' : 'New run';
   return [project.name, scope].join(' · ');
 }
 
@@ -1017,7 +1054,7 @@ function renderChat() {
         <button class="link" data-action="chat-unqueue" data-i="${i}">Remove</button></li>`);
     }
   });
-  const inProject = ['project', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
+  const inProject = ['project', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
   $('assistant-title').textContent = inProject ? 'Project assistant' : 'Run assistant';
   const prompts = state.view === 'studio' ? ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'] : inProject ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : inRun ? ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'] : ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'];
   chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'A second pair of eyes'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Choose a target, plan your validation, or talk through your data with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">${inProject ? 'Saved with your project.' : inRun ? 'This conversation is saved with your run.' : 'Your conversation stays with the run you start.'}</p></li>`;
@@ -1077,6 +1114,7 @@ function plannerModelField(f) {
 
 // What the agent is told about the thread with every message: the setup, and the results so far.
 function threadContext() {
+  if (state.view === 'features') return projectBrief() + '\nFeature draft ' + JSON.stringify(state.form.featureDraft?.recipe || null);
   if (state.view === 'replay') return projectBrief() + '\n' + replayContext();
   if (state.view === 'production') return projectBrief() + '\nProduction workspace. ' + productionContext();
   if (state.view === 'code') return projectBrief() + '\nCode workspace. Only discuss code explicitly shared by the user.';
@@ -1111,7 +1149,7 @@ function runContext() {
   // ponytail: the first 60 experiments; run.json has the rest once the run finishes.
   for (const e of r.experiments.slice(0, 60)) {
     const result = e.status === 'ok' ? `${fmt(show(e.score, m))} ±${fmt(e.score_std)}`
-      : e.status === 'rejected' ? `rejected by the gate: ${e.rejection_reasons[0]}` : `failed to fit: ${e.error}`;
+      : e.status === 'pruned' ? e.error : e.status === 'rejected' ? `rejected by the gate: ${e.rejection_reasons[0]}` : `failed to fit: ${e.error}`;
     lines.push(`${e.id}. ${e.label}${e.stage === 'baseline' ? ' (baseline)' : ''}: ${result}${e.id === r.winnerId ? ' (winner)' : ''}`);
   }
   return lines.join('\n');

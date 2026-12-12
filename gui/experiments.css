@@ -22,3 +22,26 @@
 .xp table td:first-child { max-width:290px; white-space:normal; overflow-wrap:anywhere; }
 .xp .ev-controls { margin-bottom:32px; }
 @container (max-width:640px) { .xp-layout { grid-template-columns:1fr; } .xp-list { max-height:210px; border:0; } }
+
+.fe .fe-step { display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--rule); }
+.fe-step span { flex:1; overflow-wrap:anywhere; }
+.fe .dim, .fe .note { font-size:13px; margin:10px 0; }
+.fe #fe-step { padding:14px 16px; margin:18px 0; background:var(--tint); border-left:3px solid var(--signal); }
+.fe #fe-step h3 { margin:0; }
+.fe #fe-preview { margin-top:24px; }
+.fe .xp-list h2 { margin-bottom:12px; }
+.fe-link svg circle { fill:var(--ink); }
+.fe #fe-step > label { display:flex; align-items:center; margin:0 0 14px; line-height:1.45; }
+.analysis fieldset { border:0; padding:0; min-width:0; }
+.analysis .xp-columns { margin:12px 0 20px; }
+.analysis .btn.primary { margin-top:14px; }
+.analysis-result { margin-top:24px; border-top:1px solid var(--rule); padding-top:12px; }
+.analysis-result figure { margin:14px 0; color:var(--fg); }
+.analysis-result figcaption,.analysis .dim,.analysis-result .dim { font-size:13px; color:var(--dim); line-height:1.5; }
+.analysis-result .ev-scroll { max-height:320px; overflow:auto; }
+.analysis-result .actions { justify-content:space-between; }
+.cluster-sizes { display:grid; gap:8px; font:12px var(--sans); margin:14px 0 22px; font-variant-numeric:tabular-nums; }
+.cluster-sizes > div { display:grid; align-items:center; grid-template-columns:75px 1fr minmax(95px,auto); gap:14px; }
+.cluster-sizes > div > div { background:var(--tint); }
+.cluster-sizes i { height:9px; background:var(--signal); display:block; }
+.cluster-sizes span:last-child { text-align:right; }

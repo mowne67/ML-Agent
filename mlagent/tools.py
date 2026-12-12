@@ -269,7 +269,20 @@ def build(plan: ExperimentPlan, prof: dict, seed: int = 0) -> Pipeline:
     numeric = [c for c, i in prof["columns"].items() if i["dtype"] == "numeric" and c not in drop]
     categorical = [c for c, i in prof["columns"].items() if i["dtype"] == "categorical" and c not in drop]
 
-    num_steps = [("impute", SimpleImputer(strategy=plan.impute_numeric))]
+    from .features import Engineer, SelectBest, derived_only, sources
+    recipe = prof.get("features") or {}
+    steps = recipe.get("steps", [])
+    pipeline = []
+    if steps:
+        conflicts = drop.intersection(c for step in steps for c in sources(step))
+        if conflicts:
+            raise ValueError(f"Feature set needs dropped inputs: {sorted(conflicts)}")
+        pipeline.append(("features", Engineer(steps, prof.get("clock"))))
+        hidden = derived_only(steps)
+        numeric = [c for c in numeric if c not in hidden]
+        categorical = [c for c in categorical if c not in hidden]
+        numeric.extend(step["name"] for step in steps)
+    num_steps = [("impute", SimpleImputer(strategy=plan.impute_numeric, keep_empty_features=bool(steps)))]
     if plan.scale == "standard":
         num_steps.append(("scale", StandardScaler()))
 
@@ -284,7 +297,15 @@ def build(plan: ExperimentPlan, prof: dict, seed: int = 0) -> Pipeline:
         [("num", Pipeline(num_steps), numeric), ("cat", Pipeline(cat_steps), categorical)],
         remainder="drop",
     )
-    return Pipeline([("pre", pre), ("model", _estimator(plan, prof["task"], seed))])
+    pipeline.append(("pre", pre))
+    if recipe.get("keep"):
+        pipeline.append(("select", SelectBest(recipe["keep"], prof["task"])))
+    model = _estimator(plan, prof["task"], seed)
+    if prof["task"] == "classification" and (plan.balance != "none" or plan.model in ("xgboost", "catboost", "lightgbm", "blending")):
+        from .models import ManagedClassifier
+        model = ManagedClassifier(model, plan.balance, seed)
+    pipeline.append(("model", model))
+    return Pipeline(pipeline)
 
 
 def _estimator(plan: ExperimentPlan, task: str, seed: int):
@@ -304,7 +325,8 @@ def _estimator(plan: ExperimentPlan, task: str, seed: int):
     if plan.model == "linear_svc":
         cls = LinearSVC if classify else LinearSVR
         return cls(random_state=seed, **_ints(hp, "max_iter"))
-    raise ValueError(f"unknown model {plan.model!r}")  # unreachable: the plan type is a closed enum
+    from .models import extra_model
+    return extra_model(plan.model, _ints(hp, "n_estimators", "max_depth", "min_samples_leaf", "n_neighbors"), classify, seed)
 
 
 def _ints(hp: dict, *keys: str) -> dict:
@@ -334,17 +356,27 @@ class _SizeCounter:
         return self.position
 
 
-def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=False, predictions=None) -> dict:
+def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=False, predictions=None, prune=None) -> dict:
     """The fixed validation protocol. Same splits, same seed, same metric for
     every candidate in a run, so the leaderboard compares like with like."""
     splits = _cv(task, folds, seed, y, groups, ordered)
-    out = cross_validate(
-        pipe, X, y,
-        cv=splits,
-        scoring=metric,
-        return_estimator=True,
-        error_score="raise",
-    )
+    if prune is None:
+        out = cross_validate(pipe, X, y, cv=splits, scoring=metric, return_estimator=True, error_score="raise")
+    else:
+        from sklearn.metrics import get_scorer
+        scorer = get_scorer(metric)
+        out = {"test_score": [], "fit_time": [], "estimator": []}
+        for train_rows, test_rows in splits:
+            started = time.perf_counter()
+            model = train(pipe, X.iloc[train_rows], y.iloc[train_rows])
+            out["fit_time"].append(time.perf_counter() - started)
+            out["estimator"].append(model)
+            score = float(scorer(model, X.iloc[test_rows], y.iloc[test_rows]))
+            if not np.isfinite(score):
+                raise ValueError("Non-finite validation score")
+            out["test_score"].append(score)
+            if len(out["test_score"]) < len(splits):
+                prune(out["test_score"])
     fold_model = out["estimator"][0]
     sample = X.iloc[: min(1000, len(X))]
 

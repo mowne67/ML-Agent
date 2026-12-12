@@ -49,6 +49,7 @@ class Replay(BaseModel):
     group_col: str | None
     time_col: str | None
     allow: list[str]
+    features: dict | None = None
     plan: ExperimentPlan
     scores: list[float]
     partitions: dict[str, str | None] | None
@@ -68,7 +69,10 @@ class Replay(BaseModel):
         return self
 
     def fingerprint(self):
-        content = json.dumps(self.model_dump(), sort_keys=True, allow_nan=False)
+        body = self.model_dump(exclude={"features"} if self.features is None else set())
+        if self.plan.balance == "none":
+            body["plan"].pop("balance")
+        content = json.dumps(body, sort_keys=True, allow_nan=False)
         return hashlib.sha256(content.encode()).hexdigest()
 
 
@@ -76,7 +80,7 @@ def specification(record, env):
     experiment = next(row for row in record["experiments"] if row["id"] == record["winner"]["id"])
     cfg = record["config"]
     return Replay(format=1, dataset=record["dataset_id"], environment=env,
-                  plan={**experiment["plan"], "rationale": ""},
+                  features=cfg.get("features"), plan={**experiment["plan"], "rationale": ""},
                   scores=experiment["fold_scores"], partitions=record.get("partitions"),
                   predictions=experiment.get("oof", {}).get("fingerprint"),
                   **{k: cfg[k] for k in ("target", "metric", "folds", "seed", "holdout", "group_col", "time_col", "allow")})
@@ -195,7 +199,7 @@ def _rebuild(dest, frame, source, spec, parent):
             source = str(dest / "input.parquet")
         cfg = RunConfig(data=source, parent_run=parent, max_experiments=1, budget_s=86400,
                         **spec.model_dump(include={"target", "metric", "folds", "seed", "holdout",
-                                                  "time_col", "group_col", "allow"}))
+                                                  "time_col", "group_col", "allow", "features"}))
         planner = ManualPlanner(candidates=[Candidate(plan=spec.plan, source="Offline replay")])
         record = run(frame, cfg, planner, folder, replay=spec)
         record["out_dir"] = str(dest)

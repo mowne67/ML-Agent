@@ -12,6 +12,7 @@ from .planner import ExperimentPlan, _sequence
 def compatible(parent, record):
     keys = ("target", "metric", "seed", "folds", "group_col", "time_col", "holdout")
     return (record.get("status") == "completed" and parent["dataset_id"] == record.get("dataset_id")
+            and parent["config"].get("features") == record["config"].get("features")
             and (not parent.get("partitions") or not record.get("partitions")
                  or parent["partitions"]["validation"] == record["partitions"]["validation"])
             and all(parent["config"].get(k) == record["config"].get(k) for k in keys))
@@ -32,10 +33,11 @@ def offline(profile, winner, focus):
     if focus == "speed":
         alternatives.sort(key=lambda p: p.model not in ("ridge", "logreg", "linear_svc"))
     elif focus == "refine":
-        for name, values in {"hist_gbdt": [3, 6, 9], "rf": [5, 10, 15], "ridge": [.1, 5, 20],
+        for name, values in {"hist_gbdt": [3, 6, 9], "rf": [5, 10, 15],
+                             "xgboost": [3, 6, 9], "catboost": [3, 6, 9], "lightgbm": [3, 6, 9], "ridge": [.1, 5, 20],
                              "logreg": [.1, .5, 2], "linear_svc": [.1, 1, 2]}.items():
             if winner.model == name:
-                key = "max_depth" if name in ("hist_gbdt", "rf") else "alpha" if name == "ridge" else "C"
+                key = "max_depth" if name in ("hist_gbdt", "rf", "xgboost", "lightgbm", "catboost") else "alpha" if name == "ridge" else "C"
                 variants = [winner.model_copy(update={
                     "hyperparams": {**winner.hyperparams, key: value},
                     "rationale": f"Isolate the effect of {key}={value} on the current winner."

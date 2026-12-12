@@ -65,12 +65,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mlagent", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
+    analysis = sub.add_parser("analyze", help="forecast or cluster a dataset")
+    analysis.add_argument("task", choices=["forecast", "cluster"])
+    analysis.add_argument("data")
+    analysis.add_argument("--options", type=json.loads, required=True)
+    analysis.add_argument("--out", required=True)
     sub.add_parser("experiment-options", help="describe available hyperparameters")
     r = sub.add_parser("run", help="profile, search and package a predictor")
     r.add_argument("data", nargs="?", help="path to CSV/Parquet, kaggle:owner/dataset[/file], or demo:<sklearn dataset>")
     r.add_argument("--target")
     r.add_argument("--recipe", help="saved recipe.json whose settings this run inherits")
     r.add_argument("--parent-run", help="run directory this experiment branches from")
+    r.add_argument("--features", type=json.loads, help="feature set as JSON")
     r.add_argument("--metric", default=None, help="sklearn scorer name; defaults from the task")
     r.add_argument("--budget", type=float, default=300.0, help="wall-clock seconds")
     r.add_argument("--max-experiments", type=int, default=8)
@@ -80,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--holdout", type=float, default=0.2,
                    help="fraction of rows the search never sees, scored once at the end (0 disables)")
     r.add_argument("--manual-stdin", action="store_true", help="read an experiment queue as JSON from stdin")
-    r.add_argument("--planner", choices=("manual", "llm", "codex", "claude", "opencode", "fake"), default="llm",
+    r.add_argument("--planner", choices=("manual", "llm", "codex", "claude", "opencode", "fake", "optuna"), default="llm",
                    help="use the OpenAI API, a logged-in agent CLI, or the offline sequence")
     r.add_argument("--model", default=None,
                    help=f"planner model id (API default {DEFAULT_MODEL}; codex uses its CLI default; "
@@ -114,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
 
     pr = sub.add_parser("profile", help="print what a run would see as JSON; lists columns without --target")
     pr.add_argument("data")
+    pr.add_argument("--features", type=json.loads)
+    pr.add_argument("--allowed", type=json.loads, default=[])
     pr.add_argument("--target", default=None)
     pr.add_argument("--holdout", type=float, default=0.2)
     pr.add_argument("--group-col", default=None)
@@ -137,6 +145,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default=None, help="write predictions here instead of stdout")
 
     args = parser.parse_args(argv)
+    if args.command == "analyze":
+        from .analysis import analyze
+        result = analyze(load_frame(args.data), args.data, args.task, args.options, args.out)
+        print(json.dumps(result, default=tools._jsonable, allow_nan=False))
+        return 0
     if args.command == "reproduce":
         from .reproduce import reproduce
         if args.include_data and not args.export:
@@ -195,6 +208,9 @@ def _kaggle(args) -> int:
 def make_planner(args):
     if args.planner == "manual":
         return ManualPlanner.model_validate(getattr(args, "queue", None))
+    if args.planner == "optuna":
+        from .search import OptunaPlanner
+        return OptunaPlanner()
     if args.planner == "fake":
         return FakePlanner()
     if args.planner == "codex":
@@ -264,7 +280,7 @@ def _run(args) -> int:
         max_experiments=args.max_experiments, patience=args.patience,
         folds=args.folds, seed=args.seed, holdout=args.holdout,
         group_col=args.group_col or None, time_col=args.time_col or None, allow=tuple(args.allow),
-        max_tokens=args.max_tokens, data=args.data,
+        max_tokens=args.max_tokens, data=args.data, features=args.features,
     )
     planner = make_planner(args)
     return _execute(df, cfg, planner, out_dir, args.events)
@@ -305,9 +321,20 @@ def _profile(args) -> int:
         out = {"columns": [str(c) for c in df.columns], "n_rows": len(df)}
     else:
         cfg = RunConfig(target=args.target, holdout=args.holdout, folds=args.folds, seed=args.seed,
-                        group_col=args.group_col or None, time_col=args.time_col or None)
-        dev, hold, _, prof, *_ = prepare(df, cfg)
+                        group_col=args.group_col or None, time_col=args.time_col or None,
+                        features=args.features, allow=tuple(args.allowed))
+        dev, hold, _, prof, groups, ordered, _ = prepare(df, cfg)
         out = {"profile": prof, "dev_rows": len(dev), "holdout_rows": 0 if hold is None else len(hold)}
+        if cfg.features:
+            from .features import Engineer
+            steps = cfg.features["steps"]
+            tr, val = tools._cv(prof["task"], cfg.folds, cfg.seed, dev[cfg.target], groups, ordered)[0]
+            X = dev.drop(columns=[cfg.target])
+            sample = X.iloc[val[:10]]
+            frame = Engineer(steps, prof.get("clock")).fit(X.iloc[tr]).transform(sample)
+            names = [s["name"] for s in steps]
+            out["preview"] = dict(columns=names, rows=json.loads(frame[names].to_json(orient="values")),
+                                  train=len(tr), validation=len(val))
     print(json.dumps(out, default=tools._jsonable))
     return 0
 

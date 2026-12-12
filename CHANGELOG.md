@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.17.0
+
+- Add XGBoost, LightGBM, CatBoost, Extra Trees, KNN, voting, stacking and
+  blending to supervised experiments.
+- Choose classification metrics, weights or fold-local resampling. Run
+  seeded Optuna TPE sweeps with median pruning and resume support.
+- Forecast one regular series with expanding backtests and seasonal analysis.
+- Fit K-means and Gaussian mixtures with automatic cluster counts, saved
+  assignments, cluster profiles and prediction on new data.
+
+## 0.16.0
+
+- Build, preview, save and branch project feature sets in **Features**.
+- Fit derived features and optional top-K selection inside each training fold.
+  Inspect selected columns and compare raw input importance across runs.
+- Carry feature recipes through training, replay and standalone Python prediction.
+  Time-based features use strictly earlier fitted history.
+
 ## 0.15.0
 
 - The project overview connects each completed run to its dataset, evaluation,

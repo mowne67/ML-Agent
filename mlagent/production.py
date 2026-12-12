@@ -38,7 +38,7 @@ def example(schema):
         if c["dtype"] == "numeric":
             value = (c["min"] + c["max"]) / 2 if c.get("min") is not None else 0
         else:
-            value = (c.get("categories") or ["example"])[0]
+            value = c.get("example") or (c.get("categories") or ["example"])[0]
         row[c["name"]] = value
     return {"rows": [row]}
 
