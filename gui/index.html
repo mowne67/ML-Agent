@@ -11,9 +11,10 @@
 </head>
 <body>
   <aside class="side">
-    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent<small>Your experiment workspace</small></span></div>
+    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent</span></div>
     <button class="btn primary wide new-run" data-action="new"><span aria-hidden="true">+</span> New run</button>
-    <div class="side-label"><h2 class="side-title">Your runs</h2><span id="run-count" class="run-count">0</span></div>
+    <label class="run-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="run-search" type="search" placeholder="Search runs" aria-label="Search runs" aria-keyshortcuts="Meta+k Control+k"><kbd>⌘ K</kbd></label>
+    <div class="side-label"><h2 class="side-title">Run history</h2><span id="run-count" class="run-count">0</span></div>
     <ul id="runs" class="projects" aria-label="Runs, grouped by data and target"></ul>
     <footer class="side-foot"><span class="workspace-mark" aria-hidden="true">M</span><span>Local workspace<small>Models stay on your machine</small></span></footer>
   </aside>
@@ -21,7 +22,7 @@
     <button class="btn icon quiet navigation-toggle" data-action="navigation-toggle" aria-label="Toggle run navigation" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="page-location">New run</strong></div>
     <div class="toolbar-actions">
-      <button class="btn quiet assistant-toggle" data-action="chat-toggle" aria-controls="assistant-panel" aria-expanded="true">Assistant</button>
+      <button class="btn quiet assistant-toggle" data-action="chat-toggle" aria-controls="assistant-panel" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 4 2.5 6.5L19 13l-6.5 2.5L10 22l-2.5-6.5L1 13l6.5-2.5Z M19 2v6m-3-3h6"/></svg>Assistant</button>
       <button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button>
     </div>
   </header>

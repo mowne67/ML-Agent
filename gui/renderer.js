@@ -34,14 +34,18 @@ const STOPS = {
   stopped_by_user: 'You stopped this run. Everything measured before the stop was kept.',
 };
 
-const state = {
-  view: 'new',             // 'new' | 'run'
-  form: {
+function newForm() {
+  return {
     data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
     holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 8,
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
-  },
+  };
+}
+
+const state = {
+  view: 'new',
+  form: newForm(),
   run: null,               // view model of the run on screen, live or finished
   live: null,              // view model of the run in progress, if any
   expanded: new Set(),     // experiment ids opened for comparison
@@ -199,19 +203,33 @@ function renderData(f) {
   const loaded = f.columns.length > 0;
   const off = f.busy ? 'disabled' : '';
   const samples = [
-    ['breast_cancer', 'Breast cancer', 'Binary classification', 'clusters'],
-    ['wine', 'Wine', 'Multiclass classification', 'bars'],
-    ['diabetes', 'Diabetes', 'Regression', 'trend'],
+    ['breast_cancer', 'Breast cancer', 'Binary classification', 'clusters', 569, 30],
+    ['wine', 'Wine', 'Multiclass classification', 'bars', 178, 13],
+    ['diabetes', 'Diabetes', 'Regression', 'trend', 442, 10],
   ];
-  const choices = `<div class="sample-grid">${samples.map(([key, name, detail, glyph]) => `<button class="sample" data-action="sample" data-sample="${key}" ${off}><span class="sample-symbol ${key}">${icon(glyph)}</span><strong>${name}</strong><span>${detail}</span></button>`).join('')}</div>`;
-  return `<section class="data-section" aria-labelledby="data-heading">
-    <div class="section-heading"><h2 id="data-heading">${loaded ? 'Your dataset' : 'Choose your dataset'}</h2><span class="dim">CSV or Parquet</span></div>
-    ${loaded ? `<div class="dataset-selected"><span class="file-symbol">${icon('table')}</span><div><strong>${esc(basename(f.data))}</strong><p class="dim">${plural(f.nRows, 'row')} <span aria-hidden="true">/</span> ${plural(f.columns.length, 'column')}${f.data.startsWith('kaggle:') ? ` · ${esc(kaggleRef(f.data))}` : ''}</p></div><button class="btn" data-action="pick" ${off}>Change file</button></div>`
-      : `<div class="data-intake"><div class="data-illustration" aria-hidden="true"><div class="sheet"><span></span><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="upload-symbol">${icon('upload')}</span></div><h3>A table. A target. Your next model.</h3><p>Start with a dataset. We’ll check it before training.</p><button class="btn primary" data-action="pick" ${off}>${icon('upload')} Choose a file</button><span class="intake-hint">Your data is processed on your machine.</span></div>`}
+  const choices = `<div class="sample-grid">${samples.map(([key, name, detail, glyph, rows, features]) => `
+    <button class="sample" data-action="sample" data-sample="${key}" ${off}>
+      <span class="sample-symbol ${key}">${icon(glyph)}</span>
+      <strong>${name}</strong><span>${detail}</span>
+      <span>${rows} rows · ${features} features</span>
+    </button>`).join('')}</div>`;
+  return `<section class="data-section" aria-label="Dataset">
+    ${loaded ? `<div class="dataset-selected"><span class="file-symbol">${icon('table')}</span><div><strong>${esc(basename(f.data))}</strong><p class="dim">${plural(f.nRows, 'row')} · ${plural(f.columns.length, 'column')}${f.data.startsWith('kaggle:') ? ` · ${esc(kaggleRef(f.data))}` : ''}</p></div><button class="btn" data-action="pick" ${off}>Change file</button></div>`
+      : `<div class="data-intake" data-drop>
+        <canvas aria-hidden="true"></canvas>
+        <span class="upload-symbol">${icon('upload')}</span>
+        <h3>Drop your dataset here</h3><p>CSV or Parquet files</p>
+        <button class="btn primary" data-action="pick" ${off}>Browse files</button>
+      </div>`}
     ${f.busy === 'columns' ? `<p class="note busy" role="status">${f.data.startsWith('kaggle:') ? `Downloading ${esc(kaggleRef(f.data))}` : 'Reading the table'}</p>` : ''}
-    <details class="dataset-search" ${f.kaggle.query || f.kaggle.results || f.kaggle.tables || f.busy === 'kaggle' ? 'open' : ''}><summary>Find a dataset on Kaggle</summary>${renderKaggle(f)}</details>
-    ${loaded ? `<details class="sample-alternatives"><summary>Use a different built-in dataset</summary>${choices}</details>` : `<div class="section-heading samples-heading"><h3>Or try a built-in dataset</h3><span class="dim">No setup needed</span></div>${choices}`}
+    <details class="dataset-search" ${f.kaggle.query || f.kaggle.results || f.kaggle.tables || f.busy === 'kaggle' ? 'open' : ''}><summary><b aria-hidden="true">k</b> Search Kaggle datasets</summary>${renderKaggle(f)}</details>
+    ${loaded ? `<details class="sample-alternatives"><summary>Use a different built-in dataset</summary>${choices}</details>` : `<div class="section-heading samples-heading"><h3>Sample datasets</h3></div>${choices}`}
   </section>`;
+}
+
+function setupProgress(f) {
+  const stage = f.review ? 2 : f.columns.length ? 1 : 0;
+  return `<ol class="setup-progress" aria-label="Run setup">${['Dataset', 'Prediction', 'Review & train'].map((label, i) => `<li class="${i < stage ? 'done' : i === stage ? 'current' : ''}" ${i === stage ? 'aria-current="step"' : ''}><span>${i < stage ? icon('check') : i + 1}</span>${label}</li>`).join('')}</ol>`;
 }
 
 function renderNew() {
@@ -221,13 +239,12 @@ function renderNew() {
     .map((c) => `<option value="${esc(c)}" ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
   const others = cols.filter((c) => c !== f.target);
 
-  const stage = f.review ? 2 : cols.length ? 1 : 0;
   let html = `<div class="page setup-page">
     <header class="head"><div>
       <h1>${f.sourceRun ? 'Fork this experiment' : 'Start a new run'}</h1>
-      <p class="dim">${f.sourceRun ? `Build on ${esc(f.sourceRun)} with a new experiment.` : 'Bring your data. Find the model that works.'}</p>
-    </div><span class="setup-badge">${icon('table')} Tabular machine learning</span></header>
-    <ol class="setup-progress" aria-label="Run setup">${['Dataset', 'Prediction', 'Review & train'].map((label, i) => `<li class="${i < stage ? 'done' : i === stage ? 'current' : ''}" ${i === stage ? 'aria-current="step"' : ''}><span>${i < stage ? icon('check') : i + 1}</span>${label}</li>`).join('')}</ol>
+      <p class="dim">${f.sourceRun ? `Build on ${esc(f.sourceRun)} with a new experiment.` : 'Choose a dataset to train and compare models.'}</p>
+    </div></header>
+    ${setupProgress(f)}
     ${renderData(f)}`;
 
   if (cols.length) {
@@ -250,6 +267,11 @@ function renderNew() {
       </fieldset>
       <label class="field"><span>Rows set aside for a final check</span>
         <input type="number" data-field="holdout" min="0" max="50" step="5" value="${esc(f.holdout)}"> %</label>
+      <div class="split-preview">
+        <div><span>Model search</span><span>Final check</span></div>
+        <div class="split-track"><i></i></div>
+        <output aria-live="polite"></output>
+      </div>
       <button class="btn primary ${f.busy === 'review' ? 'busy' : ''}" data-action="review" ${f.busy || !others.length ? 'disabled' : ''}>${f.busy === 'review' ? 'Checking the data' : 'Check the data'}</button>
       ${others.length ? '' : '<p class="error">The table needs at least one column besides the target.</p>'}
     </section>`;
@@ -483,10 +505,14 @@ const whenShort = (ms) => (new Date(ms).toDateString() === new Date().toDateStri
 function renderRuns() {
   const rows = state.runs.filter((r) => r.dir !== state.live?.dir);
   if (state.live) rows.unshift(state.live);
+  const query = $('run-search').value.trim().toLowerCase();
+  const matches = rows.filter(r => !query || [tableName(r), r.target, r.planner,
+    PLANNER_SHORT[String(r.planner).split(':')[0]], modelName(r.winner?.model), r.status]
+    .join(' ').toLowerCase().includes(query));
   const projects = new Map();
-  for (const r of rows) projects.set(projectKey(r), [...(projects.get(projectKey(r)) ?? []), r]);
+  for (const r of matches) projects.set(projectKey(r), [...(projects.get(projectKey(r)) ?? []), r]);
   const onScreen = state.view === 'run' ? state.run : null;
-  document.getElementById('run-count').textContent = rows.length;
+  document.getElementById('run-count').textContent = matches.length;
 
   runList.innerHTML = [...projects.values()].map((runs) => {
     const items = runs.map((r) => {
@@ -514,16 +540,57 @@ function renderRuns() {
     const tags = s ? `<span class="sched${s.last?.moved ? ' moved' : ''}" title="${esc(s.last?.text ?? `Re-runs ${s.every}; next ${when(s.next)}`)}">${s.last?.moved ? 'score moved' : s.every}</span>` : '';
     return `<li><h3 class="project" title="${esc(p.data ?? 'These runs did not record their data file')}"><span>${icon('table')}<span>${esc(tableName(p))}<small>Predicting ${esc(p.target ?? '?')}</small></span></span>${tags}</h3>
       <ul class="runs">${items.join('')}</ul></li>`;
-  }).join('') || '<li class="runs-empty">Finished runs appear here.</li>';
+  }).join('') || `<li class="runs-empty">${query ? 'No matching runs. Try a dataset, target or model.' : 'Finished runs appear here.'}</li>`;
 }
 
 // ------------------------------------------------------------------ render + events
+
+// A fixed grid keeps the point field stable across resizes and theme changes.
+function drawField(canvas) {
+  const ctx = canvas.getContext('2d');
+  canvas.width = 1800;
+  canvas.height = 520;
+  for (let row = 0; row < 44; row++) {
+    const t = row / 43;
+    for (let x = 0; x <= 1800; x += 12) {
+      const edge = Math.abs(x / 900 - 1);
+      if (edge < .22) continue;
+      const y = 365 + 210*t - 174*edge + 116*Math.sin(x/173 + t*3.8)
+        + 58*Math.sin(x/104 - t*2.6);
+      ctx.fillStyle = `hsla(${216 + 44*t}, 85%, 64%, ${(edge-.22)*(.38+t*.65)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.6 + 1.65*t, 0, 2*Math.PI);
+      ctx.fill();
+    }
+  }
+}
+
+function updateSplit() {
+  const input = main.querySelector('[data-field="holdout"]');
+  if (!input) return;
+  const pct = input.valueAsNumber;
+  const valid = pct >= 0 && pct <= 50;
+  const preview = main.querySelector('.split-preview');
+  preview.querySelector('i').style.width = valid ? `${100-pct}%` : '0';
+  const review = state.form.review;
+  preview.querySelector('output').textContent = !valid ? 'Enter a percentage from 0 to 50.'
+    : review ? `${plural(review.dev_rows, 'row')} for search · ${plural(review.holdout_rows, 'row')} held out`
+    : `${100-pct}% for search · ${pct}% held out (planned)`;
+  main.querySelector('[data-action="review"]').disabled = !valid || !!state.form.busy || state.form.columns.length < 2;
+}
 
 function render() {
   document.body.classList.remove('navigation-open');
   document.querySelector('.navigation-toggle').setAttribute('aria-expanded', 'false');
   document.getElementById('page-location').textContent = state.view === 'run' ? 'Run overview' : state.form.sourceRun ? 'Fork run' : 'New run';
   main.innerHTML = state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
+  document.querySelector('.new-run').disabled = !!state.form.busy;
+  if (state.form.busy) {
+    main.querySelectorAll('.setup-page input, .setup-page select, .setup-page button').forEach(el => { el.disabled = true; });
+  }
+  const canvas = main.querySelector('.data-intake canvas');
+  if (canvas) drawField(canvas);
+  updateSplit();
   renderRuns();
   syncChat();
 }
@@ -540,6 +607,7 @@ function fail(err) {
   state.form.error = errText(err);
   if (state.view === 'run' && state.run) state.run.error = errText(err);
   render();
+  main.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' });
 }
 
 async function setData(data) {
@@ -552,6 +620,7 @@ async function setData(data) {
     f.target = res.columns.includes('target') ? 'target' : res.columns[res.columns.length - 1];
     f.groupCol = f.timeCol = res.columns.find((c) => c !== f.target) ?? '';
     render();
+    if (state.view === 'new') main.scrollTop = 0;
   } catch (err) { fail(err); }
 }
 
@@ -569,7 +638,13 @@ const actions = {
     document.querySelector('.navigation-toggle').setAttribute('aria-expanded', String(open));
   },
   sample(el) { setData(`demo:${el.dataset.sample}`); },
-  new() { state.form.sourceRun = null; state.form.seed = state.form.folds = null; state.view = 'new'; render(); main.focus(); },
+  new() {
+    state.form = newForm();
+    state.view = 'new';
+    render();
+    main.scrollTop = 0;
+    main.focus();
+  },
   async pick() { try { const p = await api.pickData(); if (p) setData(p); } catch (err) { fail(err); } },
   async 'kaggle-pick'(el) {
     const f = state.form;
@@ -595,6 +670,7 @@ const actions = {
       f.review = await api.review(runOptions());
       f.busy = false;
       render();
+      main.querySelector('.setup-page .step:last-child')?.scrollIntoView({ block: 'nearest' });
     } catch (err) { fail(err); }
   },
   async start() {
@@ -659,7 +735,16 @@ document.addEventListener('click', (e) => {
 });
 
 // Kept in state as it is typed, so a re-render from a live run does not wipe it.
-main.addEventListener('input', (e) => { if (e.target.name === 'q') state.form.kaggle.query = e.target.value; });
+main.addEventListener('input', (e) => {
+  if (e.target.name === 'q') state.form.kaggle.query = e.target.value;
+  if (e.target.dataset.field === 'holdout') {
+    state.form.holdout = e.target.value;
+    state.form.review = null;
+    main.querySelector('.step + .step')?.remove();
+    main.querySelector('.setup-progress').outerHTML = setupProgress(state.form);
+    updateSplit();
+  }
+});
 
 main.addEventListener('submit', async (e) => {
   if (e.target.id !== 'kaggle-form') return;
@@ -692,7 +777,7 @@ main.addEventListener('change', (e) => {
   f[field] = el.value;
   if (field === 'planner') { f.model = ''; render(); loadModels(f.planner); return; }
   // Anything that changes which rows or columns the run sees makes the review stale.
-  if (['target', 'groupCol', 'timeCol', 'holdout'].includes(field)) { f.review = null; render(); }
+  if (['target', 'groupCol', 'timeCol'].includes(field)) { f.review = null; render(); }
 });
 
 api.onRunEvent(async (ev) => {
@@ -1032,6 +1117,7 @@ Object.assign(actions, {
   },
   'chat-toggle'() {
     showChat(document.body.classList.contains('chat-hidden'));
+    if (!narrowWindow.matches) remember('mlagent.assistantOpen', !document.body.classList.contains('chat-hidden'));
     if (!document.body.classList.contains('chat-hidden')) chatInput.focus();
     else document.querySelector('.assistant-toggle').focus();
   },
@@ -1085,12 +1171,27 @@ chatLog.addEventListener('toggle', async (e) => {
   d.querySelector('.diff').innerHTML = entry.html;
 }, true);
 
-// Files dropped anywhere, or pasted into the message box, go to the agent with the next message.
+// Dataset drops must never become assistant attachments.
+main.addEventListener('dragover', e => {
+  e.target.closest('[data-drop]')?.classList.add('dragging');
+});
+main.addEventListener('dragleave', e => {
+  const zone = e.target.closest('[data-drop]');
+  if (zone && !zone.contains(e.relatedTarget)) zone.classList.remove('dragging');
+});
 // Electron would otherwise open a dropped file in the window.
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => {
   e.preventDefault();
-  attach([...e.dataTransfer.files].map(api.pathOf));
+  const zone = e.target.closest('[data-drop]');
+  const paths = [...e.dataTransfer.files].map(api.pathOf);
+  if (!zone) return attach(paths);
+  zone.classList.remove('dragging');
+  if (state.form.busy) return;
+  if (paths.length !== 1 || !/\.(csv|parquet|pq)$/i.test(paths[0])) {
+    return fail('Drop one CSV or Parquet file at a time.');
+  }
+  setData(paths[0]);
 });
 chatInput.addEventListener('paste', async (e) => {
   const files = [...e.clipboardData.files];
@@ -1168,7 +1269,14 @@ function showChat(visible) {
   document.querySelector('.assistant-toggle').setAttribute('aria-expanded', String(visible));
 }
 const narrowWindow = matchMedia('(max-width: 1100px)');
-if (narrowWindow.matches) showChat(false);
+showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', false));
+$('run-search').addEventListener('input', renderRuns);
+document.addEventListener('keydown', e => {
+  if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return;
+  e.preventDefault();
+  if (matchMedia('(max-width: 700px)').matches && !document.body.classList.contains('navigation-open')) actions['navigation-toggle']();
+  $('run-search').select();
+});
 narrowWindow.addEventListener('change', (event) => { if (event.matches) showChat(false); });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;

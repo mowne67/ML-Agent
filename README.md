@@ -107,7 +107,10 @@ and it moves into that run when it starts. Agents work in this checkout and use 
 - **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
   its diff. This needs the checkout to be a git repository; your staging area is not touched.
 - **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
-- **Attachments:** drop files on the window, paste a screenshot, or use **+**.
+- **Datasets:** drop one CSV or Parquet file in the dataset box or choose a sample.
+  The split preview shows planned percentages until **Check the data** returns exact row counts.
+- **Run history:** press **Cmd/Ctrl + K** to search by dataset, target, model or planner.
+- **Attachments:** open **Assistant** and drop files in chat, paste a screenshot, or use **+**.
 - **Ask Codex to check it** (or Claude Code, whichever is not selected) asks the other agent for a
   second opinion on a finished run, without changing files.
 - **Re-run daily or weekly** from the page of a run that recorded its data file repeats the run with the same settings on the data

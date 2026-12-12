@@ -2,11 +2,11 @@
 // ever reaches the Python CLI through the handlers below.
 const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
 
-nativeTheme.themeSource = 'dark';   // renderer restores the saved palette before its first paint
+nativeTheme.themeSource = 'light';   // renderer restores the saved palette before its first paint
 ipcMain.handle('set-theme', (_e, theme) => {
   if (theme !== 'light' && theme !== 'dark') throw new Error('unknown theme');
   nativeTheme.themeSource = theme;
-  if (win && !win.isDestroyed()) win.setBackgroundColor(theme === 'dark' ? '#191c23' : '#f5f7fb');
+  if (win && !win.isDestroyed()) win.setBackgroundColor(theme === 'dark' ? '#191c23' : '#ffffff');
 });
 const fs = require('node:fs');
 const path = require('node:path');
@@ -710,7 +710,7 @@ app.whenReady().then(() => {
     minWidth: 1000,
     minHeight: 560,
     title: 'MLAgent',
-    backgroundColor: '#191c23',   // matches the default palette before the page paints
+    backgroundColor: '#ffffff',   // matches the default palette before the page paints
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
