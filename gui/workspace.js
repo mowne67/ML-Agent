@@ -25,7 +25,7 @@ async function initWorkspace() {
   const saved = remembered(sessionKey, {});
   for (const p of projects) {
     const s = saved.sessions?.[p.id];
-    const valid = new Set(['new', 'studio', 'lab', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
+    const valid = new Set(['new', 'studio', 'lab', 'code', 'production', 'replay', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
     const tabs = ['project', ...(s?.tabs || []).filter(k => valid.has(k))];
     desks.set(p.id, { tabs, active: tabs.includes(s?.active) ? s.active : 'project', form: newForm(), views: new Map(),
       lab: newLab(workspace.agents[p.id]), studio: newStudio(workspace.datasets?.[p.id] || []) });
@@ -100,7 +100,7 @@ function renderTabs() {
   $('project-name').textContent = project.name;
   $('tabs').innerHTML = desk().tabs.map(k => {
     const r = k.startsWith('run:') && (projectLive()?.dir === k.slice(4) ? state.live : projectRuns().find(r => r.dir === k.slice(4)));
-    const label = k === 'lab' ? 'Agent Lab' : k === 'studio' ? 'Data Studio' : k === 'project' ? 'Overview' : k === 'new' ? (state.form.sourceRun ? 'Fork run' : 'New run')
+    const label = k === 'replay' ? 'Reproduce' : k === 'production' ? 'Production' : k === 'code' ? 'Code' : k === 'lab' ? 'Agent Lab' : k === 'studio' ? 'Data Studio' : k === 'project' ? 'Overview' : k === 'new' ? (state.form.sourceRun ? 'Fork run' : 'New run')
       : r ? `${r.running ? 'Training' : r.winner ? modelName(r.winner.model) : tableName(r)} · ${r.mtime ? whenShort(r.mtime) : r.target}` : k.slice(4);
     const title = r ? `${tableName(r)} · ${r.target} · ${r.dir}` : label;
     return `<div class="tab" ${k === currentTab() ? 'aria-current="page"' : ''}>
@@ -123,6 +123,7 @@ function overview() {
     <button class="btn" data-action="studio">Data Studio</button>
     <button class="btn primary" data-action="new">+ New run</button></div></header>
     ${labState().saved.pending ? '<button class="btn" data-action="lab">Review pending experiment plan →</button>' : ''}
+    ${workflowPanel()}
     <section class="brief"><h2>Project brief</h2>
     ${project.goal ? `<p>${esc(project.goal)}</p>` : '<button class="link" data-action="edit-project">Add a goal for the assistant</button>'}
     ${project.notes ? `<p class="dim">${esc(project.notes)}</p>` : ''}
@@ -230,6 +231,9 @@ function searchCommands() {
   const add = (label, action, detail = 'Command') => entries.push({ label, action, detail });
   add('New run', actions.new);
   add('Data Studio · Explore datasets and SQL', actions.studio);
+  add('Code · Python scripts, notebooks and terminal', actions.code);
+  add('Reproduce · Verify or rebuild the winning model', () => actions.reproduce());
+  add('Production · Registry, deployment and monitoring', actions.production);
   add('Agent Lab · Goals, memory and proposals', actions.lab);
   for (const m of studioState().library) add(studioName(m), () => openStudioVersion(m.id), 'Dataset · ' + when(m.created));
   if (!state.form.busy) add('New project', actions['create-project']);
@@ -289,7 +293,7 @@ function bindPalette() {
     }
   };
   document.addEventListener('keydown', e => {
-    if (document.querySelector('dialog[open]') || !(e.metaKey || e.ctrlKey)) return;
+    if (e.target.closest?.('.xterm') || document.querySelector('dialog[open]') || !(e.metaKey || e.ctrlKey)) return;
     if (e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
     if (e.ctrlKey && e.key === 'Tab') {
       e.preventDefault();

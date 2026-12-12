@@ -126,7 +126,8 @@ function bindExperiments() {
       render();
       main.scrollTop = 0;
       try {
-        const runs = projectRuns().filter(r=>r.dir !== run.dir && r.status==='completed' && r.datasetId===run.datasetId && r.target===run.target && r.metric===run.metric && r.split===run.split);
+        const runs = projectRuns().filter(r=>r.dir !== run.dir && r.status==='completed' && r.datasetId===run.datasetId && r.target===run.target && r.metric===run.metric && r.split===run.split && r.folds===run.config.folds &&
+          (!r.partitions || !run.partitions || r.partitions.validation===run.partitions.validation));
         experimentBounds ??= await api.experimentOptions();
         for (const r of [run,...runs]) {
           let record;

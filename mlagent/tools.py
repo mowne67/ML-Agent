@@ -153,8 +153,15 @@ def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: 
 
     identifiers = [c for c in X.columns if _is_identifier(X[c], columns[c], len(df))]
     constants = [c for c, i in columns.items() if i["n_unique"] <= 1]
-    leakage = _leakage_scan(X, y, task, columns, skip=set(identifiers) | set(constants), seed=seed,
-                            groups=groups, ordered=ordered)
+    # A shallow regression tree can underfit even a verbatim copy of the target.
+    # Compare all rows before the statistical scan takes a sample.
+    copies = {c for c in X if X[c].equals(y) or (
+        is_numeric_dtype(X[c]) and is_numeric_dtype(y) and not X[c].hasnans
+        and np.array_equal(X[c].to_numpy(), y.to_numpy())
+    )}
+    leakage = _leakage_scan(X, y, task, columns, skip=set(identifiers) | set(constants) | copies,
+                            seed=seed, groups=groups, ordered=ordered)
+    leakage.update({c: 1.0 for c in sorted(copies)})
 
     prof = {
         "target": target,
@@ -372,7 +379,9 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
             tmp.replace(predictions)
         finally:
             tmp.unlink(missing_ok=True)
-        diagnostics["oof"] = dict(rows=len(table), labels=[_jsonable(v) for v in labels])
+        from .persistence import dataset_id
+        diagnostics["oof"] = dict(rows=len(table), labels=[_jsonable(v) for v in labels],
+                                  fingerprint=dataset_id(table.reset_index(drop=True)))
 
     return {
         **diagnostics,

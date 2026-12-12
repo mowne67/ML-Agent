@@ -12,6 +12,8 @@ from .planner import ExperimentPlan, _sequence
 def compatible(parent, record):
     keys = ("target", "metric", "seed", "folds", "group_col", "time_col", "holdout")
     return (record.get("status") == "completed" and parent["dataset_id"] == record.get("dataset_id")
+            and (not parent.get("partitions") or not record.get("partitions")
+                 or parent["partitions"]["validation"] == record["partitions"]["validation"])
             and all(parent["config"].get(k) == record["config"].get(k) for k in keys))
 
 

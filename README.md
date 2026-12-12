@@ -75,7 +75,7 @@ In the desktop app, **Search Kaggle** on the New run screen does the same.
 
 ```bash
 uv sync
-cd gui && npm install && npm start
+cd gui && npm ci && npm start
 ```
 
 The app runs the same CLI. Before any training it shows which columns the gate will
@@ -87,6 +87,126 @@ Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.
 Use the sun/moon button in the toolbar to switch between dark and light mode; the app
 remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
 the assistant starts closed so the dataset and experiment results have room.
+
+### Reproduce a model (0.15)
+
+The project overview follows the latest completed run. Select a different run
+to keep it in view as other experiments finish. The workflow links the input
+version, winning pipeline, Evaluation Studio, replay checks and registry entry.
+Use the links below it to plan another experiment, edit the queue or open the
+winner in Python.
+
+1. Select **Reproduce** on a completed run. Check the input, saved files and
+   environment. If the source moved, choose the exact original table. Row order,
+   types and index matter. For Kaggle inputs, supply the table locally.
+2. Choose **Rebuild winner**. MLAgent creates a separate run with its own
+   predictor, evaluation and report. It reruns the winning plan offline, skips
+   the search and holdout scoring, then refits on all rows. Registration and
+   production approval remain separate decisions.
+3. Compare fold scores, row partitions and out-of-fold predictions. A match
+   covers validation results. The fitted predictor may differ at the byte level.
+   Review any change in Python, MLAgent code or library versions separately.
+   Older runs may support only score comparison.
+4. Choose **Export ZIP** to share a replay. The default archive contains the
+   training plan, column names, fingerprints, scores and dependency versions.
+   It omits predictors, credentials, local paths, agent notes and data rows.
+   Including data adds **every row and label, including the holdout**. Treat
+   these archives as private. Import with **Open replay ZIP** in any project.
+
+The same workflow is available from the CLI. Use a fresh output directory
+for each rebuild.
+
+```bash
+uv run mlagent run demo:wine --target target --planner fake --folds 3 --out runs/wine
+uv run mlagent reproduce runs/wine
+uv run mlagent reproduce runs/wine --export replay.zip
+uv run mlagent reproduce replay.zip --data demo:wine --out runs/wine-rebuilt
+uv run mlagent reproduce runs/wine --export wine-with-data.zip --include-data
+```
+
+A check returns JSON with `ready`, `files`, `differences` and a recipe
+`fingerprint`. Pass that fingerprint with `--expect` to require the same plan
+when rebuilding. A rebuild adds `comparison.status` with `matched`, `different`
+or `scores only`. Check these fields when automating verification. Checksums
+detect changes against the recorded values. They cannot authenticate the author.
+Open archives only from trusted sources. The app uses the installed environment
+and never installs dependencies from a replay.
+
+### Production (0.14)
+
+1. Choose **Register model** on a completed run. Use the same name for later
+   versions with the same target and task. Each project has its own registry
+   in `runs/.workspace/production/<project-id>/`.
+2. In **Registry**, review the winning plan, validation result, schema, source
+   run, environment, dataset fingerprint and artifact checksum. Add a decision
+   note and **Approve version**. Promote a reviewed version to production.
+   One version per model can be in production. Training and scheduled reruns
+   never promote a model automatically.
+3. In **Deploy**, select **Start server**. Test the example JSON, edit its
+   fields and send another request. The local FastAPI endpoint listens on
+   loopback. Use **Copy URL** and **Copy token** for external clients.
+   `GET /health` is public. `GET /schema` and `POST /predict` require
+   `Authorization: Bearer <token>`. Send a JSON object with a `rows` array
+   containing 1–1,000 records, up to 2 MB. All used features are required.
+   Omit the target and split columns. The server returns predictions,
+   confidence where available and input warnings.
+4. In **Monitor**, refresh local traffic statistics or check a CSV or Parquet
+   table. Choose a second version to compare both on the same rows. Include
+   the target to calculate accuracy or mean absolute error on labeled rows.
+   Use **Score and export CSV** to save results in input order.
+
+Switching projects keeps local servers running. Each project can serve one
+version at a time. Stopping the server, replacing its production version,
+retiring it or quitting the app ends the session and invalidates the token.
+**Roll back** restores the previous approved version. Start its server in
+**Deploy**. Restoring an archived version returns it to candidate review.
+
+The registry copies artifacts independently of the source run. Only register
+trusted local runs. Loading a joblib predictor can execute Python code.
+Checksums detect changes after registration. Treat exported files as private.
+**Export FastAPI ZIP** includes a standalone Python service, Dockerfile,
+requirements, sample request and instructions. Provide a new `MLAGENT_TOKEN`
+for the exported service. Exported services do not send telemetry to MLAgent.
+For compatible numeric models, **Export ONNX** checks sample predictions
+against the original pipeline. Supply a float32 matrix in the order specified
+in the ONNX model’s `feature_names` metadata.
+
+Monitoring uses aggregate distributions of the original inputs and the
+packaged model’s predictions on training data. It skips the baseline if the
+local source is missing, changed or remote. The registry retains aggregate
+traffic counts and the most recent batch summary, including its filename.
+Individual request rows are not persisted. Shift is total variation distance
+across numeric quantile bins or the 32 most common categories, with separate
+missing and overflow bins. At 50 or more rows, a shift of at least 20% or an
+increase in missingness of at least 10 percentage points triggers a review
+recommendation. Use fresh labeled data to assess model quality before retraining.
+
+### Code (0.13)
+
+Open **Code** in a project to try a Wine example or import a Python script or
+Jupyter v4 notebook. **Run** saves the file and runs it with the interpreter shown
+above Output. Use **Shift+Enter** for the script or current cell and **⌘S** or
+**Ctrl+S** to save. Changing the filename saves a copy. **Reload** reads the saved
+file again if you have edited it elsewhere.
+
+- **Notebook** supports Python cells, Markdown previews and text output. Cells
+  share variables until you stop or reset Python, change files, reload the app
+  or quit. **Run all** stops at the first error. Save after execution to keep
+  outputs. This is plain Python without IPython magics or rich displays.
+- **Terminal** starts an interactive shell in the project's code folder on macOS
+  and Linux. Use it for commands that need input. **End shell** closes that
+  session. Switching projects preserves each project's open editor and processes.
+- **Show folder** opens `runs/.workspace/code/<project-id>/`. Importing opens a
+  copy, and **Export** lets you choose a destination. The editor accepts files
+  up to 8 MiB. Only run trusted files and commands. Code runs with your local
+  permissions and can access files outside the project.
+
+On a completed run, choose **Open in Python** to edit its winning pipeline.
+Run it once to compare the validation score with the saved winner. Then try
+uncommenting the two lines that replace the estimator with Extra Trees and run
+it again. The generated script checks the dataset fingerprint, rebuilds the
+development folds and leaves the holdout and saved leaderboard untouched.
+Exported scripts need the MLAgent Python environment and the original data source.
 
 ### Agent Lab (0.12)
 
@@ -301,6 +421,10 @@ uv run mlagent predict runs/<timestamp> new_rows.csv --out predictions.csv
 ```bash
 uv run pytest -q
 node --test tests/*.test.cjs
-# Native desktop smoke test after installing GUI dependencies (macOS)
+# Native desktop smoke tests (macOS). npm ci also builds the editor bundle.
+npm --prefix gui ci
+env -u ELECTRON_RUN_AS_NODE gui/node_modules/.bin/electron tests/replay-electron.cjs
+env -u ELECTRON_RUN_AS_NODE gui/node_modules/.bin/electron tests/production-electron.cjs
+env -u ELECTRON_RUN_AS_NODE gui/node_modules/.bin/electron tests/developer-electron.cjs
 env -u ELECTRON_RUN_AS_NODE gui/node_modules/.bin/electron tests/workspace-electron.cjs
 ```

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import policy, tools
+from . import policy, tools, reproduce
 from .persistence import dataset_id, environment, run_lease, write_json
 from .experiments import ManualPlanner
 from .planner import ExperimentPlan, baseline_plan
@@ -95,13 +95,13 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
 
 
 def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None,
-        *, resume: bool = False) -> dict:
+        *, resume: bool = False, replay: reproduce.Replay | None = None) -> dict:
     out_dir = Path(out_dir)
     with run_lease(out_dir):
-        return _run(df, cfg, planner, out_dir, on_event, resume=resume)
+        return _run(df, cfg, planner, out_dir, on_event, resume=resume, replay=replay)
 
 
-def _run(df, cfg, planner, out_dir, on_event, *, resume):
+def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     """`on_event` receives plain dicts as the run progresses (the GUI streams them)."""
     out_dir = Path(out_dir)
     config = {**cfg.__dict__, "allow": list(cfg.allow)}
@@ -131,6 +131,10 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
     y = df[cfg.target]
     X = df.drop(columns=[cfg.target])
     metric = prof["metric"]
+    folds = tools._cv(prof["task"], cfg.folds, cfg.seed, y, groups, ordered)
+    partitions = reproduce.partition_ids(df, hold, folds)
+    if replay and replay.partitions and replay.partitions != partitions:
+        raise ValueError("Validation or holdout rows changed. Restore the original training environment.")
 
     uses_tokens = hasattr(planner, "tokens")
     budget = Budget(cfg.budget_s, cfg.max_experiments, cfg.max_tokens if uses_tokens else 0)
@@ -353,7 +357,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
         (out_dir / ".pause").unlink(missing_ok=True)
 
     # 4. Stop and package
-    emit({"event": "status", "text": "Refitting the winner and scoring the holdout"})
+    emit({"event": "status", "text": "Refitting the winner" if replay else "Refitting the winner and scoring the holdout"})
     leaderboard = _leaderboard(experiments, metric)
     run_record = progress("finalizing")
     run_record["stop_reason"] = saved.get("stop_reason", stop_reason)
@@ -379,7 +383,10 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
                                               groups=groups, ordered=ordered)
     run_record["importances"] = [r for r in run_record["importances"] if r["column"] in used]
 
-    if hold is not None and "holdout" not in run_record:
+    run_record["partitions"] = partitions
+    if replay:
+        run_record["replay"] = reproduce.compare(replay, run_record, recipe["environment"])
+    if not replay and hold is not None and "holdout" not in run_record:
         raw = tools.score_holdout(pipe, X, y, hold, cfg.target, metric)
         run_record["holdout"] = {"rows": len(hold), "score": round(_display(raw, metric), 6)}
         write_json(out_dir / "run.json", run_record)
@@ -395,6 +402,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
     run_record["out_dir"] = str(out_dir)
     run_record["status"] = "completed"
     run_record["finished_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    run_record["evidence"] = reproduce.seal(out_dir, run_record, recipe["environment"])
     run_record.pop("checkpoint", None)
     write_json(out_dir / "run.json", run_record)
     return run_record
@@ -457,6 +465,8 @@ def _noise_note(leaderboard: list[dict]) -> str:
 
 def _holdout_note(run_record: dict) -> list[str]:
     h = run_record.get("holdout")
+    if run_record.get("replay"):
+        return [f"Offline replay — {run_record['replay']['status']}. No holdout score was computed.", ""]
     if not h:
         return []
     return [f"Holdout ({h['rows']} rows, never seen by the search, scored once): "
@@ -528,7 +538,8 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
               "- Leaderboard scores are cross-validated on the development rows. "
               + ("The holdout score above is the unbiased estimate; the winner's CV score is "
                  "optimistic because it was the best of several tries."
-                 if "holdout" in run_record else "There is no untouched holdout set (--holdout 0)."),
+                 if "holdout" in run_record else "This replay only evaluates development folds."
+                 if "replay" in run_record else "There is no untouched holdout set (--holdout 0)."),
               "- Feature importance is permutation-based on a single 25% split and is unstable for correlated columns.",
               "- Leakage detection is a single-column screen; it cannot see leaks that require two columns together.",
               f"- Only {len(leaderboard)} candidate(s) produced a valid score out of "
