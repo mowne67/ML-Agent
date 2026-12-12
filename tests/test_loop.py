@@ -482,3 +482,12 @@ def test_duplicate_pipeline_is_rejected_not_re_run():
     assert len(duplicate) == 1, "the second logreg is the same fitted model as the first"
     assert "identical pipeline to experiment" in duplicate[0]["rejection_reasons"][0]
     assert len([e for e in record["experiments"] if e["status"] == "ok"]) == 2
+
+
+def test_score_note_distinguishes_one_candidate_from_close_scores():
+    from mlagent.controller import _noise_note
+
+    winner = {"score": 0.91, "score_std": 0.03, "model": "first"}
+    assert "Only one" in _noise_note([winner])
+    note = _noise_note([winner, {"score": 0.90, "model": "second"}])
+    assert "second" in note and "tie-breakers" not in note

@@ -313,12 +313,27 @@ def train(pipe: Pipeline, X: pd.DataFrame, y: pd.Series) -> Pipeline:
     return clone(pipe).fit(X, y)
 
 
-def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=False) -> dict:
+class _SizeCounter:
+    """Count uncompressed joblib bytes without retaining another model in memory."""
+    def __init__(self):
+        self.position = 0
+
+    def write(self, data):
+        n = memoryview(data).nbytes
+        self.position += n
+        return n
+
+    def tell(self):
+        return self.position
+
+
+def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=False, predictions=None) -> dict:
     """The fixed validation protocol. Same splits, same seed, same metric for
     every candidate in a run, so the leaderboard compares like with like."""
+    splits = _cv(task, folds, seed, y, groups, ordered)
     out = cross_validate(
         pipe, X, y,
-        cv=_cv(task, folds, seed, y, groups, ordered),
+        cv=splits,
         scoring=metric,
         return_estimator=True,
         error_score="raise",
@@ -330,7 +345,37 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
     fold_model.predict(sample)
     elapsed_ms = (time.perf_counter() - start) * 1000
 
+    # Measure a fitted fold pipeline, without fitting on the holdout.
+    buffer = _SizeCounter()
+    joblib.dump(fold_model, buffer)
+    diagnostics = {"fold_bytes": buffer.tell()}
+    if predictions is not None:
+        # Each validation row is scored only by its own fold's estimator. The
+        # initial training window of forward CV deliberately has no prediction.
+        labels = sorted(y.unique()) if task == "classification" else []
+        parts = []
+        for fold, ((_, test), model) in enumerate(zip(splits, out["estimator"]), 1):
+            sample = X.iloc[test]
+            part = pd.DataFrame({"row": sample.index.to_numpy() + 1, "fold": fold,
+                                 "actual": y.iloc[test].to_numpy(), "pred": model.predict(sample)})
+            if labels and hasattr(model, "predict_proba"):
+                # A group or early time fold can lack a class entirely.
+                probs = pd.DataFrame(model.predict_proba(sample), columns=model.classes_)
+                probs = probs.reindex(columns=labels, fill_value=0)
+                probs.columns = [f"p{i}" for i in range(len(labels))]
+                part = pd.concat([part, probs], axis=1)
+            parts.append(part)
+        table = pd.concat(parts, ignore_index=True).sort_values("row")
+        tmp = predictions.with_suffix(".tmp")
+        try:
+            table.to_parquet(tmp, index=False)
+            tmp.replace(predictions)
+        finally:
+            tmp.unlink(missing_ok=True)
+        diagnostics["oof"] = dict(rows=len(table), labels=[_jsonable(v) for v in labels])
+
     return {
+        **diagnostics,
         "score": float(np.mean(out["test_score"])),
         "score_std": float(np.std(out["test_score"])),
         "fold_scores": [round(float(s), 6) for s in out["test_score"]],

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafbf9">
+  <meta name="description" content="MLAgent is AI-driven AutoML for tabular data. An AI agent plans each experiment from the scores so far and explains why. Code scores every candidate on the same folds and packages the winner, on your own machine.">
+  <title>MLAgent: AI-driven AutoML for tabular data</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="landing.css">
+  <script defer src="landscape.js"></script>
+  <script defer src="landing.js"></script>
+</head>
+<body id="top">
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+  <symbol id="mark" viewBox="0 0 36 36"><g fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"><path d="m2 23 8-14 6 10L23 6l11 19-8 5-6-10-5 10-6-10-3 5z"/></g></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+  <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+  <symbol id="rotate" viewBox="0 0 24 24"><path d="M6 7a8 8 0 1 1-2 8M6 2v5h5"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H4v13h4"/></symbol>
+</defs></svg>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="wrap navigation" aria-label="Main navigation">
+  <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>MLAgent</a>
+  <div class="navlinks"><a href="#why">Why MLAgent</a><a href="#how">How it works</a><a href="#app">Desktop app</a><a href="index.html">Guide</a></div>
+  <a class="nav-action" href="https://github.com/mowne67/ML-Agent"><svg class="icon"><use href="#code"/></svg> GitHub</a>
+</nav></header>
+<main id="main">
+  <div class="graph-paper">
+  <section class="hero wrap">
+    <div class="pitch">
+      <div class="category"><i></i> Tabular data · runs on your machine</div>
+      <h1>AI-driven<br>AutoML.</h1>
+      <p>An AI agent reads your table, studies each score and decides what to try next. It writes down why. Code scores every candidate on the same folds and packages the winner.</p>
+      <div class="actions"><a class="button primary" href="#start"><svg class="icon"><use href="#terminal"/></svg> Get started</a><a class="button" href="#why"><svg class="icon"><use href="#arrow"/></svg> See how it decides</a></div>
+    </div>
+    <figure class="landscape">
+      <canvas id="surface" width="620" height="370" role="img" aria-label="Illustration of a blue score surface over two model parameters, with a blue marker for the selected experiment."></canvas>
+      <figcaption><span><b>Fig. 01</b> &nbsp;/&nbsp; Search space illustration</span><button id="rotate-view" type="button"><svg class="icon"><use href="#rotate"/></svg> Rotate view</button></figcaption>
+    </figure>
+  </section>
+  <section class="wrap run-section" id="how" aria-labelledby="notebook-title">
+    <div class="run-heading">
+      <h2 id="notebook-title">Inside a training run.</h2>
+      <div class="run-controls">
+        <label for="run-select">Saved run</label>
+        <select id="run-select">
+          <option value="live4">Classification sample</option>
+          <option value="demo">Breast cancer demo</option>
+        </select>
+        <button class="button" type="button" id="run-replay"><svg class="icon"><use href="#rotate"/></svg> Replay</button>
+      </div>
+    </div>
+    <div class="notebook">
+      <div class="notebook-head">
+        <div><span class="metric-label">Dataset</span><strong id="dataset-name">Classification sample</strong><span id="dataset-size">1,200 rows · target y</span></div>
+        <div><span class="metric-label" id="model-label">Packaged model</span><strong id="winning-model">Gradient boosting · depth 3</strong></div>
+        <div><span class="metric-label">Mean CV ROC AUC</span><strong id="best-score">0.9718</strong></div>
+      </div>
+      <div class="replay-strip">
+        <span class="replay-indicator" aria-hidden="true"></span><p role="status" id="replay-status">Completed · 3 experiments scored on the same 5 folds.</p>
+        <button type="button" id="finish-replay" hidden>Show result</button>
+      </div>
+      <div class="results">
+        <div class="experiment-list"><h3>Experiments <small>in run order</small></h3><div id="experiment-rows"></div></div>
+        <div class="fold-detail"><h3 id="fold-title">Depth 3 across five folds</h3><div class="folds" id="folds"></div><p id="fold-caption">ROC AUC per validation fold. The scale starts at 0.94.</p></div>
+      </div>
+      <p class="run-note" id="run-note">All three models scored within one fold standard deviation of the winner.</p>
+    </div>
+  </section>
+  </div>
+  <section class="wrap section usp" id="why" aria-labelledby="why-title">
+    <div class="section-heading"><div><span class="section-label">Why MLAgent</span><h2 id="why-title">A search that reads<br>its own results.</h2></div><p>Grid and random search work through a fixed list of settings, whatever the scores say. MLAgent gives the search to an AI agent. It looks at what just happened and picks the next experiment, the way you would at the keyboard.</p></div>
+    <div class="usp-body">
+      <figure class="planner-log">
+        <figcaption><span>Planner log</span><span>Classification sample · 1,200 rows · OpenAI gpt-5.6-luna</span></figcaption>
+        <ol>
+          <li><div class="log-head"><span class="who code">Code</span><code>hist_gbdt</code><b>0.9672</b></div><p>Deterministic baseline: default gradient boosting, leakage and id columns dropped.</p></li>
+          <li class="won"><div class="log-head"><span class="who">Agent</span><code>hist_gbdt(max_depth=3)</code><b>0.9718 <small>winner</small></b></div><p>The initial hist_gbdt model is strong, so continue this family with one deliberate capacity change. Limiting tree depth to 3 may reduce overfitting while preserving nonlinear signal from x1, x2, and colour.</p></li>
+          <li><div class="log-head"><span class="who">Agent</span><code>hist_gbdt(max_depth=3, max_iter=200)</code><b>0.9694</b></div><p>The depth-3 hist_gbdt improved ROC AUC over the default. Test whether additional boosting iterations improve that best configuration while keeping preprocessing and tree depth unchanged.</p></li>
+        </ol>
+        <p class="log-note">Quoted from a real run. Three experiments in 16 seconds, using 2,755 planner tokens. The agent's second idea won. Its third didn't, and the ledger says so.</p>
+      </figure>
+      <div class="usp-points">
+        <article><h3>It explains every move.</h3><p>Each experiment carries the agent's reason for trying it, saved with the run. You see why a model was tried, as well as how it scored.</p></article>
+        <article><h3>It uses the AI you already have.</h3><p>Claude Code, Codex and OpenCode plan through the login you already use. The OpenAI API works too, and an offline planner needs no account at all.</p></article>
+        <article><h3>It never sees your rows.</h3><p>The agent gets column names, summary statistics and earlier scores. The data stays on your machine.</p></article>
+        <article><h3>It can't pick its own winner.</h3><p>Code checks each plan before it runs, scores every candidate on the same folds and ranks them by measured score. The holdout is scored once, at the end.</p></article>
+      </div>
+    </div>
+  </section>
+  <div class="wrap process">
+    <div class="steps"><article><span>01 / Prepare</span><h3>Screen the data</h3><p>Review identifiers and columns that could leak the answer before training begins.</p></article><article><span>02 / Evaluate</span><h3>Compare on equal terms</h3><p>The AI agent proposes each experiment from the scores so far. Every candidate runs on the same cross-validation folds.</p></article><article><span>03 / Export</span><h3>Keep the predictor</h3><p>Save the fitted pipeline, schema, leaderboard, and report together for the next batch of rows.</p></article></div>
+  </div>
+  <div class="planner-band" id="planners"><div class="wrap planners">
+    <span class="planner-intro">Pick the AI that plans</span>
+    <span class="provider claude"><i aria-hidden="true">✳</i> Claude Code</span>
+    <span class="provider"><b class="codex-icon" aria-hidden="true">›_</b> Codex</span>
+    <span class="provider opencode"><b class="open-icon" aria-hidden="true"></b> OpenCode</span>
+    <span class="provider offline"><svg class="icon"><use href="#terminal"/></svg> Offline</span>
+  </div></div>
+  <section class="app-section" id="app"><div class="wrap">
+    <div class="section-heading"><div><span class="section-label">Desktop app</span><h2>Your runs, side by side.</h2></div><p>Watch experiments finish, ask your agent about a result, or fork a run to try a different approach.</p></div>
+    <img class="app-shot" src="app.png" width="2000" height="1129" loading="lazy" alt="MLAgent desktop app showing runs grouped by dataset, a completed run with its 0.9957 holdout score and experiment leaderboard, and the run assistant beside it.">
+  </div></section>
+  <section id="start" class="wrap section start"><div><span class="section-label">Quickstart</span><h2>Run it locally.</h2><p>Start with the built-in dataset and offline planner. You’ll need Git, Python 3.10 or newer, and <a href="https://docs.astral.sh/uv/">uv</a>.</p><a class="text-link" href="https://github.com/mowne67/ML-Agent#desktop-app">Desktop setup <svg class="icon"><use href="#external"/></svg></a></div>
+    <div class="shell"><div class="shell-head"><span><svg class="icon"><use href="#terminal"/></svg> Terminal</span><button id="copy-command" type="button"><svg class="icon"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div><pre><code id="commands">git clone https://github.com/mowne67/ML-Agent.git
+cd ML-Agent
+uv sync
+uv run mlagent run demo:breast_cancer \
+  --target target --planner fake</code></pre></div>
+  </section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>MLAgent</a><a href="https://github.com/mowne67/ML-Agent/releases">Releases</a><a href="https://github.com/mowne67/ML-Agent/issues">Issues</a></div></footer>
+</body></html>

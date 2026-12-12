@@ -1,6 +1,6 @@
 [project]
 name = "mlagent"
-version = "0.6.0"
+version = "0.12.0"
 description = "Agentic AutoML: the planner proposes, deterministic code decides."
 requires-python = ">=3.10"
 dependencies = [
@@ -11,6 +11,8 @@ dependencies = [
     "pydantic>=2.0",
     "openai>=1.60",
     "kaggle>=1.7.4.5",
+    "duckdb>=1.4,<2",
+    "openpyxl>=3.1",
 ]
 
 [dependency-groups]

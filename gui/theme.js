@@ -1,8 +1,8 @@
-// Apply the saved palette before the stylesheet paints; dark is the first-run default.
+// Apply the saved palette before the stylesheet paints; light is the first-run default.
 (() => {
   const root = document.documentElement;
-  let theme = 'dark';
-  try { if (localStorage.getItem('mlagent.theme') === 'light') theme = 'light'; } catch { /* storage is optional */ }
+  let theme = 'light';
+  try { if (localStorage.getItem('mlagent.theme') === 'dark') theme = 'dark'; } catch { /* storage is optional */ }
   function apply() {
     root.dataset.theme = theme;
     const label = `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`;

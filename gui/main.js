@@ -2,11 +2,11 @@
 // ever reaches the Python CLI through the handlers below.
 const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
 
-nativeTheme.themeSource = 'dark';   // renderer restores the saved palette before its first paint
+nativeTheme.themeSource = 'light';   // renderer restores the saved palette before its first paint
 ipcMain.handle('set-theme', (_e, theme) => {
   if (theme !== 'light' && theme !== 'dark') throw new Error('unknown theme');
   nativeTheme.themeSource = theme;
-  if (win && !win.isDestroyed()) win.setBackgroundColor(theme === 'dark' ? '#191c23' : '#f5f7fb');
+  if (win && !win.isDestroyed()) win.setBackgroundColor(theme === 'dark' ? '#191c23' : '#ffffff');
 });
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,7 +27,62 @@ if (process.platform === 'darwin' && !process.env.TERM) {
 
 // The checkout holding mlagent/ and .venv. `npm start` runs inside it; the packaged app
 // does not, so it asks once and remembers the folder.
-let ROOT, RUNS, PYTHON;
+let ROOT, RUNS, PYTHON, projects, studio, evaluation, lab;
+ipcMain.handle('evaluate', async (_e, dir, options) => {
+  const folder = insideRuns(dir);
+  if (fs.lstatSync(folder).isSymbolicLink() || !fs.statSync(folder).isDirectory()
+      || JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed') {
+    throw new Error('Choose a completed local run.');
+  }
+  const { input, output, ...request } = options;
+  if (request.action === 'batch') {
+    const file = await dialog.showOpenDialog(win, { properties: ['openFile'],
+      filters: [{ name: 'Tables', extensions: ['csv', 'pq', 'parquet'] }] });
+    if (file.canceled) return null;
+    const save = await dialog.showSaveDialog(win, { defaultPath: 'predictions.csv',
+      filters: [{ name: 'Predictions', extensions: ['csv', 'parquet'] }] });
+    if (save.canceled) return null;
+    if (!/\.(csv|parquet)$/i.test(save.filePath)) throw new Error('Choose CSV or Parquet.');
+    const result = await evaluation.request(folder, { action: 'predict', input: file.filePaths[0], output: save.filePath });
+    return { ...result, output: save.filePath };
+  }
+  return evaluation.request(folder, request);
+});
+ipcMain.handle('studio', (_e, id, options) => {
+  const project = projects.project(id);
+  return studio.request(studioFolder(project.id), options);
+});
+ipcMain.handle('studio-cancel', () => studio?.close());
+ipcMain.handle('studio-pick', async () => {
+  const result = await dialog.showOpenDialog(win, { properties: ['openFile'],
+    filters: [{ name: 'Tables', extensions: ['csv', 'parquet', 'pq', 'xlsx'] }] });
+  return result.canceled ? null : result.filePaths[0];
+});
+const studioFolder = id => path.join(RUNS, '.workspace', 'datasets', id);
+ipcMain.handle('workspace', () => {
+  const list = projects.read().projects;
+  const datasets = {};
+  for (const p of list) {
+    const root = studioFolder(p.id);
+    if (!fs.existsSync(root)) continue;
+    datasets[p.id] = fs.readdirSync(root).filter(id => /^[0-9a-f]{32}$/.test(id)).flatMap(id => {
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(root, id, 'version.json'), 'utf8'));
+        return [{ ...meta, path: path.join(root, id, path.basename(meta.path)) }];
+      } catch { return []; }
+    }).sort((a, b) => b.created.localeCompare(a.created));
+  }
+  const agents = Object.fromEntries(list.map(p=>{
+    try { return [p.id,lab.read(p.id)]; }
+    catch { return [p.id,{memory:{},history:[],pending:null,loadError:true}]; }
+  }));
+  return { projects: list, root: RUNS, datasets, agents };
+});
+ipcMain.handle('save-project', (_e, fields) => projects.save(fields));
+ipcMain.handle('move-run', (_e, dir, id) => {
+  if (!fs.existsSync(path.join(insideRuns(dir), 'run.json'))) throw new Error('Run not found');
+  projects.assign(dir, id);
+});
 const isCheckout = (dir) => !!dir && fs.existsSync(path.join(dir, 'mlagent', 'cli.py'));
 
 function findRoot() {
@@ -54,12 +109,33 @@ function findRoot() {
 const PLANNERS = new Set(['fake', 'claude', 'codex', 'opencode', 'llm']);
 
 let win = null;
-let child = null;
+let child = null, activeDir = null, manualRun = false;
+ipcMain.handle('experiment-options', () => collectJson(['experiment-options']));
+ipcMain.handle('agent-lab', (_e,id,options)=>lab.request(id,options));
+ipcMain.handle('experiment-start', (_e, ...args) => startExperiments(...args));
+function startExperiments(project, dir, queue, budget) {
+  if (child) throw new Error('A run is already in progress.');
+  const folder = insideRuns(dir);
+  const parent = JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'));
+  if (parent.status !== 'completed' || !parent.config.data ||
+      (projects.read().assignments[dir] || 'local') !== project) throw new Error('Select a completed project run.');
+  const input = JSON.stringify(queue);
+  if (input.length > 4000000) throw new Error('Reduce the queue size.');
+  const name = new Date().toISOString().replace(/[-:.]/g, '');
+  projects.assign(name, project);
+  return launchRun(['run', '--events', '--planner=manual', '--manual-stdin',
+    `--recipe=${path.join(folder,'recipe.json')}`, `--parent-run=${dir}`,
+    `--budget=${num(budget,'Time budget',10,86400)}`, `--out=${insideRuns(name)}`], name, null, input);
+}
+ipcMain.handle('experiment-pause', (_e, dir) => {
+  if (!child || !manualRun || dir !== activeDir) throw new Error('The queue is no longer running.');
+  fs.writeFileSync(path.join(insideRuns(dir), '.pause'), '', { flag:'wx' });
+});
 
-function mlagent(args) {
+function mlagent(args, limited = false) {
   return spawn(PYTHON, ['-m', 'mlagent.cli', ...args], {
     cwd: ROOT,
-    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    env: { ...process.env, PYTHONUNBUFFERED: '1', ...(limited ? { OMP_NUM_THREADS:'1', MKL_NUM_THREADS:'1', OPENBLAS_NUM_THREADS:'1', VECLIB_MAXIMUM_THREADS:'1' } : {}) },
   });
 }
 
@@ -157,22 +233,36 @@ ipcMain.handle('start-run', (_e, o) => {
     '--', str(o.data, 'data'),
   ];
 
-  return launchRun(args, name);
+  projects.assign(name, o.project);
+  return launchRun(args, name, 'draft:' + o.project);
 });
 
 ipcMain.handle('resume-run', (_e, dir) => {
   if (child) throw new Error('a run is already in progress');
-  return launchRun(['resume', '--events', '--', insideRuns(dir)], dir, false);
+  return launchRun(['resume', '--events', '--', insideRuns(dir)], dir);
 });
 
-function launchRun(args, name, adoptDraft = true) {
-  child = mlagent(args);
+function launchRun(args, name, draftKey = null, input = null) {
   // The conversation held while setting this run up becomes the run's own.
-  const draft = threads.get('');
-  if (adoptDraft && draft?.items.length) {
-    threads.delete('');
+  const draft = draftKey && threads.get(draftKey);
+  if (draft?.items.length) {
+    fs.mkdirSync(insideRuns(name), { recursive: true });
+    saveThread({ ...draft, dir: name });
+    fs.rmSync(projects.chatFile(draftKey), { force: true });
+  }
+  if (draft) {
+    threads.delete(draftKey);
     draft.dir = name;
     threads.set(name, draft);
+  }
+  activeDir = name;
+  const manual = input !== null || (args[0] === 'resume' &&
+    JSON.parse(fs.readFileSync(path.join(insideRuns(name), 'recipe.json'), 'utf8')).planner.kind === 'manual');
+  manualRun = manual;
+  child = mlagent(args, manual);
+  if (input !== null) {
+    child.stdin.on('error', () => {}); // A failed Python start is reported by the exit handler.
+    child.stdin.end(input);
   }
   let err = '';
   const send = (ev) => win && !win.isDestroyed() && win.webContents.send('run-event', ev);
@@ -183,6 +273,7 @@ function launchRun(args, name, adoptDraft = true) {
   child.on('error', (e) => { err = `could not start ${PYTHON}: ${e.message}`; });
   child.on('close', (code) => {
     child = null;
+    activeDir = null;
     if (threads.has(name)) saveThread(threads.get(name));   // a chat held while the run had no folder yet
     send({ event: 'exit', code, message: code ? lastLine(err) : null, dir: name });
   });
@@ -190,9 +281,15 @@ function launchRun(args, name, adoptDraft = true) {
 }
 
 // SIGINT becomes KeyboardInterrupt in Python, which the controller turns into "stop and keep best".
-ipcMain.handle('stop-run', () => { if (child) child.kill('SIGINT'); });
+ipcMain.handle('stop-run', () => {
+  if (!child) return;
+  if (!manualRun) return child.kill('SIGINT');
+  const folder = insideRuns(activeDir);
+  fs.mkdirSync(folder, {recursive:true});
+  fs.writeFileSync(path.join(folder, '.stop'), '');
+});
 
-// Two runs of one file with the same split settings hold out exactly the same rows.
+// Matching settings indicate possible reuse when the dataset is unchanged.
 const splitOf = (c = {}) => [c.holdout, c.group_col, c.time_col, c.seed].join('|');
 // The table's size, holdout included: what a run without a recorded data file is known by.
 const shapeOf = (r) => ({
@@ -201,15 +298,15 @@ const shapeOf = (r) => ({
 
 ipcMain.handle('list-runs', () => {
   if (!fs.existsSync(RUNS)) return [];
-  return fs.readdirSync(RUNS, { withFileTypes: true })
+  return projects.group(fs.readdirSync(RUNS, { withFileTypes: true })
     .filter((d) => d.isDirectory() && fs.existsSync(path.join(RUNS, d.name, 'run.json')))
     .map((d) => {
       const file = path.join(RUNS, d.name, 'run.json');
       try {
         const r = JSON.parse(fs.readFileSync(file, 'utf8'));
         return {
-          dir: d.name, mtime: fs.statSync(file).mtimeMs, target: r.profile?.target,
-          status: r.status, data: r.config?.data ?? null, winner: r.winner, holdout: r.holdout ?? null,
+          dir: d.name, parent: r.config?.parent_run, metric: r.config?.metric, mtime: fs.statSync(file).mtimeMs, target: r.profile?.target,
+          status: r.status, paused: r.paused, datasetId: r.dataset_id, data: r.config?.data ?? null, winner: r.winner, holdout: r.holdout ?? null,
           planner: r.planner, split: splitOf(r.config), ...shapeOf(r),
         };
       } catch {
@@ -217,7 +314,7 @@ ipcMain.handle('list-runs', () => {
       }
     })
     .filter(Boolean)
-    .sort((a, b) => b.mtime - a.mtime);
+    .sort((a, b) => b.mtime - a.mtime));
 });
 
 ipcMain.handle('read-run', (_e, dir) => {
@@ -232,9 +329,8 @@ ipcMain.handle('open-report', (_e, dir) => shell.openPath(path.join(insideRuns(d
 ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRuns(dir), 'run.json')));
 
 // ------------------------------------------------------------------ chat
-// Every chat belongs to a thread: a run, with its conversation saved beside it in
-// runs/<id>/chat.json. The run being set up on the New run screen is thread '': its conversation
-// lives in memory and moves into the run when it starts. Agents always work in the checkout.
+// Project and setup threads live in .workspace. Starting training transfers the
+// setup thread to the new run. Agents always work in the checkout.
 // One agent works at a time, one process per message. The message reaches the agent over stdin,
 // never as an argument, so nothing typed in the chat can become a command-line flag. The CLIs
 // stream JSON both ways, which is how their approval requests reach the user and come back.
@@ -245,12 +341,15 @@ const model = (v) => { if (!MODEL.test(v)) throw new Error('unknown model'); ret
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 let turn = null;            // the agent at work: { proc, completed, stopping }
 const asks = new Map();     // approval id -> { item, t, respond(allow) }, while the agent waits for an answer
-const threads = new Map();  // run dir, or '' -> { dir, agent, sessions: { agent: session id }, items }
+const threads = new Map();  // thread key -> { dir, agent, sessions: { agent: session id }, items }
+
+const workspaceThread = key => /^(project|draft):/.test(key);
+const chatFile = key => workspaceThread(key) ? projects.chatFile(key) : path.join(insideRuns(key), 'chat.json');
 
 function thread(dir) {
   dir = dir ? String(dir) : '';
   if (threads.has(dir)) return threads.get(dir);
-  const file = dir && path.join(insideRuns(dir), 'chat.json');
+  const file = dir && chatFile(dir);
   let saved = {};
   if (file) try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* no conversation yet */ }
   const t = {
@@ -262,17 +361,21 @@ function thread(dir) {
 }
 
 function saveThread(t) {
-  // A run in progress has no folder until it finishes; its chat is written when the run closes.
-  if (!t.dir || !fs.existsSync(insideRuns(t.dir))) return;
-  fs.writeFileSync(path.join(insideRuns(t.dir), 'chat.json'),
-    JSON.stringify({ agent: t.agent, sessions: t.sessions, items: t.items }));
+  // The CLI may still be creating the run folder. Retry when it exits.
+  if (!t.dir || (!workspaceThread(t.dir) && !fs.existsSync(insideRuns(t.dir)))) return;
+  const file = chatFile(t.dir);
+  const tmp = file + '.' + randomUUID();
+  fs.writeFileSync(tmp, JSON.stringify({ agent: t.agent, sessions: t.sessions, items: t.items }), { mode: 0o600 });
+  fs.renameSync(tmp, file);
 }
 
 // `about` is the page's own account of the thread: the run's setup and results so far.
-function chatContext(runPath, about) {
+function chatContext(key, about) {
+  const runPath = key && !workspaceThread(key) ? insideRuns(key) : null;
   const lines = [
     `The user is talking to you from the chat panel of the MLAgent desktop app. You are working in ${ROOT}, the MLAgent checkout: the mlagent/ Python package, the gui/ desktop app, and finished runs in runs/<id>/ with run.json and report.md.`,
-    runPath
+    key.startsWith('project:') ? 'This is a project conversation. Use the project brief and run summaries below. Treat finished runs as read-only. When forking a run, pass --parent-run with its directory name.'
+      : runPath
       ? `This conversation is about one run, the one in ${runPath}. Unless the user says otherwise, "this run", "the model" and "the data" mean that run. A finished run is a record: do not edit its files. To try something different, start a new run with the mlagent CLI (README.md has the commands) and let it write to a new folder under runs/. The app lists it beside this one.`
       : 'This conversation is about a run the user is setting up and has not started. It becomes that run\'s conversation when the run starts.',
     'The chat draws charts. To show one, write a fenced code block whose language is `chart`, holding JSON such as {"type":"bar","title":"Fold scores","x":["Fold 1","Fold 2"],"series":[{"name":"ROC AUC","values":[0.91,0.93]}]}. "type" is "bar" (one horizontal bar per x label) or "line" (x in order). Up to six series, numbers only in "values". Do not make image files for charts.',
@@ -627,7 +730,7 @@ ipcMain.handle('chat-send', (_e, o) => {
   const text = str(o.text, 'message');
   const files = (Array.isArray(o.files) ? o.files : []).slice(0, 20).map(attachment);
   const t = thread(o.thread);
-  const context = [chatContext(t.dir ? insideRuns(t.dir) : null, typeof o.about === 'string' ? o.about.slice(0, 12000) : ''), portableHistory(t.items)].filter(Boolean).join('\n\n');
+  const context = [chatContext(t.dir, typeof o.about === 'string' ? o.about.slice(0, 12000) : ''), portableHistory(t.items)].filter(Boolean).join('\n\n');
   const message = files.length ? `${text}\n\nAttached files:\n${files.map((f) => `- ${f}`).join('\n')}` : text;
   const resumed = t.sessions[o.agent];
   const send = (ev) => win && !win.isDestroyed() && win.webContents.send('chat-event', { thread: t.dir, ...ev });
@@ -701,8 +804,12 @@ app.whenReady().then(() => {
   ROOT = findRoot();
   if (!ROOT) return app.quit();
   RUNS = path.join(ROOT, 'runs');
+  projects = require('./workspace.cjs').workspace(RUNS);
   PYTHON = process.env.MLAGENT_PYTHON
     || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  lab = require('./agent.cjs').agentLab({root:ROOT,projects,python:PYTHON,runs:RUNS,start:startExperiments});
+  studio = require('./studio.cjs').studioWorker(ROOT, PYTHON);
+  evaluation = require('./studio.cjs').studioWorker(ROOT, PYTHON, 'mlagent.evaluation', 'Evaluation Studio');
   if (fs.existsSync(path.join(RUNS, '.schedules'))) startScheduler();
   win = new BrowserWindow({
     width: 1440,
@@ -710,7 +817,7 @@ app.whenReady().then(() => {
     minWidth: 1000,
     minHeight: 560,
     title: 'MLAgent',
-    backgroundColor: '#191c23',   // matches the default palette before the page paints
+    backgroundColor: '#ffffff',   // matches the default palette before the page paints
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -722,7 +829,12 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
-  if (child) child.kill('SIGINT');
+  lab?.close();
+  studio?.close();
+  evaluation?.close();
+  if (child && manualRun && fs.existsSync(insideRuns(activeDir))) {
+    fs.writeFileSync(path.join(insideRuns(activeDir), '.pause'), '');
+  } else if (child) child.kill('SIGINT');
   if (turn) turn.proc.kill('SIGTERM');
 });
 app.on('window-all-closed', () => app.quit());

@@ -88,15 +88,133 @@ Use the sun/moon button in the toolbar to switch between dark and light mode; th
 remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
 the assistant starts closed so the dataset and experiment results have room.
 
-The sidebar groups runs by data file and target column, so every attempt at one prediction
-problem sits together. When several runs of one file held out the same rows, the run page says
-so: the best of their holdout scores is no longer an unbiased estimate.
+### Agent Lab (0.12)
 
-The chat panel on the right talks to Claude Code, Codex or OpenCode, and every conversation belongs to a
-run. Opening a run shows its conversation, saved in `runs/<id>/chat.json`; the agent is told the
-run's setup and results with each message, and asking for something different starts a new run
-beside the old one. On the New run screen the conversation is about the run you are setting up,
-and it moves into that run when it starts. Agents work in this checkout and use your own CLI login.
+Open **Agent Lab** and choose a completed run with a saved recipe. Write a goal,
+choose a strategy and request one to five new candidates. Offline rules use the
+strategy and compatible validation history. For natural-language planning,
+choose Codex, Claude Code, OpenCode or OpenAI. These providers can incur costs.
+Planning sends the project brief, saved memory, recent decisions, objective,
+schema and validation summaries to the selected provider. The planner payload
+omits raw rows and holdout scores. Keep sensitive details out of your notes.
+
+**Project memory** stores dataset definitions, constraints, leakage risks,
+lessons and open questions locally under `runs/.workspace`. The assistant
+uses this context too. Ask, Explore, Plan, Build, Experiment, Debug and Review
+guide chat behavior. Permissions are controlled separately. Written constraints
+guide AI suggestions. Pipeline checks enforce the model policy and required
+column exclusions.
+
+Review the hypotheses and pipeline settings, then reject the plan or select
+candidates to approve. Pending proposals survive restart. The planner skips
+previously scored pipelines on compatible splits and recently rejected plans
+for the same reference. **Autopilot** runs the reference first, followed by
+approved candidates in order. It checks elapsed time and the optional CV target
+between candidates, so a fit can exceed the budget and the reference can end
+the search early. Enter error targets in positive units. **Decisions** links
+each approved branch to its outcome and lets you plan another round.
+Branches reuse the original holdout, so reserve independent data for a final
+assessment if you use holdout results to guide later decisions.
+
+### Experiment Studio (0.11)
+
+Open a completed run with a saved recipe and choose **Experiment Studio**.
+The first slot is the baseline. Duplicate it, start a new candidate, or queue a
+previous model from **Candidate history**. Edit its model, hyperparameters,
+imputation, scaling, categorical encoding and dropped columns. Required exclusions
+carry over from the parent. Add a hypothesis, notes and tags to explain each change.
+Drafts stay in the local desktop profile. Launching saves the queue in the child
+run's recipe, leaving the parent unchanged.
+
+- **Run queue as branch** verifies the original data fingerprint and reuses the
+  parent validation settings. The policy and duplicate checks apply to every slot.
+  Pinning a baseline sets its position, without giving it preference in selection.
+- Choose one or two candidates per batch. The time budget is checked between
+  batches. **Pause queue** checkpoints the active batch without scoring the holdout.
+  Resume from the saved run. **Stop and keep best** skips remaining batches and
+  packages the best measured candidate. Use one worker for steadier timing.
+- Optional latency and size goals use the first fold's prediction time normalized
+  to 1,000 rows and uncompressed joblib size. The highest scoring eligible model wins.
+  If none qualify, the run reports that and falls back to the best validation score.
+  The refitted predictor can differ in size and speed. Its actual size is shown
+  after packaging.
+- Search history by model, tags, notes or hypothesis. Pin a comparison reference
+  and compare paired folds across compatible runs in the same project. Select
+  using validation evidence. Repeatedly choosing between branches by their shared
+  holdout scores can bias the estimate.
+
+### Evaluation Studio (0.10)
+
+Open a completed run and select **Evaluation Studio**. New runs store one
+`oof-<candidate>.parquet` file per successful candidate in the run directory.
+Treat these files as sensitive. They contain one-based source row positions,
+validation folds, actual targets, predictions and available class probabilities.
+They omit feature values, holdout rows and the training-only window of time splits.
+
+- **ML debugger** compares two candidates on the same rows within a run. Filter by
+  fold, inspect a confusion-matrix cell or review the largest regression errors.
+  The pooled metrics can differ from the leaderboard's mean across folds. Binary
+  thresholds affect only the selected candidate's preview.
+- **Break down by** shows up to 12 groups. Continuous columns use quantile bins.
+  Select a row number to load its features from the original, fingerprint-checked
+  source. Keep that file or Studio snapshot available for input inspection.
+- **Playground** scores edited inputs with the packaged winner, which has been
+  refitted on all available rows. Use **Predict file and export** to score CSV or
+  Parquet inputs and save predictions in input order. Only use trusted local model
+  packages. Older completed runs can use Playground but need a fresh run for diagnostics.
+
+### Data Studio (0.9)
+
+Open **Data Studio** in a project and try the Wine sample, import a CSV, Parquet or
+XLSX file (first worksheet), or choose **Explore in Studio** during run setup.
+Imports create local Parquet snapshots under `runs/.workspace/datasets/`. Allow disk
+space for a full copy per version. Local files are limited to 500 MB, 1 million
+rows and 512 columns. Processing runs in memory.
+
+- **Table** supports search, sorting and paging. **Columns** shows distributions.
+  **Quality** links to rows with missing values, duplicates and outliers.
+  **Correlations** compares 2–40 numeric columns using Pearson correlation.
+- **Transform** previews cleanup steps. **SQL** runs one read-only DuckDB query
+  against the current snapshot as `data` and an optional second snapshot as `other`.
+  On Wine, try `SELECT * EXCLUDE (ash) FROM data`. Filters in Table only affect
+  browsing. A SQL `LIMIT` also limits the saved result.
+- **Save as new version** keeps the full query result or transformation and its
+  recipe. **Versions** lets you branch from an older version or snapshot a changed
+  local source file again. **Train on v…** uses the selected saved version.
+- Studio supplies column names and summary counts to the project assistant when
+  you ask a question. Exploration covers the whole snapshot before training splits.
+  Keep a final evaluation set separate and fit learned transformations in training folds.
+
+### Project workspace (0.8)
+
+Open **Overview** to see the project brief and recent results. Use **+** beside the project
+picker to create a project. **Edit project** changes its name, goal and notes. The desktop
+keeps projects and run membership in `runs/.workspace/projects.json`. Existing runs and
+standalone CLI runs appear in **Local workspace** by default. Open a saved run and choose
+**Move run** to organize it once you have a second project. Its files and chat stay together.
+Desktop runs use the active project. CLI forks with a known `--parent-run` and newly
+configured scheduled runs inherit their source project when first indexed. Schedules
+still apply to a dataset and target across the checkout.
+
+Each project restores its open tabs and active tab on this device. **Ctrl+Tab** and
+**Ctrl+Shift+Tab** cycle through them. Closing a tab leaves the run on disk and training
+continues. Each project has one setup draft. Unstarted form settings, unsent messages
+and attachments survive tab switches during the session. **Reset setup** clears form fields.
+Use **Cmd/Ctrl+K** to search commands, projects and runs across the checkout. Navigate
+with the arrow keys, select with Enter or dismiss with Escape.
+
+The sidebar groups each project's runs by data file and target column. Matching split
+settings on the same file trigger a warning about possible reuse of holdout rows.
+Selecting the best score on a reused holdout can make the estimate optimistic.
+
+The assistant uses Claude Code, Codex or OpenCode. **Overview** has its own conversation
+saved under `runs/.workspace/`. Assistant messages include the project brief and summaries
+of up to eight recent project runs, plus the current setup or run when applicable.
+Keep sensitive information out of the brief. Projects organize context within the same
+checkout. They do not restrict an agent's filesystem access.
+
+Opening a run shows its conversation, saved in `runs/<id>/chat.json`. The setup
+conversation moves into the run when training starts. Agents use your own CLI login.
 
 - **Replies stream** as they are written. Messages sent while the agent works wait in a queue.
 - **Permissions:** *Auto* lets Claude Code act on what it judges safe and keeps Codex sandboxed to the
@@ -107,7 +225,10 @@ and it moves into that run when it starts. Agents work in this checkout and use 
 - **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
   its diff. This needs the checkout to be a git repository; your staging area is not touched.
 - **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
-- **Attachments:** drop files on the window, paste a screenshot, or use **+**.
+- **Datasets:** drop one CSV or Parquet file in the dataset box or choose a sample.
+  The split preview shows planned percentages until **Check the data** returns exact row counts.
+- **Run history:** use the sidebar search to filter this project by dataset, target, model or planner.
+- **Attachments:** open **Assistant** and drop files in chat, paste a screenshot, or use **+**.
 - **Ask Codex to check it** (or Claude Code, whichever is not selected) asks the other agent for a
   second opinion on a finished run, without changing files.
 - **Re-run daily or weekly** from the page of a run that recorded its data file repeats the run with the same settings on the data
@@ -179,4 +300,7 @@ uv run mlagent predict runs/<timestamp> new_rows.csv --out predictions.csv
 
 ```bash
 uv run pytest -q
+node --test tests/*.test.cjs
+# Native desktop smoke test after installing GUI dependencies (macOS)
+env -u ELECTRON_RUN_AS_NODE gui/node_modules/.bin/electron tests/workspace-electron.cjs
 ```

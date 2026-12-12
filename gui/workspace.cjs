@@ -1,0 +1,86 @@
+// The project index belongs to the checkout. Never edit a run to organize it.
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
+function workspace(root) {
+  const folder = path.join(root, '.workspace');
+  const file = path.join(folder, 'projects.json');
+  function read() {
+    if (!fs.existsSync(file)) return {
+      version: 1, projects: [{ id: 'local', name: 'Local workspace', goal: '', notes: '' }], assignments: {},
+    };
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (data.version !== 1 || !Array.isArray(data.projects) || !data.projects.some(p => p.id === 'local')
+      || !data.assignments || typeof data.assignments !== 'object' || Array.isArray(data.assignments)
+      || data.projects.some(p => !/^(local|[a-f0-9-]{36})$/.test(p.id)
+        || [p.name, p.goal, p.notes].some(v => typeof v !== 'string'))) {
+      throw new Error('Invalid workspace index. Check runs/.workspace/projects.json.');
+    }
+    return data;
+  }
+  function write(data) {
+    fs.mkdirSync(folder, { recursive: true });
+    const tmp = file + '.' + randomUUID();
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  }
+  function project(id, data = read()) {
+    const p = data.projects.find(p => id === p.id);
+    if (!p) throw new Error('Unknown project');
+    return p;
+  }
+  function save({ id, name, goal, notes }) {
+    const data = read();
+    if (typeof name !== 'string' || !name.trim() || name.length > 80
+      || typeof goal !== 'string' || goal.length > 1000 || typeof notes !== 'string' || notes.length > 3000) {
+      throw new Error('Check the project name, goal and notes.');
+    }
+    name = name.trim();
+    if (data.projects.some(p => p.id !== id && p.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error('A project with that name already exists.');
+    }
+    const p = id ? project(id, data) : { id: randomUUID() };
+    if (!id) data.projects.push(p);
+    Object.assign(p, { name, goal: goal.trim(), notes: notes.trim() });
+    write(data);
+    return p;
+  }
+  function assign(dir, id) {
+    const data = read();
+    project(id, data);
+    data.assignments = { ...data.assignments, [dir]: id };
+    write(data);
+  }
+  function group(rows) {
+    const data = read();
+    const ids = new Map(Object.entries(data.assignments));
+    const byDir = new Map(rows.map(r => [r.dir, r]));
+    // CLI forks inherit a known parent. Pin the result so a later move only affects one run.
+    let changed = false;
+    for (const row of rows) {
+      let r = row;
+      const seen = new Set();
+      while (r && !ids.has(r.dir) && r.parent && !seen.has(r.dir)) {
+        seen.add(r.dir);
+        r = byDir.get(r.parent);
+      }
+      row.project = ids.get(r?.dir) ?? 'local';
+      if (!ids.has(row.dir)) {
+        ids.set(row.dir, row.project);
+        changed = true;
+      }
+    }
+    if (changed) write({ ...data, assignments: Object.fromEntries(ids) });
+    return rows;
+  }
+  function chatFile(key) {
+    const id = key.slice(key.indexOf(':') + 1);
+    project(id);
+    fs.mkdirSync(folder, { recursive: true });
+    return path.join(folder, id + (key.startsWith('draft:') ? '.draft.json' : '.chat.json'));
+  }
+  return { read, project, save, assign, group, chatFile };
+}
+
+module.exports = { workspace };

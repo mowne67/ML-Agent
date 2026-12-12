@@ -1,0 +1,119 @@
+// Project decisions live outside chat transcripts and immutable training records.
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { spawn } = require('node:child_process');
+
+function agentLab({ root, projects, python, runs, start }) {
+  const jobs = new Map();
+  const file = id => path.join(runs, '.workspace', projects.project(id).id + '.agent.json');
+  const read = id => {
+    const src = file(id);
+    return fs.existsSync(src) ? JSON.parse(fs.readFileSync(src, 'utf8')) : { memory:{}, history:[], pending:null };
+  };
+  function save(id, state) {
+    const dst = file(id);
+    fs.mkdirSync(path.dirname(dst), {recursive:true});
+    const tmp = dst + '.' + randomUUID();
+    fs.writeFileSync(tmp, JSON.stringify(state,null,2), {mode:0o600});
+    fs.renameSync(tmp,dst);
+    return state;
+  }
+  function parent(id, dir) {
+    const {assignments} = projects.read();
+    if (typeof dir !== 'string' || !dir || dir.startsWith('.') || path.basename(dir)!==dir ||
+        assignments[dir]!==id) throw new Error('Choose a run in this project.');
+    const folder = path.join(runs,dir);
+    if (!fs.lstatSync(folder).isDirectory() || !fs.existsSync(path.join(folder,'recipe.json')))
+      throw new Error('A saved training recipe is required.');
+    const record = JSON.parse(fs.readFileSync(path.join(folder,'run.json'),'utf8'));
+    if (record.status!=='completed' || !record.config.data || !record.winner) throw new Error('Choose a completed run.');
+    return record;
+  }
+  function generate(id, payload) {
+    return new Promise((resolve,reject)=>{
+      const proc = spawn(python,['-m','mlagent.agent'],{cwd:root,detached:process.platform!=='win32'});
+      let out='', err='', cancelled='';
+      const cancel = reason => {
+        cancelled = reason;
+        try {
+          if (process.platform!=='win32' && proc.pid) process.kill(-proc.pid,'SIGTERM');
+          else proc.kill();
+        } catch { /* already closed */ }
+      };
+      const timer = setTimeout(()=>cancel('Planning timed out. Try fewer candidates.'), 600000);
+      jobs.set(id,cancel);
+      proc.on('error',e=>{ err=e.message; });
+      proc.stderr.on('data',b=>{ err=(err+b).slice(-3000); });
+      proc.stdout.setEncoding('utf8').on('data',b=>{ out+=b; });
+      proc.on('close',code=>{
+        clearTimeout(timer);
+        jobs.delete(id);
+        if (cancelled || code) return reject(new Error(cancelled || err.trim().split('\n').pop() || 'Planner failed.'));
+        try { resolve(JSON.parse(out)); } catch { reject(new Error('Invalid planner response.')); }
+      });
+      proc.stdin.on('error',()=>{});
+      proc.stdin.end(JSON.stringify(payload));
+    });
+  }
+  async function request(id, o) {
+    const state = read(id);
+    if (o.action==='cancel') { jobs.get(id)?.('Planning cancelled.'); return; }
+    if (jobs.has(id)) throw new Error('Planning is already in progress.');
+    if (o.action==='memory') {
+      for (const key of ['dataset','constraints','risks','decisions','questions']) {
+        const v = o.memory[key] ?? '';
+        if (typeof v!=='string' || v.length>900) throw new Error('Use up to 900 characters per memory field.');
+        state.memory[key]=v.trim();
+      }
+      return {state:save(id,state)};
+    }
+    if (o.action==='plan') {
+      if (state.pending) throw new Error('Review the pending plan first.');
+      const original = parent(id,o.dir);
+      if (!['offline','codex','claude','opencode','llm'].includes(o.provider) ||
+          !['explore','refine','speed'].includes(o.focus) || typeof o.objective!=='string' ||
+          !o.objective.trim() || o.objective.length>1000 || !Number.isInteger(o.limit) || o.limit<1 || o.limit>5 ||
+          !Number.isInteger(o.budget) || o.budget<10 || o.budget>86400 ||
+          (o.score_target!==null && !Number.isFinite(o.score_target))) throw new Error('Check the goal and limits.');
+      const p = projects.project(id);
+      const spec = { objective:o.objective.trim(), focus:o.focus, provider:o.provider, limit:o.limit,
+        score_target:o.score_target, budget:o.budget, memory:{goal:p.goal,notes:p.notes,...state.memory},
+        decisions:state.history.slice(0,6).map(h=>({objective:h.objective,decision:h.decision,reason:h.reason})) };
+      const files = [o.dir,...Object.entries(projects.read().assignments)
+        .filter(([dir,owner])=>owner===id && dir!==o.dir && !dir.startsWith('.') && path.basename(dir)===dir)
+        .map(([dir])=>dir).sort().reverse().slice(0,30)]
+        .map(dir=>path.join(runs,dir,'run.json')).filter(f=>fs.existsSync(f));
+      const declined = state.history.filter(h=>h.dir===o.dir && h.decision==='reject')
+        .slice(0,6).flatMap(h=>h.plans);
+      const result = await generate(id,{files,spec:{...spec,declined}});
+      if (parent(id,o.dir).dataset_id!==original.dataset_id) throw new Error('Parent data changed.');
+      const {memory,decisions,...settings} = spec;
+      state.pending={...result,...settings,id:randomUUID(),dir:o.dir,created:Date.now()};
+      return {state:save(id,state)};
+    }
+    const plan = state.pending;
+    if (!plan || o.id!==plan.id) throw new Error('This plan is no longer pending.');
+    if (!['approve','reject'].includes(o.action)) throw new Error('Unknown plan decision.');
+    const entry = {...plan,decision:o.action,reason:String(o.reason||'').slice(0,500),decided:Date.now()};
+    let launch;
+    if (o.action==='approve') {
+      const r = parent(id,plan.dir);
+      if (r.dataset_id!==plan.dataset_id || r.winner.id!==plan.baseline_id) throw new Error('The parent changed. Generate a fresh plan.');
+      const indexes = [...new Set(o.selected)].sort((a,b)=>a-b);
+      if (!indexes.length || indexes.some(i=>!Number.isInteger(i) || !plan.plans[i])) throw new Error('Select proposed candidates.');
+      entry.selected=indexes;
+      const queue = {workers:1,score_target:plan.score_target,candidates:[
+        {plan:plan.baseline,source:plan.dir+' #'+plan.baseline_id,tags:'Reference'},
+        ...indexes.map(i=>({plan:plan.plans[i],source:plan.provider+' proposal '+plan.id,tags:plan.focus,notes:plan.objective}))]};
+      const {dir} = start(id,plan.dir,queue,plan.budget);
+      entry.run=dir;
+      launch={dir,queue,target:r.config.target,data:r.config.data};
+    }
+    state.pending=null;
+    state.history.unshift(entry);
+    return {state:save(id,state),launch};
+  }
+  return {read,request,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
+}
+module.exports={agentLab};

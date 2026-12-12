@@ -25,6 +25,8 @@ const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColo
 
 const PLANNERS = { fake: 'Offline sequence, no account needed', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', llm: 'OpenAI API' };
 const STOPS = {
+  goal_reached: 'The validation score reached the approved target.',
+  queue_complete: 'All queued experiments have been processed.',
   max_experiments: 'Used every experiment in the budget.',
   budget: 'Ran out of time.',
   token_budget: 'Ran out of planner tokens.',
@@ -34,14 +36,18 @@ const STOPS = {
   stopped_by_user: 'You stopped this run. Everything measured before the stop was kept.',
 };
 
-const state = {
-  view: 'new',             // 'new' | 'run'
-  form: {
+function newForm() {
+  return {
     data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
     holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 8,
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
-  },
+  };
+}
+
+const state = {
+  view: 'new',
+  form: newForm(),
   run: null,               // view model of the run on screen, live or finished
   live: null,              // view model of the run in progress, if any
   expanded: new Set(),     // experiment ids opened for comparison
@@ -67,6 +73,7 @@ function plannerParts(p) {
 
 function plannerName(p) {
   const { kind, model } = plannerParts(p);
+  if (kind === 'manual') return 'Experiment Studio';
   if (kind === 'fake') return 'the offline sequence';
   if (kind === 'claude') return model ? `Claude Code (${model})` : 'Claude Code';
   if (kind === 'codex') return model ? `Codex (${model})` : 'Codex';
@@ -150,12 +157,12 @@ function planDiff(lead, plan) {
 function fromRecord(r, dir) {
   const v = r.validation_protocol || {};
   return {
-    parent: r.parent, datasetId: r.dataset_id, hasRecipe: r.hasRecipe, dir, running: false, savedStatus: r.status, data: r.config?.data, target: r.profile.target, profile: r.profile,
+    packageBytes:r.package_bytes, queue: r.queue, paused: r.paused, selection: r.selection, parent: r.parent, datasetId: r.dataset_id, hasRecipe: r.hasRecipe, dir, running: false, savedStatus: r.status, data: r.config?.data, target: r.profile.target, profile: r.profile,
     metric: r.config.metric, planner: r.planner,
     validation: { cv: v.cv, folds: v.folds, holdout_rows: v.holdout_rows ?? 0 },
     limits: { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments, max_tokens: r.planner_tokens ? r.config.max_tokens : 0 },
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected').length, tokens: r.planner_tokens || 0 },
-    experiments: r.experiments, winnerId: r.winner?.id ?? null, stopReason: r.stop_reason,
+    experiments: r.experiments, winnerId: ['searching','finalizing'].includes(r.status) ? null : r.winner?.id ?? null, stopReason: r.stop_reason,
     holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
     split: r.split, rows: r.rows, features: r.features, config: r.config,
   };
@@ -164,7 +171,8 @@ function fromRecord(r, dir) {
 function leaderOf(run) {
   const ok = run.experiments.filter((e) => e.status === 'ok');
   if (run.winnerId != null) return ok.find((e) => e.id === run.winnerId) ?? null;
-  return ok.reduce((best, e) => (!best || e.score > best.score ? e : best), null);
+  const eligible = ok.filter(e=>e.meets_goals !== false);
+  return (eligible.length ? eligible : ok).reduce((best, e) => (!best || e.score > best.score ? e : best), null);
 }
 
 // ------------------------------------------------------------------ new run
@@ -199,19 +207,33 @@ function renderData(f) {
   const loaded = f.columns.length > 0;
   const off = f.busy ? 'disabled' : '';
   const samples = [
-    ['breast_cancer', 'Breast cancer', 'Binary classification', 'clusters'],
-    ['wine', 'Wine', 'Multiclass classification', 'bars'],
-    ['diabetes', 'Diabetes', 'Regression', 'trend'],
+    ['breast_cancer', 'Breast cancer', 'Binary classification', 'clusters', 569, 30],
+    ['wine', 'Wine', 'Multiclass classification', 'bars', 178, 13],
+    ['diabetes', 'Diabetes', 'Regression', 'trend', 442, 10],
   ];
-  const choices = `<div class="sample-grid">${samples.map(([key, name, detail, glyph]) => `<button class="sample" data-action="sample" data-sample="${key}" ${off}><span class="sample-symbol ${key}">${icon(glyph)}</span><strong>${name}</strong><span>${detail}</span></button>`).join('')}</div>`;
-  return `<section class="data-section" aria-labelledby="data-heading">
-    <div class="section-heading"><h2 id="data-heading">${loaded ? 'Your dataset' : 'Choose your dataset'}</h2><span class="dim">CSV or Parquet</span></div>
-    ${loaded ? `<div class="dataset-selected"><span class="file-symbol">${icon('table')}</span><div><strong>${esc(basename(f.data))}</strong><p class="dim">${plural(f.nRows, 'row')} <span aria-hidden="true">/</span> ${plural(f.columns.length, 'column')}${f.data.startsWith('kaggle:') ? ` · ${esc(kaggleRef(f.data))}` : ''}</p></div><button class="btn" data-action="pick" ${off}>Change file</button></div>`
-      : `<div class="data-intake"><div class="data-illustration" aria-hidden="true"><div class="sheet"><span></span><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="upload-symbol">${icon('upload')}</span></div><h3>A table. A target. Your next model.</h3><p>Start with a dataset. We’ll check it before training.</p><button class="btn primary" data-action="pick" ${off}>${icon('upload')} Choose a file</button><span class="intake-hint">Your data is processed on your machine.</span></div>`}
+  const choices = `<div class="sample-grid">${samples.map(([key, name, detail, glyph, rows, features]) => `
+    <button class="sample" data-action="sample" data-sample="${key}" ${off}>
+      <span class="sample-symbol ${key}">${icon(glyph)}</span>
+      <strong>${name}</strong><span>${detail}</span>
+      <span>${rows} rows · ${features} features</span>
+    </button>`).join('')}</div>`;
+  return `<section class="data-section" aria-label="Dataset">
+    ${loaded ? `<div class="dataset-selected"><span class="file-symbol">${icon('table')}</span><div><strong>${esc(basename(f.data))}</strong><p class="dim">${plural(f.nRows, 'row')} · ${plural(f.columns.length, 'column')}${f.data.startsWith('kaggle:') ? ` · ${esc(kaggleRef(f.data))}` : ''}</p></div><button class="btn" data-action="studio-source" ${off}>Explore in Studio</button><button class="btn" data-action="pick" ${off}>Change file</button></div>`
+      : `<div class="data-intake" data-drop>
+        <canvas aria-hidden="true"></canvas>
+        <span class="upload-symbol">${icon('upload')}</span>
+        <h3>Drop your dataset here</h3><p>CSV or Parquet files</p>
+        <button class="btn primary" data-action="pick" ${off}>Browse files</button>
+      </div>`}
     ${f.busy === 'columns' ? `<p class="note busy" role="status">${f.data.startsWith('kaggle:') ? `Downloading ${esc(kaggleRef(f.data))}` : 'Reading the table'}</p>` : ''}
-    <details class="dataset-search" ${f.kaggle.query || f.kaggle.results || f.kaggle.tables || f.busy === 'kaggle' ? 'open' : ''}><summary>Find a dataset on Kaggle</summary>${renderKaggle(f)}</details>
-    ${loaded ? `<details class="sample-alternatives"><summary>Use a different built-in dataset</summary>${choices}</details>` : `<div class="section-heading samples-heading"><h3>Or try a built-in dataset</h3><span class="dim">No setup needed</span></div>${choices}`}
+    <details class="dataset-search" ${f.kaggle.query || f.kaggle.results || f.kaggle.tables || f.busy === 'kaggle' ? 'open' : ''}><summary><b aria-hidden="true">k</b> Search Kaggle datasets</summary>${renderKaggle(f)}</details>
+    ${loaded ? `<details class="sample-alternatives"><summary>Use a different built-in dataset</summary>${choices}</details>` : `<div class="section-heading samples-heading"><h3>Sample datasets</h3></div>${choices}`}
   </section>`;
+}
+
+function setupProgress(f) {
+  const stage = f.review ? 2 : f.columns.length ? 1 : 0;
+  return `<ol class="setup-progress" aria-label="Run setup">${['Dataset', 'Prediction', 'Review & train'].map((label, i) => `<li class="${i < stage ? 'done' : i === stage ? 'current' : ''}" ${i === stage ? 'aria-current="step"' : ''}><span>${i < stage ? icon('check') : i + 1}</span>${label}</li>`).join('')}</ol>`;
 }
 
 function renderNew() {
@@ -221,13 +243,12 @@ function renderNew() {
     .map((c) => `<option value="${esc(c)}" ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
   const others = cols.filter((c) => c !== f.target);
 
-  const stage = f.review ? 2 : cols.length ? 1 : 0;
   let html = `<div class="page setup-page">
     <header class="head"><div>
       <h1>${f.sourceRun ? 'Fork this experiment' : 'Start a new run'}</h1>
-      <p class="dim">${f.sourceRun ? `Build on ${esc(f.sourceRun)} with a new experiment.` : 'Bring your data. Find the model that works.'}</p>
-    </div><span class="setup-badge">${icon('table')} Tabular machine learning</span></header>
-    <ol class="setup-progress" aria-label="Run setup">${['Dataset', 'Prediction', 'Review & train'].map((label, i) => `<li class="${i < stage ? 'done' : i === stage ? 'current' : ''}" ${i === stage ? 'aria-current="step"' : ''}><span>${i < stage ? icon('check') : i + 1}</span>${label}</li>`).join('')}</ol>
+      <p class="dim">${f.sourceRun ? `Build on ${esc(f.sourceRun)} with a new experiment.` : 'Choose a dataset to train and compare models.'}</p>
+    </div>${f.data ? '<button class="btn" data-action="reset-setup">Reset setup</button>' : ''}</header>
+    ${setupProgress(f)}
     ${renderData(f)}`;
 
   if (cols.length) {
@@ -250,6 +271,11 @@ function renderNew() {
       </fieldset>
       <label class="field"><span>Rows set aside for a final check</span>
         <input type="number" data-field="holdout" min="0" max="50" step="5" value="${esc(f.holdout)}"> %</label>
+      <div class="split-preview">
+        <div><span>Model search</span><span>Final check</span></div>
+        <div class="split-track"><i></i></div>
+        <output aria-live="polite"></output>
+      </div>
       <button class="btn primary ${f.busy === 'review' ? 'busy' : ''}" data-action="review" ${f.busy || !others.length ? 'disabled' : ''}>${f.busy === 'review' ? 'Checking the data' : 'Check the data'}</button>
       ${others.length ? '' : '<p class="error">The table needs at least one column besides the target.</p>'}
     </section>`;
@@ -292,21 +318,23 @@ function renderNew() {
 // ------------------------------------------------------------------ run
 
 function renderRun(run) {
+  if (run.studio) return renderExperiments(run);
+  if (run.evaluation) return renderEvaluation(run);
   const prof = run.profile;
   const schedule = schedules[projectKey(run)];
   const scheduledActive = schedule?.last?.running && schedule.last.dir === run.dir;
   const interrupted = ['searching', 'finalizing'].includes(run.savedStatus);
   const head = `<header class="head">
     <div>
-      <p class="run-dataset">${icon('table')}${esc(tableName(run))}<span class="run-state ${run.running ? 'active' : ''}">${run.running ? 'Running' : interrupted ? 'Interrupted' : run.winnerId != null ? 'Completed' : 'Stopped'}</span></p>
+      <p class="run-dataset">${icon('table')}${esc(tableName(run))}<span class="run-state ${run.running ? 'active' : ''}">${run.running ? 'Running' : run.paused ? 'Paused' : interrupted ? 'Interrupted' : run.winnerId != null ? 'Completed' : 'Stopped'}</span></p>
       <h1>Predicting <code>${esc(run.target)}</code></h1>
       ${prof ? `<p class="dim">${plural(prof.n_rows, 'row')} in the search, ${run.validation.holdout_rows.toLocaleString()} held out.
         ${esc(run.validation.cv)}, ${run.validation.folds} folds, scored by ${esc(metricName(run.metric))}. Planned by ${esc(plannerName(run.planner))}.</p>` : ''}
     </div>
-    <div class="actions">${!run.running && run.hasRecipe ? '<button class="btn" data-action="fork">Fork run</button>' : ''}${!run.running && !scheduledActive && interrupted
+    <div class="actions">${!run.running && projects.length > 1 && run !== state.live ? '<button class="btn" data-action="move-run">Move run</button>' : ''}${!run.running && run.hasRecipe && run.planner !== 'manual' ? '<button class="btn" data-action="fork">Fork run</button>' : ''}${!run.running && !scheduledActive && interrupted
       ? '<button class="btn" data-action="resume">Resume run</button>' : ''}${run.running
-      ? `<button class="btn" data-action="stop" ${run.stopping ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>`
-      : run.dir && run.winnerId != null ? `<button class="btn" data-action="report">Open report</button><button class="btn" data-action="reveal">Show files</button>
+      ? `${run.planner === 'manual' && run.profile && !run.finalizing && run.experiments.length + run.queue.workers < run.queue.candidates.length ? `<button class="btn" data-action="xp-pause" ${run.pausing || run.stopping ? 'disabled' : ''}>${run.pausing ? 'Pausing…' : 'Pause queue'}</button>` : ''}<button class="btn" data-action="stop" ${run.stopping || (run.planner==='manual' && run.finalizing) ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>`
+      : run.dir && run.winnerId != null ? `${run.hasRecipe && run.config?.data ? '<button class="btn primary" data-action="experiments">Experiment Studio</button><button class="btn" data-action="lab-run">Plan next experiments</button>' : ''}<button class="btn" data-action="evaluation">Evaluation Studio</button><button class="btn" data-action="report">Open report</button><button class="btn" data-action="reveal">Show files</button>
         <button class="btn" data-action="second-opinion">Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it</button>
         ${run.config?.data ? `<select id="schedule" aria-label="Re-run on a schedule">${[['', 'Do not re-run'], ['daily', 'Re-run daily'], ['weekly', 'Re-run weekly']]
           .map(([v, label]) => `<option value="${v}" ${(schedules[projectKey(run)]?.every ?? '') === v ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}` : ''}
@@ -336,6 +364,8 @@ function renderRun(run) {
       ${esc(schedule.last?.text || '')}
       ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>` : ''}
     ${!run.running && run.winnerId != null ? renderVerdict(run) : ''}
+    ${run.paused ? '<p class="note">Queue paused. Resume to continue from the last completed batch.</p>' : ''}
+    ${run.queue ? experimentProgress(run) : ''}
     ${renderLedger(run)}
     ${renderParent(run)}
     <div class="lower">${renderKeptOut(prof)}${run.running ? '' : renderImportances(run)}</div>
@@ -368,7 +398,7 @@ function renderLedger(run) {
     let track = `<div class="track">${grid}${band}</div>`;
     let score;
     if (e.status === 'ok') {
-      what = `<code>${esc(e.label)}</code>${tag}${isLead ? `<span class="tag win">${run.running ? 'leading' : 'winner'}</span>` : ''}
+      what = `<code>${esc(e.label)}</code>${tag}${isLead ? `<span class="tag win">${run.winnerId == null ? 'leading' : 'winner'}</span>` : ''}
         <p>${esc(e.plan.rationale)}</p>`;
       const l = x(e.score - e.score_std);
       const r = x(e.score + e.score_std);
@@ -426,24 +456,30 @@ function renderCompare(e, lead, m) {
   </div>`;
 }
 
+function holdoutUses(run) {
+  return state.runs.filter(r => r.holdout && r.split === run.split && projectKey(r) === projectKey(run)).length;
+}
+
 function renderVerdict(run) {
   const ok = run.experiments.filter((e) => e.status === 'ok');
   const w = ok.find((e) => e.id === run.winnerId);
   const m = run.metric;
   const tied = ok.filter((e) => e.id !== w.id && w.score - e.score <= w.score_std);
-  const tie = tied.length
-    ? `${tied.length === 1 ? 'One other candidate is' : `${tied.length} other candidates are`} within one fold deviation of it, so their order comes from tie-breakers, not a measured difference.`
+  const tie = ok.length < 2 ? 'Only one candidate was scored.' : tied.length
+    ? `${tied.length === 1 ? 'One other candidate is' : `${tied.length} other candidates are`} within one fold deviation of it. Small differences may reflect variation between folds.`
     : 'The runner-up is more than one fold deviation behind.';
+  const reuse = run.holdout ? holdoutUses(run) : 0;
   const quote = run.holdout
     ? `<div class="quote"><span class="big">${fmt(run.holdout.score)}</span>
-        <span>${esc(metricName(m))} on the ${plural(run.holdout.rows, 'row')} the search never saw. Quote this one: the cross-validated score is the best of several tries.</span></div>`
+        <span>${esc(metricName(m))} on the ${plural(run.holdout.rows, 'row')} the search never saw. ${reuse > 1 ? '' : 'This is the final holdout score.'}</span></div>`
     : `<div class="quote"><span class="big">${fmt(show(w.score, m))}</span>
         <span>Cross-validated ${esc(metricName(m))}. No rows were held out, so this run has no unbiased score.</span></div>`;
-  const reuse = run.holdout ? state.runs.filter((r) => r.holdout && r.split === run.split && projectKey(r) === projectKey(run)).length : 0;
+
   return `<section class="verdict" aria-label="Winning model">${quote}<div class="verdict-description">
     <p><code>${esc(w.label)}</code> won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>.</p>
-    <p class="note">${tie}</p>
-    ${reuse > 1 ? `<p class="note">${reuse} runs of this data held out these same rows. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</div></section>`;
+    <p class="note">${esc(run.selection || tie)}</p>
+    ${run.packageBytes ? `<p class="note">Packaged predictor · ${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb*1e6 ? ' · exceeds the size goal after refitting' : ''}</p>` : ''}
+    ${reuse > 1 ? `<p class="note">${reuse} runs have matching dataset and split settings. If the data is unchanged, these runs reuse holdout rows. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</div></section>`;
 }
 
 function renderKeptOut(prof) {
@@ -470,7 +506,7 @@ function renderImportances(run) {
 // ponytail: the key is the path as recorded, so one file reached by two spellings makes two projects.
 // Runs from before the data file was recorded are told apart by the table's size instead.
 const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
-const PLANNER_SHORT = { fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
+const PLANNER_SHORT = { manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
 const MODEL_NAMES = { hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge regression', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
 const modelName = (label) => MODEL_NAMES[String(label).split('(')[0]] ?? label;
@@ -481,14 +517,18 @@ const whenShort = (ms) => (new Date(ms).toDateString() === new Date().toDateStri
   : new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
 
 function renderRuns() {
-  const rows = state.runs.filter((r) => r.dir !== state.live?.dir);
-  if (state.live) rows.unshift(state.live);
-  const projects = new Map();
-  for (const r of rows) projects.set(projectKey(r), [...(projects.get(projectKey(r)) ?? []), r]);
+  const rows = projectRuns().filter((r) => r.dir !== state.live?.dir);
+  if (projectLive()) rows.unshift(state.live);
+  const query = $('run-search').value.trim().toLowerCase();
+  const matches = rows.filter(r => !query || [tableName(r), r.target, r.planner,
+    PLANNER_SHORT[String(r.planner).split(':')[0]], modelName(r.winner?.model), r.status]
+    .join(' ').toLowerCase().includes(query));
+  const groups = new Map();
+  for (const r of matches) groups.set(projectKey(r), [...(groups.get(projectKey(r)) ?? []), r]);
   const onScreen = state.view === 'run' ? state.run : null;
-  document.getElementById('run-count').textContent = rows.length;
+  document.getElementById('run-count').textContent = matches.length;
 
-  runList.innerHTML = [...projects.values()].map((runs) => {
+  runList.innerHTML = [...groups.values()].map((runs) => {
     const items = runs.map((r) => {
       const planner = PLANNER_SHORT[String(r.planner ?? '').split(':')[0]] ?? '';
       if (r === state.live) {
@@ -501,29 +541,77 @@ function renderRuns() {
       const current = onScreen?.dir === r.dir && onScreen !== state.live;
       const scheduled = schedules[projectKey(r)]?.last;
       let title = r.winner ? modelName(r.winner.model) : 'No model';
-      if (['searching', 'finalizing'].includes(r.status)) title = 'Interrupted run';
+      if (['searching', 'finalizing'].includes(r.status)) title = r.paused ? 'Paused queue' : 'Interrupted run';
       if (scheduled?.running && scheduled.dir === r.dir) title = 'Scheduled run working';
       return `<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
         title="${esc(`${when(r.mtime)}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score` : 'No candidate produced a score'}`)}">
         <span class="t">${esc(title)}</span>
         <span class="s">${esc([whenShort(r.mtime), planner].filter(Boolean).join(' · '))}</span>
-        <span class="v">${esc(r.winner ? score : '')}</span></button></li>`;
+        <span class="v">${esc(r.winner ? score : '')}${r.winner ? `<small>${r.holdout ? 'Holdout' : 'CV'}</small>` : ''}</span></button></li>`;
     });
     const p = runs[0];
     const s = schedules[projectKey(p)];
     const tags = s ? `<span class="sched${s.last?.moved ? ' moved' : ''}" title="${esc(s.last?.text ?? `Re-runs ${s.every}; next ${when(s.next)}`)}">${s.last?.moved ? 'score moved' : s.every}</span>` : '';
     return `<li><h3 class="project" title="${esc(p.data ?? 'These runs did not record their data file')}"><span>${icon('table')}<span>${esc(tableName(p))}<small>Predicting ${esc(p.target ?? '?')}</small></span></span>${tags}</h3>
       <ul class="runs">${items.join('')}</ul></li>`;
-  }).join('') || '<li class="runs-empty">Finished runs appear here.</li>';
+  }).join('') || `<li class="runs-empty">${query ? 'No matching runs. Try a dataset, target or model.' : 'Finished runs appear here.'}</li>`;
 }
 
 // ------------------------------------------------------------------ render + events
 
+// A fixed grid keeps the point field stable across resizes and theme changes.
+function drawField(canvas) {
+  const ctx = canvas.getContext('2d');
+  canvas.width = 1800;
+  canvas.height = 520;
+  for (let row = 0; row < 44; row++) {
+    const t = row / 43;
+    for (let x = 0; x <= 1800; x += 12) {
+      const edge = Math.abs(x / 900 - 1);
+      if (edge < .22) continue;
+      const y = 365 + 210*t - 174*edge + 116*Math.sin(x/173 + t*3.8)
+        + 58*Math.sin(x/104 - t*2.6);
+      ctx.fillStyle = `hsla(${216 + 44*t}, 85%, 64%, ${(edge-.22)*(.38+t*.65)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.6 + 1.65*t, 0, 2*Math.PI);
+      ctx.fill();
+    }
+  }
+}
+
+function updateSplit() {
+  const input = main.querySelector('[data-field="holdout"]');
+  if (!input) return;
+  const pct = input.valueAsNumber;
+  const valid = pct >= 0 && pct <= 50;
+  const preview = main.querySelector('.split-preview');
+  preview.querySelector('i').style.width = valid ? `${100-pct}%` : '0';
+  const review = state.form.review;
+  preview.querySelector('output').textContent = !valid ? 'Enter a percentage from 0 to 50.'
+    : review ? `${plural(review.dev_rows, 'row')} for search · ${plural(review.holdout_rows, 'row')} held out`
+    : `${100-pct}% for search · ${pct}% held out (planned)`;
+  main.querySelector('[data-action="review"]').disabled = !valid || !!state.form.busy || state.form.columns.length < 2;
+}
+
 function render() {
   document.body.classList.remove('navigation-open');
   document.querySelector('.navigation-toggle').setAttribute('aria-expanded', 'false');
-  document.getElementById('page-location').textContent = state.view === 'run' ? 'Run overview' : state.form.sourceRun ? 'Fork run' : 'New run';
-  main.innerHTML = state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
+  renderTabs();
+  main.classList.toggle('studio-main', state.view === 'studio');
+  document.querySelector('.studio-link').setAttribute('aria-pressed', state.view === 'studio');
+  document.querySelector('.lab-link').setAttribute('aria-pressed',state.view==='lab');
+  $('lab-badge').textContent = labState().saved.pending ? 'Review' : labState().busy ? '…' : '';
+  document.getElementById('page-location').textContent = state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'project' ? 'Overview' : state.view === 'run' ? (state.run?.studio ? 'Experiment Studio' : state.run?.evaluation ? 'Evaluation Studio' : 'Run overview') : state.form.sourceRun ? 'Fork run' : 'New run';
+  main.innerHTML = state.view === 'lab' ? renderLab() : state.view === 'studio' ? renderStudio() : state.view === 'project' ? overview() : state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
+  document.querySelector('.new-run').disabled = !!state.form.busy;
+  $('project-picker').disabled = !!state.form.busy;
+  document.querySelector('[data-action="create-project"]').disabled = !!state.form.busy;
+  if (state.form.busy) {
+    main.querySelectorAll('.setup-page input, .setup-page select, .setup-page button').forEach(el => { el.disabled = true; });
+  }
+  const canvas = main.querySelector('.data-intake canvas');
+  if (canvas) drawField(canvas);
+  updateSplit();
   renderRuns();
   syncChat();
 }
@@ -531,6 +619,8 @@ function render() {
 async function refreshRuns() {
   state.runs = await api.listRuns();
   renderRuns();
+  renderTabs();
+  if (state.view === 'project') main.innerHTML = overview();
 }
 
 const errText = (err) => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -540,6 +630,7 @@ function fail(err) {
   state.form.error = errText(err);
   if (state.view === 'run' && state.run) state.run.error = errText(err);
   render();
+  main.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' });
 }
 
 async function setData(data) {
@@ -552,6 +643,7 @@ async function setData(data) {
     f.target = res.columns.includes('target') ? 'target' : res.columns[res.columns.length - 1];
     f.groupCol = f.timeCol = res.columns.find((c) => c !== f.target) ?? '';
     render();
+    if (state.view === 'new') main.scrollTop = 0;
   } catch (err) { fail(err); }
 }
 
@@ -569,7 +661,12 @@ const actions = {
     document.querySelector('.navigation-toggle').setAttribute('aria-expanded', String(open));
   },
   sample(el) { setData(`demo:${el.dataset.sample}`); },
-  new() { state.form.sourceRun = null; state.form.seed = state.form.folds = null; state.view = 'new'; render(); main.focus(); },
+  new() { return openTab('new'); },
+  'reset-setup'() {
+    state.form = desk().form = newForm();
+    render();
+    main.scrollTop = 0;
+  },
   async pick() { try { const p = await api.pickData(); if (p) setData(p); } catch (err) { fail(err); } },
   async 'kaggle-pick'(el) {
     const f = state.form;
@@ -595,27 +692,42 @@ const actions = {
       f.review = await api.review(runOptions());
       f.busy = false;
       render();
+      main.querySelector('.setup-page .step:last-child')?.scrollIntoView({ block: 'nearest' });
     } catch (err) { fail(err); }
   },
   async start() {
     const f = state.form;
     try {
-      const { dir } = await api.startRun({
-        ...runOptions(), planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
-      });
-      state.live = { dir, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
-      if (chat.working === '') chat.working = dir;   // the set-up conversation is now this run's
-      for (const q of chat.queue) if (q.thread === '') q.thread = dir;
-      state.run = state.live;
-      state.view = 'run';
-      state.expanded.clear();
+      if (f.busy) return;
+      f.busy = 'start';
       render();
+      const { dir } = await api.startRun({
+        project: project.id, ...runOptions(), planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
+      });
+      state.live = { dir, project: project.id, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
+      const draft = 'draft:' + project.id;
+      if (chat.working === draft) chat.working = dir;
+      for (const q of chat.queue) if (q.thread === draft) q.thread = dir;
+      if (chat.thread === draft) chat.thread = dir;
+      else if (composers.has(draft)) {
+        composers.set(dir, composers.get(draft));
+        composers.delete(draft);
+      }
+      const d = desk();
+      d.form = state.form = newForm();
+      d.tabs = d.tabs.filter(k => k !== 'new');
+      d.views.delete('new');
+      await openTab(runKey(dir), false);
     } catch (err) { fail(err); }
   },
   async fork() {
     const run = state.run;
     const c = run.config;
-    state.view = 'new';
+    if (run.planner === 'manual') return actions.experiments();
+    if (state.form.busy) return;
+    if (state.form.data && !confirm('Replace the current setup with this fork?')) return;
+    state.form = desk().form = newForm();
+    openTab('new');
     await setData(c.data);
     Object.assign(state.form, { sourceRun: run.dir, target: c.target, holdout: c.holdout * 100,
       use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || '',
@@ -627,9 +739,10 @@ const actions = {
   },
   async resume() {
     try {
-      const { dir } = await api.resumeRun(state.run.dir);
-      state.live = { ...state.run, dir, running: true, stopping: false, status: 'Resuming saved experiments' };
-      state.run = state.live;
+      const run = state.run, owner = project.id;
+      const { dir } = await api.resumeRun(run.dir);
+      state.live = { ...run, project: owner, dir, running: true, paused:false, pausing:false, stopping: false, status: 'Resuming saved experiments' };
+      if (state.run === run) state.run = state.live;
       render();
     } catch (err) { fail(err); }
   },
@@ -641,15 +754,12 @@ const actions = {
     if (!state.expanded.delete(id)) state.expanded.add(id);
     render();
   },
-  'open-live'() { state.run = state.live; state.view = 'run'; render(); },
-  async 'open-run'(el) {
-    try {
-      state.run = fromRecord(await api.readRun(el.dataset.dir), el.dataset.dir);
-      state.view = 'run';
-      state.expanded.clear();
-      render();
-      main.scrollTop = 0;
-    } catch (err) { state.view = 'new'; fail(err); }
+  'open-live'() { return openTab(runKey(state.live.dir)); },
+  'open-run'(el) {
+    const dir = el.dataset.dir;
+    const row = state.runs.find(r => r.dir === dir);
+    if (row && row.project !== project.id) return switchProject(projects.find(p => p.id === row.project), runKey(dir));
+    return openTab(runKey(dir));
   },
 };
 
@@ -659,7 +769,16 @@ document.addEventListener('click', (e) => {
 });
 
 // Kept in state as it is typed, so a re-render from a live run does not wipe it.
-main.addEventListener('input', (e) => { if (e.target.name === 'q') state.form.kaggle.query = e.target.value; });
+main.addEventListener('input', (e) => {
+  if (e.target.name === 'q') state.form.kaggle.query = e.target.value;
+  if (e.target.dataset.field === 'holdout') {
+    state.form.holdout = e.target.value;
+    state.form.review = null;
+    main.querySelector('.step + .step')?.remove();
+    main.querySelector('.setup-progress').outerHTML = setupProgress(state.form);
+    updateSplit();
+  }
+});
 
 main.addEventListener('submit', async (e) => {
   if (e.target.id !== 'kaggle-form') return;
@@ -692,7 +811,7 @@ main.addEventListener('change', (e) => {
   f[field] = el.value;
   if (field === 'planner') { f.model = ''; render(); loadModels(f.planner); return; }
   // Anything that changes which rows or columns the run sees makes the review stale.
-  if (['target', 'groupCol', 'timeCol', 'holdout'].includes(field)) { f.review = null; render(); }
+  if (['target', 'groupCol', 'timeCol'].includes(field)) { f.review = null; render(); }
 });
 
 api.onRunEvent(async (ev) => {
@@ -708,6 +827,7 @@ api.onRunEvent(async (ev) => {
     live.budget = ev.budget;
     live.startedAt = Date.now() - ev.budget.elapsed_s * 1000;
   } else if (ev.event === 'status') {
+    if (ev.text.startsWith('Refitting')) live.finalizing = true;
     if (!live.stopping) live.status = ev.text;
   } else if (ev.event === 'exit') {
     live.running = false;
@@ -724,7 +844,8 @@ api.onRunEvent(async (ev) => {
 
     }
   }
-  if (state.run === live || ev.event === 'exit') render(); else renderRuns();
+  if (state.run === live || ev.event === 'exit') render();
+  else { renderRuns(); renderTabs(); }
 });
 
 // Between events, keep the clock moving without re-rendering the page.
@@ -736,10 +857,7 @@ setInterval(() => {
 }, 1000);
 
 // ------------------------------------------------------------------ chat
-// Every chat belongs to a thread. A run has its own conversation, and the panel shows the one for
-// the run on screen. On the New run screen it is the conversation about the run being set up,
-// which moves into the run when it starts. The main process holds every transcript; this is a view of one.
-// The panel's markup lives in index.html, so a half-typed message survives every re-render.
+// Each project has an overview thread and a setup thread. Each saved run keeps its own chat.
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
 const AGENT_NOTES = {
@@ -758,7 +876,7 @@ const SECOND_OPINION = 'Give this run a second opinion. Check it for target leak
 // Categorical series colours, checked for colour-blind separation and contrast against --surface.
 const SERIES = ['#5975db', '#d76a32', '#149b80', '#b58a28', '#d35b91', '#549a37'];
 
-// thread: the run folder whose conversation is shown, '' for the run being set up.
+// thread: the run directory, project:<id> or draft:<id>.
 // working: the thread the agent is busy in, null while it is idle.
 // queue: messages waiting for the agent, oldest first, each with its thread and settings.
 const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null, opencode: null } };
@@ -868,6 +986,11 @@ function renderItem(m) {
   return `<li class="msg agent">${md(m.text)}</li>`;
 }
 
+function chatScope() {
+  const scope = state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'run' ? tableName(state.run) : state.view === 'project' ? 'Project brief and recent runs' : 'New run';
+  return [project.name, scope].join(' · ');
+}
+
 function renderChat() {
   const here = chat.working === chat.thread;
   const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
@@ -881,14 +1004,17 @@ function renderChat() {
         <button class="link" data-action="chat-unqueue" data-i="${i}">Remove</button></li>`);
     }
   });
-  const prompts = chat.thread ? ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'] : ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'];
-  chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${chat.thread ? 'Make sense of your results' : 'A second pair of eyes'}</h3><p>${chat.thread ? 'Explore what worked, compare candidates, or check your model with ' : 'Choose a target, plan your validation, or talk through your data with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">${chat.thread ? 'This conversation is saved with your run.' : 'Your conversation stays with the run you start.'}</p></li>`;
+  const inProject = ['project', 'studio', 'lab'].includes(state.view), inRun = state.view === 'run';
+  $('assistant-title').textContent = inProject ? 'Project assistant' : 'Run assistant';
+  const prompts = state.view === 'studio' ? ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'] : inProject ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : inRun ? ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'] : ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'];
+  chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'A second pair of eyes'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Choose a target, plan your validation, or talk through your data with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">${inProject ? 'Saved with your project.' : inRun ? 'This conversation is saved with your run.' : 'Your conversation stays with the run you start.'}</p></li>`;
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
   $('chat-stop').hidden = !here;
   $('chat-stop').disabled = chat.stopping;
   $('chat-send').textContent = chat.working === null ? 'Send' : 'Queue';
   $('chat-note').textContent = AGENT_NOTES[`${chat.agent} ${prefs.access}`];
-  $('chat-scope').textContent = chat.thread ? `Context: ${tableName(state.run)}` : 'Context: your new run';
+  $('chat-scope').textContent = chatScope();
+  chatInput.placeholder = inProject ? 'Ask about the project…' : 'Ask about your data or this run…';
   $('chat-files').innerHTML = chat.files.map((f, i) => `<li class="chip" title="${esc(f)}">${esc(basename(f))}
     <button class="link" data-action="chat-unattach" data-i="${i}" aria-label="Remove ${esc(basename(f))}">&#x2715;</button></li>`).join('');
 }
@@ -938,6 +1064,12 @@ function plannerModelField(f) {
 
 // What the agent is told about the thread with every message: the setup, and the results so far.
 function threadContext() {
+  if (state.view === 'lab') return projectBrief() + '\n' + labContext();
+  if (state.view === 'studio') return projectBrief() + '\n' + studioContext();
+  return projectBrief() + '\n\n' + (state.view === 'project' ? 'Project overview' : runContext());
+}
+
+function runContext() {
   const r = state.view === 'run' ? state.run : null;
   if (!r) {
     const f = state.form;
@@ -954,28 +1086,48 @@ function threadContext() {
   const m = r.metric;
   lines.push(`${r.profile.task}; ${plural(r.profile.n_rows, 'row')} in the search, ${r.validation.holdout_rows} held out. ${r.validation.cv}, ${r.validation.folds} folds, scored by ${metricName(m)}. Planned by ${plannerName(r.planner)}.`,
     `Kept out of training: ${r.profile.excluded.join(', ') || 'no columns'}.`,
-    r.running ? `The run is still in progress: ${r.status || 'working'}.` : r.error ? r.error : stopSentence(r.stopReason),
-    'Experiments so far:');
+    r.running ? `The run is still in progress: ${r.status || 'working'}.` : r.error ? r.error : stopSentence(r.stopReason));
+  if (r.holdout) {
+    lines.push(`The winner scored ${fmt(r.holdout.score)} on the ${plural(r.holdout.rows, 'row')} held out.`);
+    if (holdoutUses(r) > 1) lines.push('Other runs use the same split settings. Selecting by repeated holdout results can bias this score.');
+  } else if (!r.running && r.winnerId != null) lines.push('No rows were held out, so there is no unbiased score.');
+  lines.push('Experiments so far:');
   // ponytail: the first 60 experiments; run.json has the rest once the run finishes.
   for (const e of r.experiments.slice(0, 60)) {
     const result = e.status === 'ok' ? `${fmt(show(e.score, m))} ±${fmt(e.score_std)}`
       : e.status === 'rejected' ? `rejected by the gate: ${e.rejection_reasons[0]}` : `failed to fit: ${e.error}`;
     lines.push(`${e.id}. ${e.label}${e.stage === 'baseline' ? ' (baseline)' : ''}: ${result}${e.id === r.winnerId ? ' (winner)' : ''}`);
   }
-  if (r.holdout) lines.push(`The winner scored ${fmt(r.holdout.score)} on the ${plural(r.holdout.rows, 'row')} held out. That is the score to quote.`);
-  else if (!r.running && r.winnerId != null) lines.push('No rows were held out, so there is no unbiased score.');
   return lines.join('\n');
 }
 
 // Show the conversation that belongs to what is on screen. Called on every render.
+const composers = new Map();
+let loadingChat = 0;
 async function syncChat() {
-  const thread = (state.view === 'run' && state.run?.dir) || '';
-  if (thread === chat.thread) return;
+  const thread = state.view === 'run' ? state.run.dir : (state.view === 'new' ? 'draft:' : 'project:') + project.id;
+  if (thread === chat.thread) {
+    if ($('chat-scope').textContent !== chatScope()) renderChat();
+    return;
+  }
+  const request = ++loadingChat;
+  if (chat.thread !== null) composers.set(chat.thread, { text: chatInput.value, files: chat.files });
+  chatInput.value = composers.get(thread)?.text || '';
+  chat.files = composers.get(thread)?.files || [];
   chat.thread = thread;
   chat.items = [];
   chat.draft = '';
-  const saved = await api.chatLoad(thread);
-  if (thread !== chat.thread) return;   // the user moved on while this loaded
+  renderChat();
+  let saved;
+  try { saved = await api.chatLoad(thread); }
+  catch (err) {
+    if (request === loadingChat) {
+      chat.items = [{ kind: 'error', text: errText(err) }];
+      renderChat();
+    }
+    return;
+  }
+  if (request !== loadingChat || thread !== chat.thread) return;   // the user moved on while this loaded
   chat.items = saved.items;
   if (saved.agent && saved.agent !== chat.agent) { chatAgent.value = chat.agent = saved.agent; renderPickers(); loadModels(); }
   renderChat();
@@ -983,7 +1135,7 @@ async function syncChat() {
 
 // Messages wait in the queue until the agent is free; the settings are the ones in force when each was written.
 function enqueue(text, agent = chat.agent) {
-  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: threadContext(), access: prefs.access, ...prefs[agent] });
+  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + threadContext(), access: prefs.access, ...prefs[agent] });
   chat.files = [];
   pump();
   renderChat();
@@ -1024,7 +1176,7 @@ Object.assign(actions, {
   'chat-prompt'(el) { chatInput.value = el.dataset.prompt; chatInput.focus(); },
   'chat-new'() {
     if (chat.working !== null || !chat.items.length) return;
-    if (chat.thread && !confirm('Clear the conversation saved with this run?')) return;
+    if (chat.thread && !confirm('Clear this conversation?')) return;
     api.chatNew(chat.thread);
     chat.items = [];
     renderChat();
@@ -1032,6 +1184,7 @@ Object.assign(actions, {
   },
   'chat-toggle'() {
     showChat(document.body.classList.contains('chat-hidden'));
+    if (!narrowWindow.matches) remember('mlagent.assistantOpen', !document.body.classList.contains('chat-hidden'));
     if (!document.body.classList.contains('chat-hidden')) chatInput.focus();
     else document.querySelector('.assistant-toggle').focus();
   },
@@ -1085,12 +1238,32 @@ chatLog.addEventListener('toggle', async (e) => {
   d.querySelector('.diff').innerHTML = entry.html;
 }, true);
 
-// Files dropped anywhere, or pasted into the message box, go to the agent with the next message.
+// Dataset drops must never become assistant attachments.
+main.addEventListener('dragover', e => {
+  e.target.closest('[data-drop]')?.classList.add('dragging');
+});
+main.addEventListener('dragleave', e => {
+  const zone = e.target.closest('[data-drop]');
+  if (zone && !zone.contains(e.relatedTarget)) zone.classList.remove('dragging');
+});
 // Electron would otherwise open a dropped file in the window.
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => {
   e.preventDefault();
-  attach([...e.dataTransfer.files].map(api.pathOf));
+  const zone = e.target.closest('[data-drop]');
+  const paths = [...e.dataTransfer.files].map(api.pathOf);
+  if (!zone) return attach(paths);
+  zone.classList.remove('dragging');
+  if (zone.dataset.drop === 'studio') {
+    if (paths.length === 1 && paths[0]) importStudio(paths[0]);
+    else { studioState().error = 'Drop one local table at a time.'; render(); }
+    return;
+  }
+  if (state.form.busy) return;
+  if (paths.length !== 1 || !/\.(csv|parquet|pq)$/i.test(paths[0])) {
+    return fail('Drop one CSV or Parquet file at a time.');
+  }
+  setData(paths[0]);
 });
 chatInput.addEventListener('paste', async (e) => {
   const files = [...e.clipboardData.files];
@@ -1161,17 +1334,21 @@ async function refreshSchedules() {
   } catch (error) { console.error(error); }
 }
 
-setInterval(async () => { await refreshRuns(); await refreshSchedules(); }, 30000);
+async function refreshWorkspace() {
+  try { await refreshRuns(); await refreshSchedules(); }
+  catch (err) { console.error(err); }
+}
 
 function showChat(visible) {
   document.body.classList.toggle('chat-hidden', !visible);
   document.querySelector('.assistant-toggle').setAttribute('aria-expanded', String(visible));
 }
 const narrowWindow = matchMedia('(max-width: 1100px)');
-if (narrowWindow.matches) showChat(false);
+showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', false));
+$('run-search').addEventListener('input', renderRuns);
 narrowWindow.addEventListener('change', (event) => { if (event.matches) showChat(false); });
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   if (document.body.classList.contains('navigation-open')) {
     document.body.classList.remove('navigation-open');
     const toggle = document.querySelector('.navigation-toggle');
@@ -1184,5 +1361,12 @@ document.addEventListener('keydown', (event) => {
 });
 
 renderPickers();
-render();
-refreshRuns().then(refreshSchedules);
+initWorkspace().then(() => {
+  bindLab();
+  bindExperiments();
+  bindEvaluation();
+  bindWorkspace();
+  setInterval(refreshWorkspace, 30000);
+}).catch(err => {
+  main.innerHTML = `<p class="error" role="alert">Could not load workspace. ${esc(errText(err))}</p>`;
+});
