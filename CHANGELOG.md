@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.15.0
+
+- The project overview connects each completed run to its dataset, evaluation,
+  experiments, Python editor, replay checks and production version.
+- **Reproduce** rebuilds a winner offline in a separate run. Compare fold
+  scores and predictions on the same rows without rescoring the holdout.
+- Export and open portable replay ZIPs in the desktop app or with
+  `mlagent reproduce`. Training data is optional and excluded by default.
+- New runs record file checksums and row fingerprints. The registry checks the
+  saved files before registration and includes replay results in the model card.
+
+## 0.14.0
+
+- **Production** adds a project model registry with versioned predictor
+  snapshots, model cards, approval notes, promotion, archiving and rollback.
+- Serve a production version through a token-protected local FastAPI endpoint
+  and test requests from the desktop. Export a standalone service with a
+  Dockerfile or a compatible numeric pipeline as ONNX.
+- Monitor input and prediction drift, changes in missing values, rejected
+  requests and latency. Compare two versions on the same batch, measure
+  performance on labeled rows and save predictions to CSV.
+
+## 0.13.0
+
+- The project **Code** tab adds a Python editor, Jupyter v4 notebooks with
+  text output, and a POSIX terminal. Project files and Python sessions stay
+  separate when you switch projects.
+- **Open in Python** turns a completed run's winner into an editable script.
+  Compare custom estimators on the same development folds without rescoring
+  the holdout or rewriting the original run.
+- The editor checks for external file changes before saving or running scripts.
+  Scripts, notebooks and shell commands execute with your local permissions.
+- The profiling step now flags exact copies of the target even when the
+  single-feature regression test misses them.
+
 ## 0.12.0
 
 This release brings the workspace, data, evaluation, experiment and agent features

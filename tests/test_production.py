@@ -1,0 +1,160 @@
+"""Offline production workflow checks. Use ASGI directly so tests need no open ports."""
+import json
+import shutil
+import zipfile
+
+import numpy as np
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from mlagent.controller import RunConfig, run
+from mlagent.planner import FakePlanner
+from mlagent.production import Registry
+from mlagent.serving import application
+
+
+@pytest.fixture(scope="module")
+def training(tmp_path_factory):
+    root = tmp_path_factory.mktemp("production")
+    x = np.random.default_rng(8).normal(size=(180, 2))
+    frame = pd.DataFrame(dict(a=x[:, 0], b=x[:, 1], target=(x.sum(axis=1) > 0).astype(int)))
+    path = root / "train.parquet"
+    frame.to_parquet(path)
+    run(frame, RunConfig(target="target", data=str(path), folds=2, max_experiments=1), FakePlanner(), root / "run")
+    return root
+
+
+@pytest.fixture
+def registry(tmp_path, training):
+    r = Registry(tmp_path / "registry")
+    r.register(training / "run", "Example", "First version")
+    return r
+
+
+def test_review_retire_rollback_and_isolation(registry, training, tmp_path):
+    r = registry
+    v = r.versions()[0]
+    with pytest.raises(ValueError, match="Approve"):
+        r.start(v)
+    with pytest.raises(ValueError, match="eligible"):
+        r.transition(v["id"], "promote", "")
+    with pytest.raises(ValueError, match="already"):
+        r.register(training / "run", "example", "")
+    with pytest.raises(ValueError, match="project"):
+        Registry(tmp_path / "other").transition(v["id"], "approve", "")
+    shutil.copytree(training / "run", tmp_path / "second")
+    second = r.register(tmp_path / "second", "Example", "")
+    for key in [v["id"], second]:
+        r.transition(key, "approve", "Reviewed")
+        r.transition(key, "promote", "")
+    assert [v["stage"] for v in r.versions()] == ["production", "approved"]
+    assert r.transition(second, "rollback", "Regression") == v["id"]
+    assert [v["stage"] for v in Registry(r.root).versions()] == ["approved", "production"]
+    r.transition(second, "archive", "")
+    r.transition(second, "restore", "")
+    assert r.versions()[0]["stage"] == "candidate"
+    assert r.versions()[1]["history"][-1]["note"] == "Regression"
+
+
+def test_contract_telemetry_and_drift(registry):
+    r = registry
+    v = r.versions()[0]
+    folder = r.root / v["id"]
+    token = "t" * 32
+    client = TestClient(application(r.runtime(v), token, lambda *a: r.record(folder, *a)))
+    assert client.get("/health").status_code == 200
+    assert client.get("/schema").status_code == 401
+    assert client.post("/predict", json={}).status_code == 401
+    client.headers["Authorization"] = "Bearer " + token
+    assert client.get("/schema").json()["target"] == "target"
+    for rows in ([], [{"a": 1}], [{"a": 2, "b": 1}, {"a": 1}], [{"a": "bad", "b": None}]):
+        assert client.post("/predict", json={"rows": rows}).status_code == 422
+    reply = client.post("/predict", json={"rows": [{"a": 12345, "b": None}] * 60})
+    assert len(reply.json()["results"]) == 60
+    assert reply.json()["warnings"]
+    stats = r.request({"action": "list"})["traffic"]
+    assert stats["requests"] == 5 and stats["errors"] == 4
+    assert stats["alert"] and stats["rows"] == 60
+    assert any(c["name"] is None for c in stats["changes"])
+    assert "12345" not in (folder / "traffic.json").read_text()
+
+
+def test_batch_challenger_and_missing_source(registry, training, tmp_path):
+    r = registry
+    v = r.versions()[0]
+    second = tmp_path / "rerun"
+    shutil.copytree(training / "run", second)
+    record = json.loads((second / "run.json").read_text())
+    record["config"]["data"] = str(tmp_path / "missing.csv")
+    (second / "run.json").write_text(json.dumps(record))
+    other = r.register(second, "Example", "")
+    assert r.versions()[0]["baselineNote"]
+    out = tmp_path / "predicted.csv"
+    opts = dict(action="batch", id=v["id"], input=str(training / "train.parquet"), output=str(out), challenger=other)
+    batch = r.request(opts)["batch"]
+    assert batch["score"]["rows"] == 180
+    assert batch["score"] == batch["challenger"]["score"]
+    assert batch["challenger"]["disagreement"] == 0
+    assert max(c["shift"] for c in batch["changes"]) == 0
+    assert "challenger_prediction" in pd.read_csv(out)
+    with pytest.raises(ValueError, match="Schema changed"):
+        r.request({**opts, "input": str(out)})
+    assert r.request({"action": "list", "id": v["id"]})["batch"] == batch
+
+
+def test_export_and_snapshot_integrity(registry, tmp_path):
+    r = registry
+    v = r.versions()[0]
+    dest = tmp_path / "bundle.zip"
+    opts = dict(action="export", id=v["id"], output=str(dest))
+    with pytest.raises(ValueError, match="Approve"):
+        r.request(opts)
+    r.transition(v["id"], "approve", "")
+    r.request(opts)
+    with zipfile.ZipFile(dest) as archive:
+        assert {"predictor.joblib", "serving.py", "schema.json", "manifest.json", "Dockerfile"} <= set(archive.namelist())
+        assert "run.json" not in archive.namelist()
+        assert "COPY --chown=65534:65534" in archive.read("Dockerfile").decode()
+        assert ".dockerignore" in archive.namelist()
+        assert str(tmp_path) not in archive.read("manifest.json").decode()
+    (r.root / v["id"] / "predictor.joblib").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        r.request(opts)
+    with pytest.raises(ValueError, match="changed"):
+        r.transition(v["id"], "promote", "")
+
+
+def test_regression_categorical_batch_and_optional_exclusions(tmp_path):
+    rng = np.random.default_rng(81)
+    frame = pd.DataFrame({"x": rng.normal(size=180), "category": ["a", "b"] * 90,
+                          "id": np.arange(180), "y": rng.normal(size=180)})
+    dataset = tmp_path / "train.parquet"
+    frame.to_parquet(dataset)
+    run(frame, RunConfig(target="y", data=str(dataset), folds=2, max_experiments=1), FakePlanner(), tmp_path / "run")
+    r = Registry(tmp_path / "registry")
+    key = r.register(tmp_path / "run", "Regression", "")
+    data = r.request(dict(action="list"))
+    assert "id" not in data["sample"]["rows"][0]
+    frame = frame.drop(columns="id")
+    frame.loc[1, "category"] = "new"
+    frame.loc[5, "y"] = None
+    path = tmp_path / "batch.parquet"
+    frame.to_parquet(path)
+    result = r.request(dict(action="batch", id=key, input=str(path)))["batch"]
+    assert result["score"]["metric"] == "MAE" and result["score"]["rows"] == 179
+    assert any("unseen" in warning for warning in result["warnings"])
+    r.transition(key, "approve", "")
+    with pytest.raises(ValueError, match="numeric pipelines"):
+        r.request(dict(action="onnx", id=key, output=str(tmp_path / "model.onnx")))
+
+
+def test_numeric_onnx_export(registry, tmp_path):
+    import onnxruntime as ort
+    r = registry
+    key = r.versions()[0]["id"]
+    r.transition(key, "approve", "")
+    path = tmp_path / "model.onnx"
+    r.request(dict(action="onnx", id=key, output=str(path)))
+    model = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    assert json.loads(model.get_modelmeta().custom_metadata_map["feature_names"]) == ["a", "b"]

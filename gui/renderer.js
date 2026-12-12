@@ -157,7 +157,7 @@ function planDiff(lead, plan) {
 function fromRecord(r, dir) {
   const v = r.validation_protocol || {};
   return {
-    packageBytes:r.package_bytes, queue: r.queue, paused: r.paused, selection: r.selection, parent: r.parent, datasetId: r.dataset_id, hasRecipe: r.hasRecipe, dir, running: false, savedStatus: r.status, data: r.config?.data, target: r.profile.target, profile: r.profile,
+    partitions:r.partitions, replay:r.replay, packageBytes:r.package_bytes, queue: r.queue, paused: r.paused, selection: r.selection, parent: r.parent, datasetId: r.dataset_id, hasRecipe: r.hasRecipe, dir, running: false, savedStatus: r.status, data: r.config?.data, target: r.profile.target, profile: r.profile,
     metric: r.config.metric, planner: r.planner,
     validation: { cv: v.cv, folds: v.folds, holdout_rows: v.holdout_rows ?? 0 },
     limits: { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments, max_tokens: r.planner_tokens ? r.config.max_tokens : 0 },
@@ -334,7 +334,7 @@ function renderRun(run) {
     <div class="actions">${!run.running && projects.length > 1 && run !== state.live ? '<button class="btn" data-action="move-run">Move run</button>' : ''}${!run.running && run.hasRecipe && run.planner !== 'manual' ? '<button class="btn" data-action="fork">Fork run</button>' : ''}${!run.running && !scheduledActive && interrupted
       ? '<button class="btn" data-action="resume">Resume run</button>' : ''}${run.running
       ? `${run.planner === 'manual' && run.profile && !run.finalizing && run.experiments.length + run.queue.workers < run.queue.candidates.length ? `<button class="btn" data-action="xp-pause" ${run.pausing || run.stopping ? 'disabled' : ''}>${run.pausing ? 'Pausing…' : 'Pause queue'}</button>` : ''}<button class="btn" data-action="stop" ${run.stopping || (run.planner==='manual' && run.finalizing) ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>`
-      : run.dir && run.winnerId != null ? `${run.hasRecipe && run.config?.data ? '<button class="btn primary" data-action="experiments">Experiment Studio</button><button class="btn" data-action="lab-run">Plan next experiments</button>' : ''}<button class="btn" data-action="evaluation">Evaluation Studio</button><button class="btn" data-action="report">Open report</button><button class="btn" data-action="reveal">Show files</button>
+      : run.dir && run.winnerId != null ? `${run.hasRecipe && run.config?.data ? '<button class="btn primary" data-action="experiments">Experiment Studio</button><button class="btn" data-action="lab-run">Plan next experiments</button><button class="btn" data-action="code-run">Open in Python</button>' : ''}<button class="btn" data-action="evaluation">Evaluation Studio</button><button class="btn" data-action="prod-run">Register model</button>${run.hasRecipe ? '<button class="btn" data-action="reproduce">Reproduce</button>' : ''}<button class="btn" data-action="report">Open report</button><button class="btn" data-action="reveal">Show files</button>
         <button class="btn" data-action="second-opinion">Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it</button>
         ${run.config?.data ? `<select id="schedule" aria-label="Re-run on a schedule">${[['', 'Do not re-run'], ['daily', 'Re-run daily'], ['weekly', 'Re-run weekly']]
           .map(([v, label]) => `<option value="${v}" ${(schedules[projectKey(run)]?.every ?? '') === v ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}` : ''}
@@ -433,7 +433,8 @@ function renderParent(run) {
   const previous = parent.experiments.find((e) => e.id === parent.winner?.id);
   const sameSplit = ['seed', 'folds', 'holdout', 'group_col', 'time_col', 'metric']
     .every((k) => run.config[k] === parent.config[k]);
-  const comparable = run.datasetId && run.datasetId === parent.dataset_id && sameSplit;
+  const comparable = run.datasetId && run.datasetId === parent.dataset_id && sameSplit &&
+    (!run.partitions || !parent.partitions || run.partitions.validation===parent.partitions.validation);
   return `<section><h2>Compared with parent run ${esc(run.config.parent_run)}</h2>
     ${comparable && current && previous ? renderCompare(current, previous, run.metric)
       : '<p class="note">The data, metric or validation split differs, or a winner is missing. Paired fold comparison is unavailable.</p>'}
@@ -457,7 +458,12 @@ function renderCompare(e, lead, m) {
 }
 
 function holdoutUses(run) {
-  return state.runs.filter(r => r.holdout && r.split === run.split && projectKey(r) === projectKey(run)).length;
+  return state.runs.filter(r=>{
+    if(!r.holdout || r.target!==run.target) return false;
+    if(r.datasetId && run.datasetId && r.datasetId!==run.datasetId) return false;
+    if(r.partitions?.holdout && run.partitions?.holdout) return r.partitions.holdout===run.partitions.holdout;
+    return r.split===run.split && (r.datasetId && run.datasetId || projectKey(r)===projectKey(run));
+  }).length;
 }
 
 function renderVerdict(run) {
@@ -473,13 +479,13 @@ function renderVerdict(run) {
     ? `<div class="quote"><span class="big">${fmt(run.holdout.score)}</span>
         <span>${esc(metricName(m))} on the ${plural(run.holdout.rows, 'row')} the search never saw. ${reuse > 1 ? '' : 'This is the final holdout score.'}</span></div>`
     : `<div class="quote"><span class="big">${fmt(show(w.score, m))}</span>
-        <span>Cross-validated ${esc(metricName(m))}. No rows were held out, so this run has no unbiased score.</span></div>`;
+        <span>Cross-validated ${esc(metricName(m))}. ${run.replay?'Offline replay · '+esc(run.replay.status)+'. The holdout was not scored.':'No rows were held out, so this run has no unbiased score.'}</span></div>`;
 
   return `<section class="verdict" aria-label="Winning model">${quote}<div class="verdict-description">
     <p><code>${esc(w.label)}</code> won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>.</p>
     <p class="note">${esc(run.selection || tie)}</p>
     ${run.packageBytes ? `<p class="note">Packaged predictor · ${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb*1e6 ? ' · exceeds the size goal after refitting' : ''}</p>` : ''}
-    ${reuse > 1 ? `<p class="note">${reuse} runs have matching dataset and split settings. If the data is unchanged, these runs reuse holdout rows. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</div></section>`;
+    ${reuse > 1 ? `<p class="note">${reuse} runs share a holdout partition or matching split settings. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</div></section>`;
 }
 
 function renderKeptOut(prof) {
@@ -597,12 +603,19 @@ function render() {
   document.body.classList.remove('navigation-open');
   document.querySelector('.navigation-toggle').setAttribute('aria-expanded', 'false');
   renderTabs();
+  main.classList.toggle('code-main',state.view==='code');
+  document.querySelector('.code-link').setAttribute('aria-pressed',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
   document.querySelector('.studio-link').setAttribute('aria-pressed', state.view === 'studio');
   document.querySelector('.lab-link').setAttribute('aria-pressed',state.view==='lab');
   $('lab-badge').textContent = labState().saved.pending ? 'Review' : labState().busy ? '…' : '';
-  document.getElementById('page-location').textContent = state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'project' ? 'Overview' : state.view === 'run' ? (state.run?.studio ? 'Experiment Studio' : state.run?.evaluation ? 'Evaluation Studio' : 'Run overview') : state.form.sourceRun ? 'Fork run' : 'New run';
-  main.innerHTML = state.view === 'lab' ? renderLab() : state.view === 'studio' ? renderStudio() : state.view === 'project' ? overview() : state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
+  document.getElementById('page-location').textContent = state.view === 'replay' ? 'Reproduce' : state.view === 'production' ? 'Production' : state.view === 'code' ? 'Code' : state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'project' ? 'Overview' : state.view === 'run' ? (state.run?.studio ? 'Experiment Studio' : state.run?.evaluation ? 'Evaluation Studio' : 'Run overview') : state.form.sourceRun ? 'Fork run' : 'New run';
+  document.querySelector('.production-link').setAttribute('aria-pressed',state.view==='production');
+  $('prod-badge').textContent = desk().production?.data?.live ? 'Live' : '';
+  if (state.view === 'replay') main.innerHTML=renderReplay();
+  else if (state.view === 'production') mountProduction();
+  else if (state.view === 'code') codeTools.mount();
+  else main.innerHTML = state.view === 'lab' ? renderLab() : state.view === 'studio' ? renderStudio() : state.view === 'project' ? overview() : state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
   document.querySelector('.new-run').disabled = !!state.form.busy;
   $('project-picker').disabled = !!state.form.busy;
   document.querySelector('[data-action="create-project"]').disabled = !!state.form.busy;
@@ -987,7 +1000,7 @@ function renderItem(m) {
 }
 
 function chatScope() {
-  const scope = state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'run' ? tableName(state.run) : state.view === 'project' ? 'Project brief and recent runs' : 'New run';
+  const scope = state.view === 'replay' ? 'Reproduce' : state.view === 'production' ? 'Production' : state.view === 'code' ? 'Code' : state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'run' ? tableName(state.run) : state.view === 'project' ? 'Project brief and recent runs' : 'New run';
   return [project.name, scope].join(' · ');
 }
 
@@ -1004,7 +1017,7 @@ function renderChat() {
         <button class="link" data-action="chat-unqueue" data-i="${i}">Remove</button></li>`);
     }
   });
-  const inProject = ['project', 'studio', 'lab'].includes(state.view), inRun = state.view === 'run';
+  const inProject = ['project', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
   $('assistant-title').textContent = inProject ? 'Project assistant' : 'Run assistant';
   const prompts = state.view === 'studio' ? ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'] : inProject ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : inRun ? ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'] : ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'];
   chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'A second pair of eyes'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Choose a target, plan your validation, or talk through your data with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">${inProject ? 'Saved with your project.' : inRun ? 'This conversation is saved with your run.' : 'Your conversation stays with the run you start.'}</p></li>`;
@@ -1064,6 +1077,9 @@ function plannerModelField(f) {
 
 // What the agent is told about the thread with every message: the setup, and the results so far.
 function threadContext() {
+  if (state.view === 'replay') return projectBrief() + '\n' + replayContext();
+  if (state.view === 'production') return projectBrief() + '\nProduction workspace. ' + productionContext();
+  if (state.view === 'code') return projectBrief() + '\nCode workspace. Only discuss code explicitly shared by the user.';
   if (state.view === 'lab') return projectBrief() + '\n' + labContext();
   if (state.view === 'studio') return projectBrief() + '\n' + studioContext();
   return projectBrief() + '\n\n' + (state.view === 'project' ? 'Project overview' : runContext());
@@ -1362,6 +1378,9 @@ document.addEventListener('keydown', (event) => {
 
 renderPickers();
 initWorkspace().then(() => {
+  codeTools.bind();
+  bindProduction();
+  bindReplay();
   bindLab();
   bindExperiments();
   bindEvaluation();

@@ -4,11 +4,24 @@
   "description": "Desktop front end for the mlagent CLI",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
+    "build:code": "esbuild developer-entry.js --bundle --minify --legal-comments=eof --outfile=compiled/code.js",
+    "postinstall": "npm run build:code",
+    "start": "npm run build:code && electron .",
     "app": "sh make-app.sh"
   },
   "devDependencies": {
-    "electron": "45.6.1"
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/highlight": "^1.2.5",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "codemirror": "^6.0.2",
+    "electron": "45.6.1",
+    "esbuild": "^0.28.2"
   },
-  "version": "0.12.0"
+  "version": "0.15.0"
 }

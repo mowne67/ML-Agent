@@ -41,7 +41,7 @@ def environment() -> dict:
         code.update(source.name.encode())
         code.update(source.read_bytes())
     return {'implementation': code.hexdigest(), 'python': platform.python_version(), **{p: version(p) for p in
-            ('scikit-learn', 'pandas', 'numpy', 'mlagent')}}
+            ('scikit-learn', 'pandas', 'numpy', 'scipy', 'joblib', 'pyarrow', 'mlagent')}}
 
 
 @contextmanager

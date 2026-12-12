@@ -99,6 +99,15 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--events", action="store_true",
                    help="stream progress to stdout as JSON lines instead of the summary")
 
+    replay = sub.add_parser("reproduce", help="check a completed run or replay archive and rebuild the winner offline")
+    replay.add_argument("source", help="completed run directory or exported replay ZIP")
+    replay.add_argument("--expect", help="require this previously checked recipe fingerprint")
+    replay.add_argument("--data", help="original table if the recorded data is unavailable")
+    destination = replay.add_mutually_exclusive_group()
+    destination.add_argument("--out", help="rebuild into a new run directory")
+    destination.add_argument("--export", help="save a portable replay ZIP")
+    replay.add_argument("--include-data", action="store_true", help="include the training rows and labels in the ZIP")
+
     resume = sub.add_parser("resume", help="continue an interrupted run using its saved recipe")
     resume.add_argument("run_dir")
     resume.add_argument("--events", action="store_true")
@@ -128,6 +137,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default=None, help="write predictions here instead of stdout")
 
     args = parser.parse_args(argv)
+    if args.command == "reproduce":
+        from .reproduce import reproduce
+        if args.include_data and not args.export:
+            parser.error("--include-data requires --export")
+        import signal
+
+        def stop(signum, frame):
+            raise SystemExit(128 + signum)
+
+        previous = signal.signal(signal.SIGTERM, stop)
+        try:
+            result = reproduce(args.source, data=args.data, out=args.out, export=args.export,
+                               include_data=args.include_data, expect=args.expect)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+        print(json.dumps(result, allow_nan=False))
+        return 0
     if args.command == "experiment-options":
         print(json.dumps(HYPERPARAM_BOUNDS))
         return 0

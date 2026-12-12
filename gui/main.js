@@ -1,5 +1,4 @@
-// Electron main process. Owns the window and the one Python child; the renderer only
-// ever reaches the Python CLI through the handlers below.
+// Electron main process owns the window, training and developer subprocesses.
 const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
 
 nativeTheme.themeSource = 'light';   // renderer restores the saved palette before its first paint
@@ -27,7 +26,7 @@ if (process.platform === 'darwin' && !process.env.TERM) {
 
 // The checkout holding mlagent/ and .venv. `npm start` runs inside it; the packaged app
 // does not, so it asks once and remembers the folder.
-let ROOT, RUNS, PYTHON, projects, studio, evaluation, lab;
+let ROOT, RUNS, PYTHON, projects, studio, evaluation, lab, developer, production, replays;
 ipcMain.handle('evaluate', async (_e, dir, options) => {
   const folder = insideRuns(dir);
   if (fs.lstatSync(folder).isSymbolicLink() || !fs.statSync(folder).isDirectory()
@@ -298,7 +297,7 @@ const shapeOf = (r) => ({
 
 ipcMain.handle('list-runs', () => {
   if (!fs.existsSync(RUNS)) return [];
-  return projects.group(fs.readdirSync(RUNS, { withFileTypes: true })
+  return require('./replay.cjs').attachVersions(RUNS,projects.group(fs.readdirSync(RUNS, { withFileTypes: true })
     .filter((d) => d.isDirectory() && fs.existsSync(path.join(RUNS, d.name, 'run.json')))
     .map((d) => {
       const file = path.join(RUNS, d.name, 'run.json');
@@ -307,6 +306,8 @@ ipcMain.handle('list-runs', () => {
         return {
           dir: d.name, parent: r.config?.parent_run, metric: r.config?.metric, mtime: fs.statSync(file).mtimeMs, target: r.profile?.target,
           status: r.status, paused: r.paused, datasetId: r.dataset_id, data: r.config?.data ?? null, winner: r.winner, holdout: r.holdout ?? null,
+          partitions:r.partitions, replay:r.replay, fingerprint:r.evidence?.spec, folds:r.config?.folds,
+          hasRecipe:fs.existsSync(path.join(RUNS,d.name,'recipe.json')),
           planner: r.planner, split: splitOf(r.config), ...shapeOf(r),
         };
       } catch {
@@ -314,7 +315,7 @@ ipcMain.handle('list-runs', () => {
       }
     })
     .filter(Boolean)
-    .sort((a, b) => b.mtime - a.mtime));
+    .sort((a, b) => b.mtime - a.mtime)));
 });
 
 ipcMain.handle('read-run', (_e, dir) => {
@@ -825,6 +826,33 @@ app.whenReady().then(() => {
       sandbox: true,
     },
   });
+  developer = require('./developer.cjs').developer({root:ROOT,projects,python:PYTHON,runs:RUNS,dialog,shell,
+    send: event => { if (win && !win.isDestroyed()) win.webContents.send('developer-event',event); }});
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',event=>event.preventDefault());
+  win.webContents.on('will-prevent-unload',event=>{
+    const choice=dialog.showMessageBoxSync(win,{type:'warning',buttons:['Keep editing','Discard changes'],
+      defaultId:0,cancelId:0,message:'Discard unsaved code and notebook changes in all projects?'});
+    if(choice===1) event.preventDefault();
+  });
+  win.webContents.on('did-finish-load',()=>developer.close());
+  win.on('closed',()=>developer.close());
+  win.webContents.on('render-process-gone',()=>developer.close());
+  ipcMain.handle('developer',(event,id,options)=>{
+    if (event.senderFrame!==win.webContents.mainFrame) throw Error('Invalid developer request.');
+    return developer.request(id,options);
+  });
+  production = require('./production.cjs').production({root:ROOT, runs:RUNS, python:PYTHON, projects, dialog});
+  ipcMain.handle('production', (event,id,options)=>{
+    if(event.senderFrame!==win.webContents.mainFrame) throw Error('Invalid production request.');
+    return production.request(id,options);
+  });
+  win.webContents.on('render-process-gone',()=>production.close());
+  replays = require('./replay.cjs').replayManager({runs:RUNS,projects,dialog,command:mlagent});
+  ipcMain.handle('reproduce',(event,id,options)=>{
+    if(event.senderFrame!==win.webContents.mainFrame) throw Error('Invalid replay request.');
+    return replays.request(id,options);
+  });
   win.loadFile(path.join(__dirname, 'index.html'));
 });
 
@@ -837,4 +865,5 @@ app.on('before-quit', () => {
   } else if (child) child.kill('SIGINT');
   if (turn) turn.proc.kill('SIGTERM');
 });
+app.on('will-quit',()=>{production?.close();replays?.close();});
 app.on('window-all-closed', () => app.quit());

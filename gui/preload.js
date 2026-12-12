@@ -1,8 +1,12 @@
-// The only surface the page gets. No Node, no filesystem, no shell.
+// A narrow IPC bridge. Developer tools run local code with the user’s permissions.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('mlagent', {
   setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
+  reproduce: (id,options) => ipcRenderer.invoke('reproduce',id,options),
+  production: (id,options) => ipcRenderer.invoke('production',id,options),
+  developer: (id,options) => ipcRenderer.invoke('developer',id,options),
+  onDeveloper: callback => { ipcRenderer.on('developer-event',(_event,data)=>callback(data)); },
   agentLab: (id,options) => ipcRenderer.invoke('agent-lab',id,options),
   experimentOptions: () => ipcRenderer.invoke('experiment-options'),
   experimentStart: (project, dir, queue, budget) => ipcRenderer.invoke('experiment-start', project, dir, queue, budget),
