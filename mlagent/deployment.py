@@ -10,12 +10,17 @@ from . import serving
 
 def bundle(folder, card, dest):
     packages = ["fastapi", "uvicorn", "scikit-learn", "numpy", "scipy", "pandas", "joblib", "threadpoolctl"]
+    family = json.loads((folder / "schema.json").read_text()).get("model")
+    if family in ("xgboost", "lightgbm", "catboost"):
+        packages.append(family)
     requirements = "".join(f"{name}=={version(name)}\n" for name in packages)
     docker = f"""FROM python:{sys.version_info.major}.{sys.version_info.minor}-slim
 WORKDIR /app
 COPY requirements.txt .
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir -r requirements.txt
 COPY --chown=65534:65534 serving.py manifest.json schema.json baseline.json predictor.joblib requirements.lock ./
+COPY mlagent/ ./mlagent/
 USER 65534:65534
 EXPOSE 8000
 CMD ["uvicorn", "serving:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
@@ -49,7 +54,10 @@ standalone service does not report traffic back to the desktop application.
         archive.writestr("manifest.json", json.dumps(public, indent=2))
         archive.writestr("example.json", json.dumps(example(json.loads((folder / "schema.json").read_text())), indent=2))
         archive.writestr("Dockerfile", docker)
-        archive.writestr(".dockerignore", "*\n!Dockerfile\n!requirements.txt\n!serving.py\n!manifest.json\n"
+        archive.writestr("mlagent/__init__.py", "")
+        archive.write(Path(__file__).with_name("models.py"), "mlagent/models.py")
+        archive.write(Path(__file__).with_name("features.py"), "mlagent/features.py")
+        archive.writestr(".dockerignore", "*\n!mlagent/\n!mlagent/**\n!Dockerfile\n!requirements.txt\n!serving.py\n!manifest.json\n"
                          "!schema.json\n!baseline.json\n!predictor.joblib\n!requirements.lock\n")
         archive.writestr("requirements.txt", requirements)
         archive.writestr("README.md", instructions)
@@ -63,6 +71,8 @@ def onnx_model(folder, card, dest):
     from skl2onnx.common.data_types import FloatTensorType
 
     runtime = serving.Runtime(folder, card["hashes"])
+    if runtime.schema.get("features"):
+        raise ValueError("Export feature sets with FastAPI to preserve preprocessing.")
     used = [c for c in runtime.schema["columns"] if c["used"]]
     if not used or any(c["dtype"] != "numeric" for c in used):
         raise ValueError("ONNX export supports numeric pipelines only. Use the FastAPI bundle for this model.")

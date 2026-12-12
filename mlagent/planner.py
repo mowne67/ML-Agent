@@ -17,7 +17,8 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel, Field
 
-Model = Literal["hist_gbdt", "logreg", "ridge", "rf", "linear_svc"]
+Model = Literal["hist_gbdt", "logreg", "ridge", "rf", "linear_svc", "xgboost", "lightgbm", "catboost",
+                "extra_trees", "knn", "voting", "stacking", "blending"]
 
 # (low, high, is_int) per model. The gate rejects anything outside this table,
 # so an out-of-range or hallucinated hyperparameter never reaches sklearn.
@@ -40,6 +41,14 @@ HYPERPARAM_BOUNDS: dict[str, dict[str, tuple[float, float, bool]]] = {
 }
 
 
+for family in ("xgboost", "lightgbm", "catboost"):
+    HYPERPARAM_BOUNDS[family] = {"n_estimators": (10, 500, True), "learning_rate": (.005, .5, False),
+                                 "max_depth": (2, 10, True)}
+HYPERPARAM_BOUNDS["knn"] = {"n_neighbors": (1, 100, True)}
+for family in ("extra_trees", "voting", "stacking", "blending"):
+    HYPERPARAM_BOUNDS[family] = HYPERPARAM_BOUNDS["rf"].copy()
+
+
 class ExperimentPlan(BaseModel):
     """One experiment. Everything the worker needs; nothing it can execute."""
 
@@ -49,6 +58,7 @@ class ExperimentPlan(BaseModel):
     encode_categorical: Literal["onehot", "ordinal"] = "onehot"
     scale: Literal["standard", "none"] = "none"
     drop_columns: list[str] = Field(default_factory=list)
+    balance: Literal["none", "weighted", "oversample", "undersample"] = "none"
     rationale: str = ""
 
     def hash(self) -> str:
@@ -59,7 +69,8 @@ class ExperimentPlan(BaseModel):
 
     def label(self) -> str:
         hp = ",".join(f"{k}={v:g}" for k, v in sorted(self.hyperparams.items()))
-        return f"{self.model}({hp})" if hp else self.model
+        label = f"{self.model}({hp})" if hp else self.model
+        return label if self.balance == "none" else f"{label} · {self.balance}"
 
 
 def baseline_plan(prof: dict) -> ExperimentPlan:
@@ -108,7 +119,11 @@ def _sequence(prof: dict) -> list[ExperimentPlan]:
                        drop_columns=drop, rationale="Shallower trees, faster learning rate."),
         ExperimentPlan(model="linear_svc", hyperparams={"C": 0.5}, scale="standard", drop_columns=drop,
                        rationale="Large-margin linear baseline."),
-    ]
+    ] + [ExperimentPlan(model=name, drop_columns=drop, scale="standard" if name in
+                         ("knn", "stacking", "blending", "voting") else "none",
+                         rationale=f"Compare {name} on the same validation rows.")
+         for name in ("xgboost", "lightgbm", "catboost", "extra_trees", "knn", "voting", "stacking", "blending")
+         if name not in ("stacking", "blending") or not prof.get("structured_split")]
 
 
 # --------------------------------------------------------------------- llm planner
@@ -117,7 +132,7 @@ def _sequence(prof: dict) -> list[ExperimentPlan]:
 # wire as name/value pairs and are folded into a dict on arrival.
 HyperparamName = Literal[
     "C", "alpha", "l2_regularization", "learning_rate",
-    "max_depth", "max_iter", "min_samples_leaf", "n_estimators",
+    "max_depth", "max_iter", "min_samples_leaf", "n_estimators", "n_neighbors",
 ]
 assert set(get_args(HyperparamName)) == {k for b in HYPERPARAM_BOUNDS.values() for k in b}, \
     "HyperparamName is out of sync with HYPERPARAM_BOUNDS"
@@ -507,6 +522,7 @@ def context(prof: dict, history: list[dict]) -> dict:
         "class_balance": prof.get("class_balance"),
         "target_stats": prof.get("target_stats"),
         "must_drop": excluded,
+        "fixed_features": prof.get("features"),
         "results_so_far": scored,
         "best_score": max((e["score"] for e in scored), default=None),
         "rejected_proposals": [

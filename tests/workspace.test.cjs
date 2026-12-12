@@ -62,3 +62,18 @@ test('an unreadable index is never silently overwritten', t => {
   assert.throws(() => store.save(brief));
   assert.equal(fs.readFileSync(index, 'utf8'), '{"version":2}');
 });
+
+test('feature versions branch without changing saved inputs or crossing projects', t => {
+  const root = fixture(t);
+  const store = workspace(root);
+  const p = store.save(brief);
+  const recipe = { name: 'Dates', steps: [{ name: 'year', op: 'year', column: 'date' }] };
+  const first = store.saveFeatures(p.id, recipe, null);
+  recipe.steps[0].op = 'month';
+  store.saveFeatures(p.id, recipe, first.id);
+  const sets = workspace(root).project(p.id).featureSets;
+  assert.equal(sets[0].recipe.steps[0].op, 'year');
+  assert.equal(sets[1].parent, first.id);
+  assert.equal(sets[1].version, 2);
+  assert.throws(() => store.saveFeatures('local', recipe, first.id), /Unknown parent/);
+});

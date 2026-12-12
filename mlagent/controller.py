@@ -15,9 +15,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import policy, tools, reproduce
+from . import policy, tools, reproduce, features
 from .persistence import dataset_id, environment, run_lease, write_json
 from .experiments import ManualPlanner
+from .search import OptunaPlanner, Pruned
 from .planner import ExperimentPlan, baseline_plan
 
 MAX_CONSECUTIVE_REJECTIONS = 3
@@ -39,6 +40,7 @@ class RunConfig:
     allow: tuple[str, ...] = ()        # columns the user explicitly permits despite the gate
     data: str | None = None            # where the rows came from; recorded, never read
     parent_run: str | None = None
+    features: dict | None = None
 
 
 @dataclass
@@ -79,6 +81,7 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
     if groups is not None and df[cfg.group_col].nunique() < cfg.folds:
         raise ValueError(f"group column {cfg.group_col!r} has {df[cfg.group_col].nunique()} groups "
                          f"outside the holdout; need at least {cfg.folds} for {cfg.folds}-fold CV")
+    raw_dev, raw_hold = df, hold
     full = pd.concat([df, hold]).drop(columns=split_cols) if hold is not None else df.drop(columns=split_cols)
     df = df.drop(columns=split_cols)
     hold = None if hold is None else hold.drop(columns=split_cols)
@@ -86,11 +89,21 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
     # 1. Understand
     prof = tools.profile(df, cfg.target, seed=cfg.seed, groups=groups, ordered=ordered)
     # the planner is told what it is being judged on
+    prof["structured_split"] = bool(split_cols)
     prof["metric"] = cfg.metric or tools.default_metric(prof["task"], df[cfg.target])
     # A flagged column the user has looked at and allowed is a feature from here on.
     # The baseline, the offline planner and the LLM's must_drop list all read `excluded`.
     prof["allowed"] = sorted(set(cfg.allow) & set(prof["excluded"]))
     prof["excluded"] = [c for c in prof["excluded"] if c not in prof["allowed"]]
+    if cfg.features:
+        features.validate(cfg.features, prof, cfg.time_col)
+        prof["features"] = cfg.features
+        # A history clock is passed to the transformer, never to the estimator.
+        if any(s["op"] in features.HISTORY for s in cfg.features["steps"]):
+            prof["clock"] = cfg.time_col
+            df, hold = raw_dev, raw_hold
+            full = pd.concat([df, hold]) if hold is not None else df
+            split_cols = []
     return df, hold, full, prof, groups, ordered, split_cols
 
 
@@ -145,6 +158,9 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
         planner.calls = saved.get("planner_calls", [])
         budget.tokens = planner.tokens
     experiments: list[dict] = saved.get("experiments", [])
+    sweep = isinstance(planner, OptunaPlanner)
+    if sweep:
+        planner.start(cfg.seed, prof, experiments)
     best = float("-inf")
     since_improvement = 0
     rejections_in_a_row = 0
@@ -239,7 +255,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
 
         emit({"event": "status", "text": f"Cross-validating {record['label']}"})
         if pool is not None:
-            if plan.model == "rf":
+            if plan.model == "rf" and plan.balance == "none":
                 pipe.set_params(model__n_jobs=1)
             return pool.submit(measure, pipe, record)
         return measure(pipe, record)
@@ -248,10 +264,13 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
         try:
             record |= tools.evaluate(pipe, X, y, prof["task"], metric, seed=cfg.seed, folds=cfg.folds,
                                      groups=groups, ordered=ordered,
+                                     prune=planner.check if sweep and record["stage"] == "iterate" else None,
                                      predictions=out_dir / f"oof-{record['id']}.parquet")
             if manual:
                 record["meets_goals"] = planner.meets(record)
             record["status"] = "ok"
+        except Pruned as exc:
+            record.update(status="pruned", fold_scores=exc.scores, error=str(exc))
         except Exception as exc:  # a candidate that blows up is evidence, not a crash
             record |= {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         return record
@@ -311,7 +330,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
             if reason:
                 stop_reason = reason
                 break
-            if since_improvement >= cfg.patience:
+            if not sweep and since_improvement >= cfg.patience:
                 stop_reason = "no_improvement"
                 break
 
@@ -331,6 +350,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                 break
 
             record = attempt(plan, "iterate")
+            if sweep:
+                planner.finish(record)
             if record["status"] != "rejected":
                 budget.experiments += 1
             if record["status"] == "rejected":
@@ -394,6 +415,19 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     # The holdout has done its one job; the packaged model learns from every row.
     fitted = tools.train(pipe, full.drop(columns=[cfg.target]), full[cfg.target])
     schema = tools.make_schema(full, prof, metric)
+    schema["model"] = winning_plan.model
+    if cfg.features:
+        schema["features"] = cfg.features
+        run_record["selected_features"] = list(map(str, fitted[:-1].get_feature_names_out()))
+        if "clock" in prof:
+            name = prof["clock"]
+            s = full[name]
+            clock = dict(name=name, used=True, nullable=False, dtype="categorical", categories=None)
+            if pd.api.types.is_numeric_dtype(s):
+                clock.update(dtype="numeric", min=float(s.min()), max=float(s.max()))
+            else:
+                clock["example"] = str(s.iloc[-1])
+            schema["columns"].append(clock)
     schema["split_columns"] = split_cols      # accepted but ignored at predict time
     run_record["artifacts"] = tools.package(fitted, schema, run_record, leaderboard, out_dir)
     run_record["package_bytes"] = (out_dir / "predictor.joblib").stat().st_size
@@ -545,6 +579,9 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
               f"- Only {len(leaderboard)} candidate(s) produced a valid score out of "
               f"{len(run_record['experiments'])} attempted.",
               ]
+    pruned = [e for e in run_record["experiments"] if e["status"] == "pruned"]
+    if pruned:
+        lines.append(f"- Optuna pruned {len(pruned)} trial(s). Partial scores are excluded from ranking.")
     if rejected:
         lines.append(f"- {len(rejected)} plan(s) rejected by the policy gate: "
                      + "; ".join(r["rejection_reasons"][0] for r in rejected))

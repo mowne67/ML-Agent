@@ -58,6 +58,27 @@ ipcMain.handle('studio-pick', async () => {
   return result.canceled ? null : result.filePaths[0];
 });
 const studioFolder = id => path.join(RUNS, '.workspace', 'datasets', id);
+const analysisRoot = id => path.join(RUNS,'.workspace','analyses',projects.project(id).id);
+function savedAnalyses(id) {
+  const root=analysisRoot(id);
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root).filter(key=>/^[a-f0-9-]{36}$/.test(key)).flatMap(key=>{
+    const file=path.join(root,key,'analysis.json');
+    try {
+      return [{...JSON.parse(fs.readFileSync(file,'utf8')), id:key, created:fs.statSync(file).mtimeMs}];
+    } catch { return []; }
+  }).sort((a,b)=>b.created-a.created);
+}
+ipcMain.handle('analysis-files',(_e,project,id)=>{
+  if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid result');
+  shell.showItemInFolder(path.join(analysisRoot(project),id,'analysis.json'));
+});
+ipcMain.handle('analyze',async (_e,project,data,task,options)=>{
+  if (!['forecast','cluster'].includes(task)) throw new Error('Unknown task');
+  const id=randomUUID(), out=path.join(analysisRoot(project),id);
+  const result=await collectJson(['analyze',task,'--options='+JSON.stringify(options),'--out='+out,'--',str(data,'data')]);
+  return {...result,id,created:Date.now()};
+});
 ipcMain.handle('workspace', () => {
   const list = projects.read().projects;
   const datasets = {};
@@ -75,8 +96,10 @@ ipcMain.handle('workspace', () => {
     try { return [p.id,lab.read(p.id)]; }
     catch { return [p.id,{memory:{},history:[],pending:null,loadError:true}]; }
   }));
+  for (const p of list) p.analyses=savedAnalyses(p.id);
   return { projects: list, root: RUNS, datasets, agents };
 });
+ipcMain.handle('save-features', (_e, id, recipe, parent) => projects.saveFeatures(id, recipe, parent));
 ipcMain.handle('save-project', (_e, fields) => projects.save(fields));
 ipcMain.handle('move-run', (_e, dir, id) => {
   if (!fs.existsSync(path.join(insideRuns(dir), 'run.json'))) throw new Error('Run not found');
@@ -105,7 +128,7 @@ function findRoot() {
     dialog.showMessageBoxSync({ type: 'warning', message: `${dir} has no mlagent/cli.py. Choose the ML-Agent checkout.` });
   }
 }
-const PLANNERS = new Set(['fake', 'claude', 'codex', 'opencode', 'llm']);
+const PLANNERS = new Set(['optuna', 'fake', 'claude', 'codex', 'opencode', 'llm']);
 
 let win = null;
 let child = null, activeDir = null, manualRun = false;
@@ -169,6 +192,7 @@ function splitFlags(o) {
   const flags = [`--holdout=${num(o.holdout, 'holdout', 0, 0.5)}`];
   flags.push(`--group-col=${o.groupCol ? str(o.groupCol, 'group column') : ''}`);
   flags.push(`--time-col=${o.timeCol ? str(o.timeCol, 'time column') : ''}`);
+  if (o.features !== undefined) flags.push('--features=' + JSON.stringify(o.features));
   if (o.seed != null) flags.push(`--seed=${num(o.seed, 'seed', 0, 4294967295)}`);
   if (o.folds != null) flags.push(`--folds=${num(o.folds, 'folds', 2, 100)}`);
   return flags;
@@ -213,7 +237,7 @@ ipcMain.handle('kaggle-tables', (_e, ref) => collectJson(['kaggle', 'tables', '-
 ipcMain.handle('columns', (_e, data) => collectJson(['profile', '--', str(data, 'data')]));
 
 ipcMain.handle('review', (_e, o) =>
-  collectJson(['profile', `--target=${str(o.target, 'target')}`, ...splitFlags(o), '--', str(o.data, 'data')]));
+  collectJson(['profile', '--allowed=' + JSON.stringify(o.allowed || []), `--target=${str(o.target, 'target')}`, ...splitFlags(o), '--', str(o.data, 'data')]));
 
 ipcMain.handle('start-run', (_e, o) => {
   if (child) throw new Error('a run is already in progress');
@@ -225,6 +249,7 @@ ipcMain.handle('start-run', (_e, o) => {
     ...(o.sourceRun ? [`--recipe=${path.join(insideRuns(o.sourceRun), 'recipe.json')}`, `--parent-run=${o.sourceRun}`] : []), `--out=${path.join(RUNS, name)}`,
     `--target=${str(o.target, 'target')}`, ...splitFlags(o),
     `--planner=${o.planner}`,
+    ...(o.metric ? [`--metric=${str(o.metric, "metric")}`] : []),
     ...(o.model && o.planner !== 'fake' ? [`--model=${model(o.model)}`] : []),
     `--budget=${num(o.budget, 'time budget', 10, 86400)}`,
     `--max-experiments=${num(o.maxExperiments, 'experiment limit', 1, 200)}`,

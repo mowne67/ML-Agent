@@ -20,6 +20,11 @@ def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list
     dropped = set(plan.drop_columns)
     allowed = set(allow)
 
+    from .features import derived_only, sources
+    steps = (prof.get("features") or {}).get("steps", [])
+    for step in steps:
+        if dropped.intersection(sources(step)):
+            reasons.append(f"Keep the source columns for {step['name']}.")
     unknown = sorted(dropped - set(cols))
     if unknown:
         reasons.append(f"drop_columns names columns not in the profiled schema: {unknown}")
@@ -44,13 +49,21 @@ def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list
     if plan.model == "logreg" and prof["task"] != "classification":
         reasons.append("logreg requires a classification task")
 
+    if plan.balance != "none":
+        if prof["task"] != "classification":
+            reasons.append("Class balancing requires classification.")
+        if plan.model in ("stacking", "blending") or (plan.model == "knn" and plan.balance == "weighted"):
+            reasons.append("This estimator does not support the selected class balancing method.")
+    if plan.model in ("stacking", "blending") and prof.get("structured_split"):
+        reasons.append("Stacking and blending require random row splits for their inner validation.")
     reasons += _check_hyperparams(plan)
 
     if plan.encode_categorical == "onehot":
+        hidden = derived_only(steps)
         wide = sorted(
             c for c, info in cols.items()
             if info["dtype"] == "categorical"
-            and c not in dropped
+            and c not in dropped and c not in hidden
             and info["n_unique"] > MAX_ONEHOT_CARDINALITY
         )
         if wide:

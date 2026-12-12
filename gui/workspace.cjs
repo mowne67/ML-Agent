@@ -46,6 +46,19 @@ function workspace(root) {
     write(data);
     return p;
   }
+  function saveFeatures(id, recipe, parent) {
+    const data = read();
+    const p = project(id, data);
+    const sets = p.featureSets ??= [];
+    if (!recipe || typeof recipe.name !== 'string' || !recipe.name.trim() || recipe.name.length > 80 ||
+        !Array.isArray(recipe.steps) || recipe.steps.length > 32 || JSON.stringify(recipe).length > 24000)
+      throw new Error('Invalid feature set');
+    if (parent && !sets.some(s => s.id === parent)) throw new Error('Unknown parent set');
+    const entry = { id: randomUUID(), recipe, parent, version: sets.length + 1 };
+    sets.push(entry);
+    write(data);
+    return entry;
+  }
   function assign(dir, id) {
     const data = read();
     project(id, data);
@@ -80,7 +93,7 @@ function workspace(root) {
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, id + (key.startsWith('draft:') ? '.draft.json' : '.chat.json'));
   }
-  return { read, project, save, assign, group, chatFile };
+  return { read, project, save, saveFeatures, assign, group, chatFile };
 }
 
 module.exports = { workspace };

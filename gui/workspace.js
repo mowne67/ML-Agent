@@ -25,7 +25,7 @@ async function initWorkspace() {
   const saved = remembered(sessionKey, {});
   for (const p of projects) {
     const s = saved.sessions?.[p.id];
-    const valid = new Set(['new', 'studio', 'lab', 'code', 'production', 'replay', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
+    const valid = new Set(['new', 'features', 'studio', 'lab', 'code', 'production', 'replay', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
     const tabs = ['project', ...(s?.tabs || []).filter(k => valid.has(k))];
     desks.set(p.id, { tabs, active: tabs.includes(s?.active) ? s.active : 'project', form: newForm(), views: new Map(),
       lab: newLab(workspace.agents[p.id]), studio: newStudio(workspace.datasets?.[p.id] || []) });
@@ -100,7 +100,7 @@ function renderTabs() {
   $('project-name').textContent = project.name;
   $('tabs').innerHTML = desk().tabs.map(k => {
     const r = k.startsWith('run:') && (projectLive()?.dir === k.slice(4) ? state.live : projectRuns().find(r => r.dir === k.slice(4)));
-    const label = k === 'replay' ? 'Reproduce' : k === 'production' ? 'Production' : k === 'code' ? 'Code' : k === 'lab' ? 'Agent Lab' : k === 'studio' ? 'Data Studio' : k === 'project' ? 'Overview' : k === 'new' ? (state.form.sourceRun ? 'Fork run' : 'New run')
+    const label = k === 'features' ? 'Features' : k === 'replay' ? 'Reproduce' : k === 'production' ? 'Production' : k === 'code' ? 'Code' : k === 'lab' ? 'Agent Lab' : k === 'studio' ? 'Data Studio' : k === 'project' ? 'Overview' : k === 'new' ? (state.form.sourceRun ? 'Fork run' : 'New run')
       : r ? `${r.running ? 'Training' : r.winner ? modelName(r.winner.model) : tableName(r)} · ${r.mtime ? whenShort(r.mtime) : r.target}` : k.slice(4);
     const title = r ? `${tableName(r)} · ${r.target} · ${r.dir}` : label;
     return `<div class="tab" ${k === currentTab() ? 'aria-current="page"' : ''}>
@@ -131,6 +131,7 @@ function overview() {
     ${live ? '<button class="btn" data-action="open-live">Open ' + (live.running ? 'running' : 'failed') + ' experiment</button>' : ''}
     ${latest.length ? `<h2>Saved datasets</h2><div class="overview-data">${latest.slice(0, 5).map(m =>
       `<button class="btn" data-action="studio-version" data-id="${esc(m.id)}">${icon('table')}${esc(studioName(m))}</button>`).join('')}</div>` : ''}
+    ${analysisHistory()}
     <h2>Recent runs</h2>
     ${rows.slice(0, 12).map(r => `<button class="recent" data-action="open-run" data-dir="${esc(r.dir)}">
       <span>${esc(tableName(r))}<small>${esc(r.target)}</small></span>
@@ -217,6 +218,8 @@ function bindWorkspace() {
   });
   bindPalette();
   bindStudio();
+  bindAnalysis();
+  bindFeatures();
 }
 
 let matches = [], selected = 0;
@@ -230,6 +233,7 @@ function searchCommands() {
   const entries = [];
   const add = (label, action, detail = 'Command') => entries.push({ label, action, detail });
   add('New run', actions.new);
+  add('Feature Engineering Studio', actions.features);
   add('Data Studio · Explore datasets and SQL', actions.studio);
   add('Code · Python scripts, notebooks and terminal', actions.code);
   add('Reproduce · Verify or rebuild the winning model', () => actions.reproduce());

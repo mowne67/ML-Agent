@@ -1,7 +1,7 @@
 # MLAgent
 
-MLAgent profiles a tabular dataset, tests a small set of scikit-learn pipelines,
-and packages the best cross-validated predictor. An LLM may propose experiments,
+MLAgent trains tabular predictors, forecasts time series and clusters unlabeled data.
+For classification and regression it packages the best cross-validated predictor. An LLM may propose experiments,
 but deterministic code validates each plan, runs evaluation, and selects the winner.
 
 ## Install
@@ -11,6 +11,9 @@ Python 3.10 or newer is required.
 ```bash
 uv sync
 ```
+
+On macOS, the native boosting libraries may also need OpenMP. If loading
+`libomp.dylib` fails, install it with `brew install libomp`.
 
 ## Run
 
@@ -87,6 +90,94 @@ Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.
 Use the sun/moon button in the toolbar to switch between dark and light mode; the app
 remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
 the assistant starts closed so the dataset and experiment results have room.
+
+### Models, forecasting and clustering (0.17)
+
+In **New run**, load a dataset and choose a task.
+
+**Classification and regression** use the original split and holdout workflow.
+Select a metric after checking the data. For uneven class sizes, consider
+balanced accuracy or macro F1. Open **Experiment Studio** on a completed run
+to compare XGBoost, LightGBM, CatBoost, Extra Trees, nearest neighbors and
+three ensembles alongside the original five families.
+
+- Voting averages class probabilities or regression predictions from a linear
+  model and Extra Trees. Stacking trains a final estimator on three-fold
+  predictions. Blending fits the base models on 75% of each training fold
+  and the final estimator on the remaining 25%. Both use shared preprocessing
+  fitted on the outer training fold and require random splits.
+- Classification candidates can use inverse-frequency weights or seeded
+  random over/undersampling within training folds. KNN supports resampling
+  only. Stacking and blending do not offer balancing. Oversampling is capped
+  at ten times the original number of training rows.
+- Choose **Optuna** as planner for offline Bayesian search over five tree
+  families, depth, rounds, learning rate where applicable and class weights.
+  The baseline counts toward the budget. After three completed trials, a
+  median pruner can stop weak candidates between folds. Only complete scores
+  rank. This planner uses the time and experiment limits instead of patience.
+  Replay rebuilds the winning plan without rerunning search.
+
+**Time-series forecast** takes one numeric series and a unique, regular time
+axis. Set a horizon, 2–10 expanding-window backtests and an optional period
+in observations. A weekly cycle on daily data uses 7. Leave two full cycles
+and at least six observations before the first backtest. Review seasonal
+means from that initial window and compare last-value, damped-trend, seasonal
+naive and additive Holt-Winters forecasts by mean absolute error. The best
+model is refitted on the complete history. Backtests are used for selection
+and do not provide an independent test score.
+
+**Clustering** accepts selected numeric and categorical inputs. Exclude labels
+and identifiers. Numeric columns use median imputation and standardization.
+Categories use mode imputation and one-hot encoding. Choose K-means or a
+diagonal Gaussian mixture. Set a count of 2–30 or use 0 to search 2–8 by
+silhouette on up to 3,000 fitted rows. Cluster numbers are arbitrary. Profiles
+show original numeric means and categorical modes. Assignment rows start at 1.
+
+Project overview retains these analyses separately from supervised runs.
+**Show files in Finder** opens the result folder. Forecasts include future
+values, individual backtests and optional seasonal means. Clustering includes
+row assignments, profiles and a fitted predictor for new inputs. Both save
+settings and dataset fingerprints. Use a fresh output directory for each run.
+
+```bash
+uv run mlagent run demo:wine --target target --planner optuna --max-experiments 12
+uv run mlagent analyze forecast sales.csv --options '{"time":"date","target":"sales","period":7,"horizon":7,"folds":3}' --out results/sales
+uv run mlagent analyze cluster demo:wine --options '{"columns":["alcohol","ash"],"algorithm":"kmeans","k":0}' --out results/groups
+uv run mlagent predict results/groups demo:wine
+```
+
+### Feature Engineering Studio (0.16)
+
+1. In **New run**, choose your data and target, set the split and check the
+   data. Open **Features**. The target, split keys and excluded inputs cannot
+   be used as ordinary feature sources. Review flagged inputs in setup first.
+2. Name your set and add up to 32 transformations. Choose numeric interactions,
+   quantile bins, value frequency, missing indicators, dates, text counts,
+   lag or rolling mean. Each step reads original columns. To avoid encoding
+   raw text or dates, tick the option to use the first input only for
+   calculations. Prediction still requires that input.
+3. **Preview fold 1** shows up to ten validation rows before selection.
+   Optional top-K selection ranks encoded columns by univariate F scores
+   inside each training fold. Leave it blank to keep all columns.
+4. **Save and use in run** creates a project version. Load a saved version
+   and edit it to branch. Run details show the fitted selection and let you
+   compare raw input permutation importance between winners on matching
+   validation partitions. Correlated inputs can mask each other's importance.
+
+Python expressions accept `x`, numeric constants, arithmetic (+, -, *, /),
+`abs`, `sqrt` and `log1p`. For example, use `sqrt(x * x + 1)`. The interpreter
+cannot run imports or arbitrary Python. Nonfinite results become missing.
+Date parts use UTC. Lag and rolling mean use the last N observations across
+the entire training table strictly before each timestamp. They require a time
+split. The fitted predictor stores timestamped history and requires the clock
+at prediction time. New prediction batches do not update that history.
+Treat exported models containing history as sensitive.
+
+Recipes travel with runs, forks, replay and standalone Python exports.
+ONNX export is unavailable for these sets. Data Studio changes made before
+training remain part of the input snapshot. For CLI runs and profiles, pass
+a JSON argument such as
+`--features='{"name":"Totals","steps":[{"op":"product","column":"price","other":"quantity","name":"total"}],"keep":10}'`.
 
 ### Reproduce a model (0.15)
 

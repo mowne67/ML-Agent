@@ -1,6 +1,6 @@
 [project]
 name = "mlagent"
-version = "0.15.0"
+version = "0.17.0"
 description = "Agentic AutoML: the planner proposes, deterministic code decides."
 requires-python = ">=3.10"
 dependencies = [
@@ -17,6 +17,11 @@ dependencies = [
     "uvicorn>=0.34",
     "skl2onnx>=1.19",
     "onnxruntime>=1.21",
+    "xgboost>=2",
+    "lightgbm>=4",
+    "catboost>=1.2.8",
+    "optuna>=4",
+    "statsmodels>=0.14",
 ]
 
 [dependency-groups]
