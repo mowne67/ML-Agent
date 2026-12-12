@@ -1,0 +1,24 @@
+.xp header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.xp header h2 { margin:0; }
+.xp-layout { display:grid; grid-template-columns:minmax(175px,26%) minmax(0,1fr); gap:24px; padding-block:20px; border-block:1px solid var(--rule); }
+.xp-list { max-height:630px; overflow:auto; padding-right:12px; border-right:1px solid var(--rule); }
+.xp .btn { font-size:12px; }
+.xp-entry { display:grid; gap:5px; width:100%; text-align:left; cursor:pointer; color:var(--fg); background:transparent; padding:12px; margin:8px 0; border:1px solid var(--rule); border-radius:9px; overflow-wrap:anywhere; }
+.xp-entry:hover { background:var(--surface-hover); }
+.xp-entry[aria-pressed=true] { border-color:var(--signal); background:var(--band); }
+.xp small, .xp-progress small { display:block; color:var(--dim); font:12px var(--sans); white-space:normal; }
+.xp-entry small:first-child { color:var(--signal); }
+.xp-fields { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); margin:15px 0; }
+.xp label { min-width:0; display:grid; gap:6px; color:var(--dim); font-size:12px; }
+.xp input:not([type=checkbox]), .xp select, .xp textarea { font:13px var(--sans); color:var(--fg); background:var(--surface); padding:9px; border:1px solid var(--rule); border-radius:7px; min-width:0; width:100%; }
+.xp #xp-search { max-width:260px; }
+.xp textarea { resize:vertical; }
+.xp h3 { margin:18px 0 10px; font-size:14px; }
+.xp details, .xp-progress { margin:18px 0; color:var(--dim); font-size:13px; }
+.xp summary, .xp-progress summary { color:var(--signal); cursor:pointer; }
+.xp-progress div { padding:10px; border-bottom:1px solid var(--rule); overflow-wrap:anywhere; }
+.xp-columns { display:flex; gap:12px; flex-wrap:wrap; max-height:180px; overflow:auto; }
+.xp-columns label { display:flex; align-items:center; overflow-wrap:anywhere; }
+.xp table td:first-child { max-width:290px; white-space:normal; overflow-wrap:anywhere; }
+.xp .ev-controls { margin-bottom:32px; }
+@container (max-width:640px) { .xp-layout { grid-template-columns:1fr; } .xp-list { max-height:210px; border:0; } }

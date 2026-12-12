@@ -21,6 +21,8 @@ from pathlib import Path
 import pandas as pd
 
 from . import kaggle_data, tools
+from .experiments import ManualPlanner
+from .planner import HYPERPARAM_BOUNDS
 from .controller import RunConfig, prepare, run
 from .planner import (
     ClaudePlanner, CodexPlanner, DEFAULT_EFFORT, DEFAULT_MODEL, FakePlanner, LLMPlanner, OpenCodePlanner,
@@ -63,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mlagent", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("experiment-options", help="describe available hyperparameters")
     r = sub.add_parser("run", help="profile, search and package a predictor")
     r.add_argument("data", nargs="?", help="path to CSV/Parquet, kaggle:owner/dataset[/file], or demo:<sklearn dataset>")
     r.add_argument("--target")
@@ -76,7 +79,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--holdout", type=float, default=0.2,
                    help="fraction of rows the search never sees, scored once at the end (0 disables)")
-    r.add_argument("--planner", choices=("llm", "codex", "claude", "opencode", "fake"), default="llm",
+    r.add_argument("--manual-stdin", action="store_true", help="read an experiment queue as JSON from stdin")
+    r.add_argument("--planner", choices=("manual", "llm", "codex", "claude", "opencode", "fake"), default="llm",
                    help="use the OpenAI API, a logged-in agent CLI, or the offline sequence")
     r.add_argument("--model", default=None,
                    help=f"planner model id (API default {DEFAULT_MODEL}; codex uses its CLI default; "
@@ -124,6 +128,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default=None, help="write predictions here instead of stdout")
 
     args = parser.parse_args(argv)
+    if args.command == "experiment-options":
+        print(json.dumps(HYPERPARAM_BOUNDS))
+        return 0
     if args.command == "run":
         if args.recipe:
             recipe = json.loads(Path(args.recipe).read_text())
@@ -132,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
             defaults = dict(recipe["config"])
             defaults["budget"] = defaults.pop("budget_s")
             settings = recipe["planner"]
-            defaults.update(planner="llm" if settings["kind"] == "openai" else settings["kind"],
+            defaults.update(queue=settings.get("queue"), planner="llm" if settings["kind"] == "openai" else settings["kind"],
                             model=settings["model"], reasoning=settings["reasoning"])
             passed = sys.argv[1:] if argv is None else argv
             provider = "llm" if settings["kind"] == "openai" else settings["kind"]
@@ -142,6 +149,11 @@ def main(argv: list[str] | None = None) -> int:
             defaults.pop("parent_run", None)
             r.set_defaults(**defaults)
             args = parser.parse_args(argv)
+        if args.manual_stdin:
+            if not args.recipe or args.planner != "manual":
+                parser.error("manual input requires a parent recipe and manual planner")
+            args.queue = json.load(sys.stdin)
+            args.expected_dataset = recipe["dataset_id"]
         if not args.data or not args.target:
             parser.error("run requires a data source and --target, or --recipe")
     load_env()
@@ -155,6 +167,8 @@ def _kaggle(args) -> int:
 
 
 def make_planner(args):
+    if args.planner == "manual":
+        return ManualPlanner.model_validate(getattr(args, "queue", None))
     if args.planner == "fake":
         return FakePlanner()
     if args.planner == "codex":
@@ -204,7 +218,7 @@ def _resume(args) -> int:
     settings = recipe["planner"]
     planner = make_planner(argparse.Namespace(
         planner="llm" if settings["kind"] == "openai" else settings["kind"],
-        model=settings["model"], reasoning=settings["reasoning"]))
+        model=settings["model"], reasoning=settings["reasoning"], queue=settings.get("queue")))
     return _execute(load_frame(cfg.data), cfg, planner, out_dir, args.events, resume=True)
 
 
@@ -212,6 +226,12 @@ def _run(args) -> int:
     if not args.data.startswith(("demo:", "kaggle:")):
         args.data = str(Path(args.data).resolve())
     df = load_frame(args.data)
+    if getattr(args, "expected_dataset", None):
+        from .persistence import dataset_id
+        if dataset_id(df) != args.expected_dataset:
+            raise ValueError("The dataset changed. Restore the parent data before branching.")
+    if args.planner == "manual":
+        args.max_experiments = len(ManualPlanner.model_validate(args.queue).candidates)
     out_dir = Path(args.out or Path("runs") / datetime.now().strftime("%Y%m%dT%H%M%S"))
     cfg = RunConfig(
         target=args.target, parent_run=args.parent_run, metric=args.metric, budget_s=args.budget,
@@ -232,6 +252,9 @@ def _execute(df, cfg, planner, out_dir, events, *, resume=False):
         return 0
     record = run(df, cfg, planner, out_dir, resume=resume)
 
+    if record.get("paused"):
+        print("Queue paused. Resume with mlagent resume", out_dir)
+        return 0
     winner = record["winner"]
     print(f"\ntask={record['profile']['task']} metric={winner['metric']} "
           f"planner={record['planner']}")

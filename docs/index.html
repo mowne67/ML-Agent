@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLAgent: find the best model for your table</title>
+<meta name="description" content="A free desktop app and CLI for tabular data. An LLM proposes scikit-learn pipelines, ordinary code checks, cross-validates and picks the winner, and held-out rows give a score you can quote.">
+<meta property="og:title" content="MLAgent: find the best model for your table">
+<meta property="og:description" content="An LLM proposes the experiments. Ordinary code measures them and picks the winner.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Two grounds. Navy is the app's own paper (gui/style.css), so the ledger here is the ledger there.
+   The reading sections sit on a cool sheet cut from the same blue. */
+:root {
+  --navy: #0d1330; --navy-deep: #090e24; --fg: #e4e9fb; --dim: #8f9ac2; --rule: #232d5c;
+  --signal: #7f9cff; --on-signal: #0b1230; --tie: rgba(127, 156, 255, 0.16); --slate: #6c78a8; --amber: #f0a54a;
+  --sheet: #f0f2f9; --ink: #0b1230; --ink-dim: #535e88; --sheet-rule: #d2d8ea; --blue: #2456e8;
+  --sans: "Archivo", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--navy); color: var(--fg);
+  font: 17px/1.55 var(--sans); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+}
+p, h1, h2, h3, ol, ul, dl, dd, pre { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+code, pre { font-family: var(--mono); font-size: 0.86em; }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; border-radius: 4px; }
+.sheet :focus-visible { outline-color: var(--blue); }
+.wrap { max-width: 1168px; margin: 0 auto; padding-inline: clamp(20px, 5vw, 48px); }
+
+/* header */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 22px; }
+.brand { display: flex; align-items: center; gap: 6px; font-weight: 650; font-size: 19px; letter-spacing: -0.01em; text-decoration: none; }
+.brand img { width: 38px; height: 38px; margin-left: -7px; }
+.top nav { display: flex; gap: clamp(14px, 3vw, 30px); font-size: 15px; }
+.top nav a { color: var(--dim); text-decoration: none; }
+.top nav a:hover { color: var(--fg); }
+
+/* hero */
+.hero { padding-block: clamp(40px, 8vw, 104px) clamp(40px, 6vw, 72px); }
+h1 {
+  font-size: clamp(2.35rem, 6.1vw, 4.75rem); line-height: 1.02; font-weight: 620;
+  font-stretch: 86%; letter-spacing: -0.022em; max-width: 17em;
+}
+h1 span { display: block; }
+.lede { max-width: 58ch; margin-top: 26px; font-size: clamp(1.06rem, 1.5vw, 1.25rem); line-height: 1.5; color: #c3cbea; }
+.cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; margin-top: 32px; }
+.btn {
+  display: inline-block; padding: 12px 20px; border-radius: 8px; border: 1px solid var(--rule);
+  font-size: 16px; font-weight: 550; text-decoration: none; color: var(--fg); background: #141c42;
+}
+.btn:hover { border-color: var(--slate); }
+.btn.primary { background: var(--signal); border-color: var(--signal); color: var(--on-signal); font-weight: 650; }
+.btn.primary:hover { filter: brightness(1.08); }
+.fine { margin-top: 16px; font-size: 14.5px; color: var(--dim); }
+
+/* the ledger, with the app's own geometry: every candidate on one score axis */
+.run { padding-bottom: clamp(56px, 8vw, 104px); }
+.ledger-head, .row { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(200px, 36%) 92px; column-gap: 20px; }
+.ledger-head { align-items: end; padding-bottom: 8px; }
+.ledger-head h2 { grid-column: 1 / 3; font-size: 17px; font-weight: 600; }
+.ticks { position: relative; height: 18px; font-size: 12.5px; color: var(--dim); }
+.ticks span { position: absolute; transform: translateX(-50%); }
+.ledger { border-bottom: 1px solid var(--rule); }
+.ledger > li { border-top: 1px solid var(--rule); }
+.n, .what, .score { padding-block: 14px; }
+.n { color: var(--dim); text-align: right; font-size: 15px; }
+.lead .n { color: var(--signal); font-weight: 600; }
+.what code { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.what p { font-size: 14.5px; line-height: 1.45; color: var(--dim); margin-top: 4px; max-width: 60ch; }
+.tag { font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--rule); margin-left: 8px; white-space: nowrap; vertical-align: 1px; }
+.tag.win { display: none; background: var(--signal); border-color: var(--signal); color: var(--on-signal); font-weight: 650; }
+.lead .tag.win { display: inline; }
+.track { position: relative; border-inline: 1px solid var(--rule); min-height: 44px; }
+.track .grid { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(35, 45, 92, 0.7); }
+.track .tie { position: absolute; top: 0; bottom: 0; background: var(--tie); transition: left 0.7s cubic-bezier(0.3, 0, 0.2, 1), width 0.7s cubic-bezier(0.3, 0, 0.2, 1); }
+.w {
+  position: absolute; top: 50%; height: 14px; margin-top: -7px; color: var(--slate);
+  border-inline: 2px solid currentColor; border-radius: 1px;
+  background: linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat;
+}
+.w::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 11px; height: 11px; border-radius: 50%;
+  transform: translate(-50%, -50%); background: currentColor;
+}
+.lead .w { color: var(--signal); }
+.lead .w::after {
+  width: 10px; height: 10px;
+  box-shadow: 0 0 0 3.5px var(--navy), 0 0 0 5px var(--signal), 0 0 16px 6px rgba(127, 156, 255, 0.45);
+}
+.score { text-align: right; font-size: 16px; font-weight: 600; }
+.lead .score { color: var(--signal); }
+.score small { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
+.what, .w, .score { transition: opacity 0.45s; }
+.wait .what, .wait .w, .wait .score, .idle .tie { opacity: 0; }
+.key { display: flex; gap: 10px; align-items: center; justify-content: flex-end; font-size: 13px; color: var(--dim); padding-top: 10px; }
+.key i { flex: none; width: 24px; height: 12px; border-radius: 2px; background: var(--tie); }
+.caption { max-width: 68ch; margin-top: 28px; font-size: 15.5px; color: var(--dim); }
+.caption code { color: var(--fg); }
+
+/* reading sections */
+.sheet { background: var(--sheet); color: var(--ink); }
+.part { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 32px clamp(32px, 6vw, 96px); padding-block: clamp(56px, 8vw, 104px); }
+.part + .part { border-top: 1px solid var(--sheet-rule); }
+.part h2, .install h2 { font-size: clamp(1.7rem, 3.2vw, 2.5rem); line-height: 1.08; font-weight: 620; font-stretch: 86%; letter-spacing: -0.018em; }
+.part > div:first-child, .install > div:first-child { position: sticky; top: 40px; align-self: start; }
+.part > div:first-child p { margin-top: 16px; color: var(--ink-dim); max-width: 36ch; }
+.sheet code { color: var(--ink); }
+
+/* the dataset on its side: one stroke per slice of rows, the last fifth kept back */
+.split { margin-bottom: 44px; }
+.split .rows { display: grid; grid-template-columns: 4fr 1fr; gap: 8px; height: 46px; }
+.split .rows i { background: repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 6px); }
+.split .rows i + i { background: repeating-linear-gradient(90deg, var(--blue) 0 2px, transparent 2px 6px); }
+.split p { display: flex; justify-content: space-between; gap: 16px; margin-top: 10px; font-size: 14.5px; color: var(--ink-dim); }
+.split p span + span { color: var(--blue); white-space: nowrap; font-weight: 550; }
+
+.steps { counter-reset: step; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 52px minmax(0, 1fr); padding-block: 22px; border-top: 1px solid var(--sheet-rule); }
+.steps li::before { content: counter(step); font-size: 40px; line-height: 1; font-weight: 300; font-stretch: 70%; color: var(--ink-dim); }
+.steps h3 { font-size: 19px; font-weight: 620; line-height: 1.3; }
+.steps p { margin-top: 6px; color: var(--ink-dim); max-width: 60ch; }
+
+.told {
+  background: var(--navy); color: #c3cbea; border-radius: 10px; padding: 22px 24px;
+  font-size: 13px; line-height: 1.7; overflow-x: auto;
+}
+.told b { font-weight: 400; color: var(--amber); }
+.note { margin-top: 14px; font-size: 14.5px; color: var(--ink-dim); }
+.prose { margin-top: 32px; display: grid; gap: 16px; max-width: 62ch; }
+
+.does { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(24px, 4vw, 56px); }
+.does div { padding-block: 20px; border-top: 1px solid var(--sheet-rule); }
+.does dt { font-weight: 620; }
+.does dd { margin-top: 4px; font-size: 16px; color: var(--ink-dim); }
+
+/* install */
+.install { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 32px clamp(32px, 6vw, 96px); padding-block: clamp(56px, 8vw, 104px); }
+.install > div:first-child p { margin-top: 16px; color: var(--dim); max-width: 36ch; }
+.install .steps li { border-color: var(--rule); }
+.install .steps li::before, .install .steps p { color: var(--dim); }
+.install pre { margin-top: 12px; padding: 14px 16px; border-radius: 8px; background: var(--navy-deep); border: 1px solid var(--rule); color: var(--fg); font-size: 13.5px; line-height: 1.7; overflow-x: auto; }
+.install .btn { margin-top: 14px; }
+.install p code { color: var(--fg); }
+footer { border-top: 1px solid var(--rule); padding-block: 28px 40px; font-size: 14.5px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 8px 28px; justify-content: space-between; }
+footer nav { display: flex; gap: 24px; }
+
+@media (max-width: 860px) {
+  .part, .install { grid-template-columns: minmax(0, 1fr); }
+  .part > div:first-child, .install > div:first-child { position: static; }
+  .part > div:first-child p, .install > div:first-child p { max-width: 60ch; }
+}
+@media (max-width: 640px) {
+  body { font-size: 16px; }
+  .top nav a:first-child { display: none; }
+  .ledger-head, .row { grid-template-columns: 22px minmax(0, 1fr) 76px; column-gap: 12px; }
+  .ledger-head h2 { grid-column: 1 / -1; padding-bottom: 10px; }
+  .ticks, .track { grid-column: 2 / -1; }
+  .score { grid-row: 1; grid-column: 3; }
+  .track { min-height: 34px; border-top: 1px solid var(--rule); }
+  .what { padding-bottom: 12px; }
+  .does { grid-template-columns: minmax(0, 1fr); }
+  .steps li { grid-template-columns: 40px minmax(0, 1fr); }
+  .steps li::before { font-size: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .track .tie, .what, .w, .score { transition: none; }
+}
+</style>
+</head>
+<body>
+
+<header class="wrap top">
+  <a class="brand" href="#"><img src="icon.svg" alt="">MLAgent</a>
+  <nav aria-label="Page">
+    <a href="#how">How a run goes</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/mowne67/ML-Agent">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="wrap hero">
+    <h1><span>Find the best model for your table.</span> <span>Know how far to trust the score.</span></h1>
+    <p class="lede">MLAgent is a free desktop app and CLI for tabular data. An LLM proposes scikit-learn pipelines to try. Ordinary code checks each proposal, cross-validates it and picks the winner, so the model never grades its own work.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Install MLAgent</a>
+      <a class="btn" href="https://github.com/mowne67/ML-Agent">Read the source on GitHub</a>
+    </div>
+    <p class="fine">The app is for Apple silicon Macs. The CLI runs anywhere Python 3.10 does.</p>
+  </section>
+
+  <section class="wrap run" aria-label="A saved run, replayed">
+    <div class="ledger-head">
+      <h2>Experiments</h2>
+      <div class="ticks" aria-hidden="true"><span style="left:7.17%">0.96</span><span style="left:40.78%">0.97</span><span style="left:74.4%">0.98</span></div>
+      <div></div>
+    </div>
+    <ol class="ledger">
+      <li><div class="row">
+        <span class="n">1</span>
+        <div class="what"><code>hist_gbdt</code><span class="tag">baseline</span><span class="tag win">winner</span>
+          <p>Deterministic baseline: default gradient boosting, leakage and id columns dropped.</p></div>
+        <div class="track"><span class="grid" style="left:7.17%"></span><span class="grid" style="left:40.78%"></span><span class="grid" style="left:74.4%"></span><span class="tie" style="left:55.74%;width:37.36%"></span><i class="w" style="left:6.9%;width:48.79%"></i></div>
+        <div class="score">0.9672<small>±0.0073</small></div>
+      </div></li>
+      <li><div class="row">
+        <span class="n">2</span>
+        <div class="what"><code>hist_gbdt(max_depth=6)</code><span class="tag win">winner</span>
+          <p>The initial histogram gradient boosting model is strong, so continue tuning that family with one deliberate change.</p></div>
+        <div class="track"><span class="grid" style="left:7.17%"></span><span class="grid" style="left:40.78%"></span><span class="grid" style="left:74.4%"></span><span class="tie" style="left:55.74%;width:37.36%"></span><i class="w" style="left:16.92%;width:49.96%"></i></div>
+        <div class="score">0.9703<small>±0.0074</small></div>
+      </div></li>
+      <li><div class="row">
+        <span class="n">3</span>
+        <div class="what"><code>hist_gbdt(max_depth=6,max_iter=200)</code><span class="tag win">winner</span>
+          <p>HistGradientBoosting is currently the strongest model family, and increasing the number of boosting iterations is a focused next experiment while retaining the improved max_depth=6 setting.</p></div>
+        <div class="track"><span class="grid" style="left:7.17%"></span><span class="grid" style="left:40.78%"></span><span class="grid" style="left:74.4%"></span><span class="tie" style="left:55.74%;width:37.36%"></span><i class="w" style="left:11.41%;width:48.28%"></i></div>
+        <div class="score">0.9684<small>±0.0072</small></div>
+      </div></li>
+      <li class="lead"><div class="row">
+        <span class="n">4</span>
+        <div class="what"><code>logreg(C=1,max_iter=1000)</code><span class="tag win">winner</span>
+          <p>HistGradientBoosting is strong, but its tuning has plateaued around 0.97. Test a scaled logistic regression as a complementary linear model on the non-leakage features.</p></div>
+        <div class="track"><span class="grid" style="left:7.17%"></span><span class="grid" style="left:40.78%"></span><span class="grid" style="left:74.4%"></span><span class="tie" style="left:55.74%;width:37.36%"></span><i class="w" style="left:55.74%;width:37.36%"></i></div>
+        <div class="score">0.9800<small>±0.0056</small></div>
+      </div></li>
+    </ol>
+    <div class="key"><i></i>Within one fold deviation of the winner. Better scores are to the right.</div>
+    <p class="caption">A saved run, replayed as the app draws it. 1,200 rows, four experiments, 23 seconds, scored by ROC AUC. Before training, MLAgent dropped <code>outcome_note</code>, which predicted the answer on its own, and <code>row_id</code>. The planner's reasons are shortened here.</p>
+  </section>
+
+  <div class="sheet">
+    <div class="wrap">
+
+      <section class="part" id="how">
+        <div>
+          <h2>How a run goes</h2>
+          <p>Every run takes the same five steps. The LLM takes part in one of them.</p>
+        </div>
+        <div>
+          <div class="split" role="img" aria-label="80% of rows go to the search, 20% are held out until the end">
+            <div class="rows"><i></i><i></i></div>
+            <p><span>80% of your rows. The search works here.</span><span>20% held out</span></p>
+          </div>
+          <ol class="steps">
+            <li><div><h3>MLAgent sets rows aside</h3>
+              <p>Before it profiles anything, MLAgent holds out a fifth of the rows. The search never touches them. You can change the share or turn it off.</p></div></li>
+            <li><div><h3>A gate checks the columns</h3>
+              <p>Identifiers, constants and columns that give the answer away come out before training. The app lists each one and asks whether you would know it at prediction time.</p></div></li>
+            <li><div><h3>The planner proposes an experiment</h3>
+              <p>An LLM reads a summary of the columns and the results so far, then proposes one pipeline. Code validates the plan and rejects it if it breaks the rules.</p></div></li>
+            <li><div><h3>Code measures it</h3>
+              <p>Each plan gets five-fold cross-validation with a fixed seed and one metric. The run stops at your time budget, at your experiment limit, or after three tries in a row with no improvement.</p></div></li>
+            <li><div><h3>The winner meets the held-out rows once</h3>
+              <p>Quote that score. The cross-validated one is the best of several tries, so it flatters the winner. If the runner-up sits within one fold deviation, the report calls it a tie. MLAgent then refits the winner on every row and saves it with a schema, a leaderboard and a report.</p></div></li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="part">
+        <div>
+          <h2>What the planner is told</h2>
+          <p>Column names, summary statistics and earlier results. It gets no rows and no cell values.</p>
+        </div>
+        <div>
+<pre class="told" tabindex="0" aria-label="Part of the JSON sent to the planner">{
+  "task": "classification",
+  "target": "y",
+  "metric": "roc_auc",
+  "n_rows": 1200,
+  "columns": {
+    "x1": { "dtype": "numeric", "missing_frac": 0.0, "n_unique": 1200 },
+    "colour": { "dtype": "categorical", "missing_frac": 0.0, "n_unique": 3 }
+  },
+<b>  "must_drop": {
+    "outcome_note": "leakage candidate, single-column score 1.0",
+    "row_id": "one distinct value per row"
+  },</b>
+  "results_so_far": [
+    { "id": 1, "plan": { "model": "hist_gbdt" },
+      "score": 0.967177, "score_std": 0.007258 }
+  ]
+}</pre>
+          <p class="note">Part of what the planner received before experiment 2 of the run above, trimmed to fit.</p>
+          <div class="prose">
+            <p>A planner that runs through a CLI starts in an empty temporary folder. Claude Code runs with its tools off, Codex in its read-only sandbox, and OpenCode with every permission denied.</p>
+            <p>Bring your own Codex, Claude Code or OpenCode login, or an OpenAI API key. The offline planner needs no account and tries a fixed sequence of models.</p>
+            <p>The chat panel works differently. It is a coding agent in your project folder, and it reads what you allow it to read.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="part">
+        <div>
+          <h2>In the desktop app</h2>
+          <p>The app runs the same CLI and writes the same files. Experiments appear as they finish.</p>
+        </div>
+        <dl class="does">
+          <div><dt>Stop and keep best</dt><dd>End a run early. MLAgent packages the best model it has measured so far.</dd></div>
+          <div><dt>Compare fold by fold</dt><dd>Select any experiment to see it beside the leader on each fold.</dd></div>
+          <div><dt>Fork a run</dt><dd>Start a linked attempt with the same settings. Its page compares the two winners on matching folds.</dd></div>
+          <div><dt>Resume</dt><dd>An interrupted run keeps its finished experiments, once MLAgent has checked that the data, settings and library versions still match.</dd></div>
+          <div><dt>Re-run daily or weekly</dt><dd>Repeat a run on the data file as it is by then. The app notifies you when the score moves by more than the last winner's fold deviation. Your Mac has to be awake.</dd></div>
+          <div><dt>Holdout reuse warnings</dt><dd>When several runs held out the same rows, the app tells you their best holdout score is no longer unbiased.</dd></div>
+          <div><dt>Chat about a run</dt><dd>Talk to Claude Code, Codex or OpenCode with the run's setup and results attached. Ask the other agent to check a finished run.</dd></div>
+          <div><dt>Search Kaggle</dt><dd>Find a dataset and run on any CSV or Parquet table inside it.</dd></div>
+        </dl>
+      </section>
+
+    </div>
+  </div>
+
+  <section class="wrap install" id="install">
+    <div>
+      <h2>Install</h2>
+      <p>The desktop app runs the Python package from a checkout, so start with the source. You need <a href="https://docs.astral.sh/uv/">uv</a> and Python 3.10 or newer.</p>
+    </div>
+    <ol class="steps">
+      <li><div><h3>Get the source</h3>
+<pre>git clone https://github.com/mowne67/ML-Agent.git
+cd ML-Agent
+uv sync</pre></div></li>
+      <li><div><h3>Try a run without an account</h3>
+        <p>The offline planner takes the built-in demo data through the whole pipeline.</p>
+<pre>uv run mlagent run demo:breast_cancer --target target --planner fake</pre></div></li>
+      <li><div><h3>Add the desktop app</h3>
+        <p>Unzip the download, move <code>MLAgent.app</code> to Applications and open it. It asks for the ML-Agent folder once. The app isn't notarized, so macOS may block it until you clear the download flag.</p>
+<pre>xattr -dr com.apple.quarantine /Applications/MLAgent.app</pre>
+        <a class="btn primary" href="https://github.com/mowne67/ML-Agent/releases/latest">Download for macOS</a></div></li>
+      <li><div><h3>Predict on new rows</h3>
+<pre>uv run mlagent predict runs/&lt;id&gt; new_rows.csv --out predictions.csv</pre></div></li>
+    </ol>
+  </section>
+</main>
+
+<footer class="wrap">
+  <span>MLAgent. The planner proposes, deterministic code decides.</span>
+  <nav aria-label="Project">
+    <a href="https://github.com/mowne67/ML-Agent">Source</a>
+    <a href="https://github.com/mowne67/ML-Agent/releases">Releases</a>
+    <a href="https://github.com/mowne67/ML-Agent/issues">Report a problem</a>
+  </nav>
+</footer>
+
+<script>
+// Replays the run once, when the ledger scrolls into view. Without JS or with reduced motion the
+// finished ledger above stands as written.
+const ledger = document.querySelector('.ledger');
+const rows = [...ledger.children];
+const leaders = [0, 1, 1, 3]; // which row led once each experiment had finished
+const lead = (i, word) => rows.forEach((li, j) => {
+  li.classList.toggle('lead', j === i);
+  li.querySelector('.win').textContent = word;
+  const from = rows[i].querySelector('.w').style;
+  Object.assign(li.querySelector('.tie').style, { left: from.left, width: from.width });
+});
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
+  ledger.classList.add('idle');
+  rows.forEach((li) => li.classList.replace('lead', 'wait') || li.classList.add('wait'));
+  new IntersectionObserver(([entry], seen) => {
+    if (!entry.isIntersecting) return;
+    seen.disconnect();
+    leaders.forEach((l, i) => setTimeout(() => {
+      ledger.classList.remove('idle');
+      rows[i].classList.remove('wait');
+      lead(l, i === rows.length - 1 ? 'winner' : 'leading');
+    }, 300 + i * 1500));
+  }, { threshold: 0.4 }).observe(ledger);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,239 @@
+// The first slot is the reference pipeline. Each launch creates a child run.
+let experimentBounds;
+const xpKey = run => sessionKey + '.experiments.' + project.id + '.' + run.dir;
+const xpItem = (dir, e) => ({ plan: structuredClone(e.plan), source: dir + ' #' + e.id, tags:e.tags || '', notes:e.notes || '' });
+const xpModel = key => key === 'ridge' ? 'Ridge' : modelName(key);
+const xpSelect = (label, key, value, options) => `<label>${label}<select data-xp="${key}">${studioOptions(options, String(value))}</select></label>`;
+const xpButton = (action, text, disabled=false, i='') => `<button type="button" class="btn" data-action="xp-${action}" data-index="${i}" ${disabled?'disabled':''}>${text}</button>`;
+const xpNumber = (label, key, value, min, max, step, placeholder='Optional') => `<label>${esc(label)}<input type="number" data-xp="${key}" min="${min}" max="${max}" step="${step}" value="${esc(value)}" placeholder="${placeholder}" ${key === 'budget' ? 'required':''}></label>`;
+
+function experimentProgress(run) {
+  const queue = run.queue.candidates;
+  return `<details class="xp-progress" ${run.running || run.paused ? 'open' : ''}><summary>Experiment queue · ${run.experiments.length} of ${queue.length} processed</summary>
+    ${queue.map(({plan,source,tags,notes},i) => {
+      const e = run.experiments[i];
+      return `<div><b>#${i+1} · ${esc(xpModel(plan.model))}</b> · ${e ? esc(e.status) : run.running || run.paused ? 'pending' : 'not run'}
+        ${e?.status === 'ok' ? ` · ${e.predict_ms_per_1k_rows} ms/1k · ${size(e.fold_bytes)} on first fold${e.meets_goals === false?' · outside goals':''}` : ''}
+        <small>${esc([source,tags,notes].filter(Boolean).join(' · '))}</small></div>`;
+    }).join('')}</details>`;
+}
+
+function xpEditor(run,d) {
+  const item = d.queue.candidates[d.index], p = item.plan;
+  const models = Object.keys(experimentBounds).filter(k=> k !== 'logreg' || run.profile.task === 'classification');
+  const opts = list => list.map(v=>[v,v]);
+  return `<section class="xp-editor">
+    <header><h2>${d.index ? 'Candidate #'+(d.index+1) : 'Baseline'} </h2>
+    <div class="actions">${xpButton('duplicate','Duplicate')}${xpButton('pin','Pin as baseline',!d.index)}${xpButton('remove','Remove',d.queue.candidates.length===1)}</div></header>
+    <p class="dim">${item.source ? 'Branched from '+esc(item.source) : 'Manual configuration'}</p>
+    <div class="xp-fields">${xpSelect('Model','model',p.model,models.map(k=>[k,xpModel(k)]))}
+      ${xpSelect('Scale','scale',p.scale,opts(['none','standard']))}
+      ${xpSelect('Numeric imputation','impute_numeric',p.impute_numeric,opts(['median','mean']))}
+      ${xpSelect('Categorical encoding','encode_categorical',p.encode_categorical,opts(['onehot','ordinal']))}</div>
+    <h3>Hyperparameters</h3><div class="xp-fields">${Object.entries(experimentBounds[p.model]).map(([key,[lo,hi,integer]])=>
+      xpNumber(key,'hp.'+key,p.hyperparams[key],lo,hi,integer ? 1:'any', 'Default · '+lo+'–'+hi)).join('')}</div>
+    <details><summary>Excluded features · <span id="xp-count">${p.drop_columns.length}</span></summary>
+      <p class="dim">Checked columns are dropped. Required exclusions come from the parent’s data review.</p>
+      <div class="xp-columns">${Object.keys(run.profile.columns).map(c=>`<label><input type="checkbox" data-drop-col="${esc(c)}" ${p.drop_columns.includes(c)?'checked':''} ${run.profile.excluded.includes(c)?'disabled':''}>${esc(c)}</label>`).join('')}</div></details>
+    <label>Hypothesis<textarea data-xp="rationale" rows="2">${esc(p.rationale)}</textarea></label>
+    <div class="xp-fields"><label>Tags<input data-xp="tags" maxlength="500" value="${esc(item.tags)}" placeholder="e.g. fast, linear"></label>
+    <label>Notes<input data-xp="notes" maxlength="4000" value="${esc(item.notes)}"></label></div></section>`;
+}
+
+function xpHistory(run,d) {
+  const matches = d.history.filter(e => [e.label,e.tags,e.notes,e.plan.rationale,e.dir].join(' ').toLowerCase().includes(d.search.toLowerCase()));
+  const row = (e,i) => `<tr><td><b>${esc(e.label)}</b><small>${esc(e.dir)} #${e.id}${e.tags ? ' · '+esc(e.tags) : ''}</small></td>
+    <td>${fmt(show(e.score,run.metric))}</td><td>${e.predict_ms_per_1k_rows}</td><td>${e.fold_bytes ? size(e.fold_bytes):'—'}</td>
+    <td>${xpButton('copy','Queue',false,i)} ${xpButton('reference',e===d.ref?'Reference':'Pin',e===d.ref,i)} ${xpButton('compare','Compare',e===d.ref,i)}</td></tr>`;
+  return `<p class="dim">Same project, dataset, target, metric and validation split. Pin a reference to compare paired folds.</p>
+    <div class="ev-scroll"><table><thead><tr><th>Candidate</th><th>${esc(metricName(run.metric))}</th><th>ms/1k</th><th>Fold size</th><th>Actions</th></tr></thead>
+    <tbody>${matches.map(e=>row(e,d.history.indexOf(e))).join('')}</tbody></table>
+    ${matches.length?'':'<p>No matching candidates.</p>'}</div>
+    ${d.compare ? `<h3>${esc(d.compare.dir)} #${d.compare.id} vs ${esc(d.ref.dir)} #${d.ref.id}</h3>${renderCompare(d.compare,d.ref,run.metric)}` : ''}`;
+}
+
+function experimentAncestry(run) {
+  const byDir = new Map(projectRuns().map(r=>[r.dir,r]));
+  const chain = [], seen = new Set();
+  for (let dir=run.dir; dir && byDir.has(dir) && !seen.has(dir); dir=byDir.get(dir).parent) {
+    seen.add(dir);
+    chain.unshift(dir===run.dir ? 'Current run' :
+      `<button type="button" class="link" data-action="open-run" data-dir="${esc(dir)}">${esc(dir)}</button>`);
+  }
+  return chain.join(' → ');
+}
+
+function renderExperiments(run) {
+  const d = run.studio, q = d.queue;
+  return `<div class="page evaluation xp"><header class="head"><div><h1>Experiment Studio</h1>
+    <p class="dim">${esc(tableName(run))} · ${esc(run.target)} · ${esc(metricName(run.metric))} · ${run.validation.folds} folds</p></div>
+    ${xpButton('close','Back to run')}</header>
+    <p class="dim">Branch path · ${experimentAncestry(run)}</p>
+    ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
+    ${d.loading ? '<p class="busy">Loading experiments…</p>' : !experimentBounds ? '' : `
+    <form id="xp-form" ${d.busy ? 'inert':''}>
+      <div class="xp-layout"><section class="xp-list"><header><h2>Queue · ${q.candidates.length}</h2>${xpButton('add','+ New')}</header>
+        ${q.candidates.map(({plan,tags},i)=>`<button type="button" class="xp-entry" data-action="xp-edit" data-index="${i}" aria-pressed="${i===d.index}">
+          <small>${i ? 'Candidate #'+(i+1) : 'Pinned baseline'}</small><b>${esc(xpModel(plan.model))}</b>
+          <small>${esc(Object.entries(plan.hyperparams).map(([k,v])=>k+'='+v).join(', ') || 'Defaults')}${tags ? ' · '+esc(tags):''}</small></button>`).join('')}
+        <div class="actions">${xpButton('up','Move up',d.index<2)}${xpButton('down','Move down',!d.index || d.index===q.candidates.length-1)}</div>
+      </section>${xpEditor(run,d)}</div>
+      <h2>Run settings</h2><div class="xp-fields">
+        ${xpSelect('Parallel candidates','workers',q.workers,[['1','One at a time'],['2','Two at a time']])}
+        ${xpNumber('Budget in seconds','budget',d.budget,10,86400,1)}
+        ${xpNumber('Stop at CV '+metricName(run.metric)+(lowerIsBetter(run.metric)?' ≤':' ≥'),'score_target',q.score_target,-1e100,1e100,'any')}
+        ${xpNumber('Max ms per 1,000 rows','latency_ms',q.latency_ms,0.000001,1000000,'any')}
+        ${xpNumber('Max model size in MB','size_mb',q.size_mb,0.000001,1000000,'any')}</div>
+      <p class="dim">The best score within size and speed limits wins. The CV target stops the queue after a qualifying batch. Estimates use the first fold and can vary with parallelism. If none qualify, the best score wins. This branch reuses the parent’s holdout.</p>
+      <div class="ev-controls"><button class="btn primary" ${state.live?.running || d.busy ? 'disabled':''}>Run queue as branch</button>
+      <span class="dim">${state.live?.running ? 'Another run is active' : 'Parent · '+esc(run.dir)}</span></div>
+    </form>
+    <header><h2>Candidate history</h2><input type="search" id="xp-search" placeholder="Search models, tags or notes" value="${esc(d.search)}"></header>
+    <section id="xp-history">${xpHistory(run,d)}</section>`}</div>`;
+}
+
+function bindExperiments() {
+  const current = () => state.run.studio;
+  function persist(d) {
+    remember(xpKey(state.run), {queue:d.queue,index:d.index,budget:d.budget});
+  }
+  function update(index) {
+    const d = current();
+    d.index = index;
+    d.error = '';
+    persist(d);
+    render();
+  }
+  function append(item) {
+    const d = current();
+    if (d.queue.candidates.length>=200) return alert('A queue supports up to 200 candidates.');
+    d.queue.candidates.push(item);
+    update(d.queue.candidates.length-1);
+    main.scrollTop = 0;
+  }
+  function move(to) {
+    const d = current(), items = d.queue.candidates;
+    items.splice(to,0,...items.splice(d.index,1));
+    update(to);
+  }
+  Object.assign(actions, {
+    async experiments() {
+      const run = state.run;
+      const initial = run.queue || {candidates:[xpItem(run.dir,leaderOf(run))],workers:1};
+      const d = run.studio = {queue:structuredClone(initial), index:0, budget:Math.max(10,Math.ceil(run.config.budget_s)),
+        ...remembered(xpKey(run),{}),loading:true,search:'',history:[]};
+      delete run.evaluation;
+      render();
+      main.scrollTop = 0;
+      try {
+        const runs = projectRuns().filter(r=>r.dir !== run.dir && r.status==='completed' && r.datasetId===run.datasetId && r.target===run.target && r.metric===run.metric && r.split===run.split);
+        experimentBounds ??= await api.experimentOptions();
+        for (const r of [run,...runs]) {
+          let record;
+          try { record = r===run ? run : fromRecord(await api.readRun(r.dir),r.dir); } catch { continue; }
+          if (record.validation.folds !== run.validation.folds || record.validation.cv !== run.validation.cv) continue;
+          for (const e of record.experiments) if (e.status === 'ok') d.history.push({...e,dir:r.dir});
+        }
+        d.ref = d.history.find(e=>e.dir===run.dir && e.id===run.winnerId);
+      } catch (err) { d.error = errText(err); }
+      d.loading = false;
+      if (state.run===run) render();
+    },
+    'xp-close'() { delete state.run.studio; render(); main.scrollTop=0; },
+    'xp-edit': el => update(Number(el.dataset.index)),
+    'xp-pin': () => move(0),
+    'xp-up': () => move(current().index-1),
+    'xp-down': () => move(current().index+1),
+    'xp-add': () => append({source:'',notes:'',tags:'',plan:{model:'hist_gbdt',hyperparams:{},scale:'none',encode_categorical:'onehot',impute_numeric:'median',rationale:'',drop_columns:[...state.run.profile.excluded]}}),
+    'xp-duplicate': () => append(structuredClone(current().queue.candidates[current().index])),
+    'xp-copy'(el) {
+      const e = current().history[el.dataset.index], item = xpItem(e.dir,e);
+      item.plan.drop_columns = [...new Set([...item.plan.drop_columns,...state.run.profile.excluded])];
+      append(item);
+    },
+    'xp-reference'(el) {
+      const d = current();
+      d.ref = d.history[el.dataset.index];
+      d.compare = null;
+      $('xp-history').innerHTML = xpHistory(state.run,d);
+    },
+    'xp-compare'(el) {
+      const d = current();
+      d.compare = d.history[el.dataset.index];
+      $('xp-history').innerHTML = xpHistory(state.run,d);
+      $('xp-history').querySelector('.detail').scrollIntoView({block:'nearest'});
+    },
+    'xp-remove'() {
+      const d = current();
+      d.queue.candidates.splice(d.index,1);
+      update(Math.min(d.index,d.queue.candidates.length-1));
+    },
+    async 'xp-pause'() {
+      const live = state.live;
+      live.pausing = true;
+      render();
+      try { await api.experimentPause(live.dir); }
+      catch (err) { live.pausing=false; live.error=errText(err); render(); }
+    },
+  });
+  main.addEventListener('input', e => {
+    const el = e.target, key = el.dataset.xp;
+    if (el.id==='xp-search') {
+      const d = current();
+      d.search = el.value;
+      $('xp-history').innerHTML = xpHistory(state.run,d);
+      return;
+    }
+    if (!key && el.dataset.dropCol == null) return;
+    const d = current(), item = d.queue.candidates[d.index], p = item.plan;
+    const v = el.value;
+    if (!key) {
+      const c = el.dataset.dropCol;
+      p.drop_columns = el.checked ? [...p.drop_columns,c] : p.drop_columns.filter(k=>k!==c);
+      $('xp-count').textContent = p.drop_columns.length;
+    } else if (key.startsWith('hp.')) {
+      if (v==='') delete p.hyperparams[key.slice(3)];
+      else p.hyperparams[key.slice(3)] = Number(v);
+    } else if (key==='budget') d.budget = Number(v);
+    else if (['workers','latency_ms','size_mb','score_target'].includes(key)) d.queue[key] = v ? Number(v) : null;
+    else if (['notes','tags'].includes(key)) item[key]=v;
+    else p[key]=v;
+    if (key==='model') {
+      p.hyperparams={};
+      const original = d.history.find(h=>h.dir+' #'+h.id===item.source);
+      if (original && original.plan.rationale===p.rationale) p.rationale='';
+      update(d.index);
+      return;
+    }
+    persist(d);
+    const label = main.querySelector('.xp-entry[aria-pressed=true] small:last-child');
+    label.textContent = (Object.entries(p.hyperparams).map(([k,val])=>k+'='+val).join(', ') || 'Defaults') + (item.tags?' · '+item.tags:'');
+  });
+  main.addEventListener('submit', async e => {
+    if (e.target.id!=='xp-form') return;
+    e.preventDefault();
+    const run = state.run, d = current(), owner = project.id;
+    if (d.busy || state.live?.running) return;
+    for (const [i,{plan}] of d.queue.candidates.entries()) {
+      const bad = Object.entries(plan.hyperparams).find(([key,v])=>{
+        const [lo,hi,int] = experimentBounds[plan.model][key];
+        return v<lo || v>hi || (int && !Number.isInteger(v));
+      });
+      if (bad || plan.drop_columns.length >= Object.keys(run.profile.columns).length) {
+        update(i);
+        d.error = bad ? 'Check '+bad[0]+' on candidate #'+(i+1) : 'Keep at least one input feature.';
+        render(); main.scrollTop=0; return;
+      }
+    }
+    d.busy=true;
+    render();
+    try {
+      const {dir} = await api.experimentStart(owner,run.dir,d.queue,d.budget);
+      state.live = {dir,project:owner,running:true,planner:'manual',queue:d.queue,target:run.target,data:run.data,
+        profile:null,status:'Checking the parent dataset',experiments:[]};
+      if (state.run===run) await openTab(runKey(dir));
+      else renderRuns();
+    } catch (err) { d.error=errText(err); }
+    finally { d.busy=false; if (state.run===run) { render(); main.scrollTop=0; } }
+  });
+}

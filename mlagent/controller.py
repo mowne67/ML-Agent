@@ -6,6 +6,7 @@ which a proposal can mark itself valid or declare itself the winner.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import time
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ import pandas as pd
 
 from . import policy, tools
 from .persistence import dataset_id, environment, run_lease, write_json
+from .experiments import ManualPlanner
 from .planner import ExperimentPlan, baseline_plan
 
 MAX_CONSECUTIVE_REJECTIONS = 3
@@ -108,6 +110,9 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
               "planner": {"kind": getattr(planner, "name", type(planner).__name__).split(":")[0],
                           "model": getattr(planner, "model", None),
                           "reasoning": getattr(planner, "effort", None)}}
+    manual = isinstance(planner, ManualPlanner)
+    if manual:
+        recipe["planner"]["queue"] = planner.model_dump()
     saved = {}
     if resume:
         if json.loads((out_dir / "recipe.json").read_text()) != recipe:
@@ -122,7 +127,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
     started_utc = saved.get("started_utc", datetime.now(timezone.utc).isoformat(timespec="seconds"))
     emit = on_event or (lambda event: None)
 
-    df, hold, full, prof, groups, ordered, split_cols = prepare(df, cfg)
+    df, hold, full, prof, groups, ordered, split_cols = prepare(df.reset_index(drop=True), cfg)
     y = df[cfg.target]
     X = df.drop(columns=[cfg.target])
     metric = prof["metric"]
@@ -164,6 +169,9 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
                 "since_improvement": since_improvement, "rejections_in_a_row": rejections_in_a_row,
                 "fingerprints": fingerprints},
         }
+        if manual:
+            record["queue"] = recipe["planner"]["queue"]
+            record["selection"] = planner.summary([e for e in experiments if e["status"] == "ok"]) if board else ""
         if status == "finalizing":
             record["stop_reason"] = saved.get("stop_reason", stop_reason)
             if saved.get("holdout"):
@@ -191,15 +199,17 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
               "budget": {"elapsed_s": round(budget.elapsed, 2), "experiments": budget.experiments,
                          "tokens": budget.tokens}})
 
-    def attempt(plan: ExperimentPlan, stage: str) -> dict:
+    def attempt(plan: ExperimentPlan, stage: str, *, index=None, pool=None):
         record = {
-            "id": len(experiments) + 1,
+            "id": (len(experiments) if index is None else index) + 1,
             "stage": stage,
             "model": plan.model,
             "label": plan.label(),
             "plan_hash": plan.hash(),
             "plan": plan.model_dump(),
         }
+        if manual:
+            record.update(planner.candidates[index].model_dump(exclude={"plan"}))
         reasons = policy.check(plan, prof, cfg.allow)
         if reasons:
             record |= {"status": "rejected", "rejection_reasons": reasons}
@@ -224,17 +234,64 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
         fingerprints[fingerprint] = record["id"]
 
         emit({"event": "status", "text": f"Cross-validating {record['label']}"})
+        if pool is not None:
+            if plan.model == "rf":
+                pipe.set_params(model__n_jobs=1)
+            return pool.submit(measure, pipe, record)
+        return measure(pipe, record)
+
+    def measure(pipe, record):
         try:
             record |= tools.evaluate(pipe, X, y, prof["task"], metric, seed=cfg.seed, folds=cfg.folds,
-                                     groups=groups, ordered=ordered)
+                                     groups=groups, ordered=ordered,
+                                     predictions=out_dir / f"oof-{record['id']}.parquet")
+            if manual:
+                record["meets_goals"] = planner.meets(record)
             record["status"] = "ok"
         except Exception as exc:  # a candidate that blows up is evidence, not a crash
             record |= {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         return record
 
     try:
+        if manual and saved.get("status") != "finalizing":
+            # Stage in order for deterministic duplicate checks. Checkpoint whole
+            # batches so an interrupted batch never leaves phantom fingerprints.
+            with ThreadPoolExecutor(max_workers=planner.workers) as pool:
+                while True:
+                    if planner.score_target is not None:
+                        threshold = -planner.score_target if metric.startswith("neg_") else planner.score_target
+                        if any(e["status"] == "ok" and e["meets_goals"] and e["score"] >= threshold
+                               for e in experiments):
+                            stop_reason = "goal_reached"
+                            break
+                    if len(experiments) >= len(planner.candidates):
+                        stop_reason = "queue_complete"
+                        break
+                    if experiments and (out_dir / ".stop").exists():
+                        stop_reason = "stopped_by_user"
+                        break
+                    if (out_dir / ".pause").exists():
+                        (out_dir / ".pause").unlink()
+                        paused = progress()
+                        paused["paused"] = True
+                        write_json(out_dir / "run.json", paused)
+                        return paused
+                    if budget.exhausted():
+                        stop_reason = budget.exhausted()
+                        break
+                    start = len(experiments)
+                    batch = [attempt(item.plan, "baseline" if i == 0 else "manual", index=i, pool=pool)
+                             for i, item in enumerate(planner.candidates[start:start+planner.workers], start)]
+                    results = [job if isinstance(job, dict) else job.result() for job in batch]
+                    experiments.extend(results)
+                    budget.experiments += sum(r["status"] != "rejected" for r in results)
+                    progress()
+                    for record in results:
+                        emit({"event": "experiment", "record": record, "budget": {
+                            "elapsed_s": round(budget.elapsed, 2), "experiments": budget.experiments, "tokens": 0}})
+
         # 2. Baseline, before anything clever
-        if not experiments and saved.get("status") != "finalizing":
+        if not manual and not experiments and saved.get("status") != "finalizing":
             baseline = attempt(baseline_plan(prof), "baseline")
             budget.experiments += 1
             if baseline["status"] == "ok":
@@ -242,7 +299,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
             record_and_emit(baseline)
 
         # 3. Iterate
-        while saved.get("status") != "finalizing":
+        while not manual and saved.get("status") != "finalizing":
             if rejections_in_a_row >= MAX_CONSECUTIVE_REJECTIONS:
                 stop_reason = "consecutive_rejections"
                 break
@@ -291,6 +348,10 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
         # already measured are packaged as usual.
         stop_reason = "stopped_by_user"
 
+    if manual:
+        (out_dir / ".stop").unlink(missing_ok=True)
+        (out_dir / ".pause").unlink(missing_ok=True)
+
     # 4. Stop and package
     emit({"event": "status", "text": "Refitting the winner and scoring the holdout"})
     leaderboard = _leaderboard(experiments, metric)
@@ -328,6 +389,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume):
     schema = tools.make_schema(full, prof, metric)
     schema["split_columns"] = split_cols      # accepted but ignored at predict time
     run_record["artifacts"] = tools.package(fitted, schema, run_record, leaderboard, out_dir)
+    run_record["package_bytes"] = (out_dir / "predictor.joblib").stat().st_size
     (out_dir / "report.md").write_text(_report(run_record, leaderboard))
     run_record["artifacts"]["report.md"] = str(out_dir / "report.md")
     run_record["out_dir"] = str(out_dir)
@@ -356,7 +418,7 @@ def _display(score: float, metric: str) -> float:
 def _leaderboard(experiments: list[dict], metric: str) -> list[dict]:
     scored = [e for e in experiments if e["status"] == "ok"]
     # Deterministic tie-breakers: better score, then faster, then simpler, then plan hash.
-    scored.sort(key=lambda e: (-e["score"], e["fit_time_s"], e["n_features_out"], e["plan_hash"]))
+    scored.sort(key=lambda e: (not e.get("meets_goals", True), -e["score"], e["fit_time_s"], e["n_features_out"], e["plan_hash"]))
     return [
         {
             "rank": i + 1,
@@ -369,6 +431,8 @@ def _leaderboard(experiments: list[dict], metric: str) -> list[dict]:
             "fit_time_s": e["fit_time_s"],
             "predict_ms_per_1k_rows": e["predict_ms_per_1k_rows"],
             "n_features_out": e["n_features_out"],
+            "fold_bytes": e.get("fold_bytes"),
+            "meets_goals": e.get("meets_goals", True),
             "plan_hash": e["plan_hash"],
         }
         for i, e in enumerate(scored)
@@ -376,11 +440,9 @@ def _leaderboard(experiments: list[dict], metric: str) -> list[dict]:
 
 
 def _noise_note(leaderboard: list[dict]) -> str:
-    """Say plainly when the ranking is not evidence of anything.
-
-    The tie-breakers always produce an order; they cannot make a gap larger than
-    the fold-to-fold spread mean something.
-    """
+    """Describe fold spread without implying a significance test or an exact tie."""
+    if len(leaderboard) < 2:
+        return "Only one candidate was scored."
     winner = leaderboard[0]
     # Display scores flip sign for error metrics, so the gap is measured without direction.
     tied = [r for r in leaderboard[1:] if abs(winner["score"] - r["score"]) <= winner["score_std"]]
@@ -389,7 +451,7 @@ def _noise_note(leaderboard: list[dict]) -> str:
     return (
         f"{len(tied)} other candidate(s) score within one fold-standard-deviation of this: "
         + ", ".join(f"`{r['model']}`" for r in tied)
-        + ". The ranking among them reflects the tie-breakers, not a measured difference."
+        + ". Small differences may reflect variation between folds."
     )
 
 
@@ -425,8 +487,11 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
         f"`{winner['model']}` scoring **{winner['score']:.6g}** (std {winner['score_std']:.4g}), "
         f"fit {winner['fit_time_s']}s, {winner['predict_ms_per_1k_rows']}ms per 1k rows.",
         "",
-        _noise_note(leaderboard),
+        run_record.get("selection") or _noise_note(leaderboard),
+        f"Packaged predictor: {run_record['package_bytes']:,} bytes.",
         "",
+        *([f"CV target: {run_record['queue']['score_target']} (checked after each batch).", ""]
+          if run_record.get("queue", {}).get("score_target") is not None else []),
         *_holdout_note(run_record),
         "## Leaderboard",
         "",

@@ -39,6 +39,8 @@ def update(root: Path, source: Path, every: str) -> dict:
                  'every': every, 'next': time.time() + PERIODS[every], 'recipe': recipe, 'last': None,
                  'previous': {'metric': record['config']['metric'], 'score': record['winner']['score'],
                               'spread': record['winner']['score_std']} if record.get('winner') else None}
+        if source.resolve().parent == root.resolve():
+            entry['source_run'] = source.name
         write_json(path, entry)
         return entry
 
@@ -66,6 +68,7 @@ def tick(root: Path, now=None) -> bool:
     try:
         with (folder / f'{key}.log').open('w') as log:
             result = subprocess.run([sys.executable, '-m', 'mlagent.cli', 'run',
+                *([f"--parent-run={due['source_run']}"] if due.get('source_run') else []),
                 f'--recipe={recipe_path}', f'--out={out}'], stdout=log, stderr=log)
         text = 'Scheduled run finished' if result.returncode == 0 else 'Scheduled run failed. See scheduler log.'
         moved = False
