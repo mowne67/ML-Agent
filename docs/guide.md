@@ -1,0 +1,667 @@
+# MLAgent guide
+
+The full reference. For a quick start, see the [README](../README.md).
+
+- [Command line](#command-line)
+- [Kaggle datasets](#kaggle-datasets)
+- [Desktop app basics](#desktop-app-basics)
+- [Projects, tabs and threads](#projects-tabs-and-threads)
+- [Data Studio](#data-studio)
+- [Feature Engineering Studio](#feature-engineering-studio)
+- [Models, forecasting and clustering](#models-forecasting-and-clustering)
+- [Evaluation Studio](#evaluation-studio)
+- [Experiment Studio](#experiment-studio)
+- [Agent Lab](#agent-lab)
+- [Code and visual pipelines](#code-and-visual-pipelines)
+- [Reproduce a model](#reproduce-a-model)
+- [Production](#production)
+- [Recipes, recovery, forks and schedules](#recipes-recovery-forks-and-schedules)
+
+## Command line
+
+Start with the offline planner to check the full pipeline without an account:
+
+```bash
+uv run mlagent run demo:breast_cancer --target target --planner fake
+```
+
+Use a logged-in Codex, Claude Code or OpenCode CLI:
+
+```bash
+codex login
+uv run mlagent run data.csv --target outcome --planner codex
+
+claude auth login --claudeai
+uv run mlagent run data.csv --target outcome --planner claude
+
+opencode auth login
+uv run mlagent run data.csv --target outcome --planner opencode --model provider/model
+```
+
+OpenCode uses its own default model unless `--model` names one (`opencode models` lists them);
+`--reasoning` becomes the model variant.
+
+Or use the OpenAI API:
+
+```bash
+export OPENAI_API_KEY="..."
+uv run mlagent run data.csv --target outcome --planner llm
+```
+
+The model receives column names, summary statistics, and previous experiment results.
+It does not receive dataset rows. The CLI planners run in an empty temporary
+directory; Claude's tools are disabled, Codex uses its read-only sandbox, and OpenCode
+runs a private server with every permission denied, so it has no tools.
+
+Before profiling, 20% of rows are set aside (`--holdout`, `0` disables). The search
+never sees them; the winner is scored on them once, and that score is the honest
+estimate in the report. The packaged predictor is then refit on every row.
+
+Each run writes a predictor, schema, leaderboard, run record, and Markdown report to
+`runs/<timestamp>/` by default.
+
+## Kaggle datasets
+
+Create an API token at https://www.kaggle.com/settings/api and put `KAGGLE_API_TOKEN=...` in
+`.env`, or run `uv run kaggle auth login`. Then search, and run on any table:
+
+```bash
+uv run mlagent kaggle search "heart disease"     # JSON: ref, title, size, licence
+uv run mlagent kaggle tables owner/dataset       # the CSV and Parquet files inside
+uv run mlagent run kaggle:owner/dataset/heart.csv --target target --planner fake
+```
+
+The file name can be left off when the dataset holds one table. Tables are downloaded once
+into `~/.cache/mlagent/kaggle/` and never refreshed; delete that folder to fetch a newer
+version. Tables over 500 MB are refused. Check each dataset's licence before you use it.
+In the desktop app, **Search Kaggle** on the New run screen does the same.
+
+## Desktop app basics
+
+```bash
+uv sync
+cd gui && npm ci && npm start
+```
+
+The app runs the same CLI. Before any training it shows which columns the gate will
+drop and asks whether each one is known at prediction time. While a run is in progress,
+experiments appear as they finish, and **Stop and keep best** packages what has been
+measured so far. Select an experiment to compare it with the leader fold by fold.
+Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
+
+Use the sun/moon button in the toolbar to switch between dark and light mode. The app
+starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
+the assistant starts closed so the dataset and experiment results have room.
+
+## Projects, tabs and threads
+
+Open **Overview** to see recent results, saved datasets and the project brief.
+Start with **Predict** for classification or regression, **Forecast** for a time
+series or **Cluster** to group similar rows. These choices also appear in **New run**
+and the command palette. Select a completed run in **Model workflow** to inspect
+its data, evaluate the winner, reproduce it or open its production version.
+
+Use **+** beside the project
+picker to create a project. **Edit project** changes its name, goal and notes. The desktop
+keeps projects and run membership in `runs/.workspace/projects.json`. Existing runs and
+standalone CLI runs appear in **Local workspace** by default. Open a completed run and choose
+**More actions** → **Move run** to organize it once you have a second project. Its files and legacy run chat move together. Research threads stay with their original project.
+Desktop runs use the active project. CLI forks with a known `--parent-run` and newly
+configured scheduled runs inherit their source project when first indexed. Schedules
+still apply to a dataset and target across the checkout.
+
+### Tabs
+
+Each project restores its open tabs and active tab on this device. **Ctrl+Tab** and
+**Ctrl+Shift+Tab** cycle through them. Closing a tab leaves the run on disk and training
+continues. A sidebar notice links to the result when a background run finishes.
+Returning to an open run tab during the session restores your Evaluation Studio
+or Experiment Studio work, including Playground inputs and predictions.
+
+### Threads
+
+The sidebar lists the project's runs; search them there. Threads are conversations, so
+you switch them from the thread name at the top of the assistant. Every project keeps **Overview**, **Data Studio**,
+**Features**, **New run**, **Agent Lab** and **Code** as fixed tabs. Runs and studio
+sessions open as closable tabs after them. **Tools** at the start of the tab row also
+lists **Reproduce** and **Production**. **Main** continues the
+original project conversation. Select a thread to reopen its last tab during the session.
+Use **+** for a fresh thread or **Branch this thread**
+to copy the discussion, linked work, current setup and reference run. Each thread
+has its own setup draft during the session. The **New run** tab returns to that draft.
+Saved datasets, feature sets, code files, runs, project memory and the single pending
+Agent Lab proposal are shared within the project.
+Unsent messages and attachments survive tab switches during the session.
+After **Reset setup** or a dataset replacement, **Restore setup** brings back
+the previous draft until you dismiss it, replace it again, start training or
+quit the app. If a new file fails to load, the existing setup stays in place.
+
+### Command palette
+
+Use **Cmd/Ctrl+K** to search commands, projects and runs across the checkout. Navigate
+with the arrow keys, select with Enter or dismiss with Escape.
+
+### Holdout reuse warning
+
+The sidebar groups each project's runs by data file and target column. Matching split
+settings on the same file trigger a warning about possible reuse of holdout rows.
+Selecting the best score on a reused holdout can make the estimate optimistic.
+
+### Assistant
+
+The conversation follows you across tools. Open a linked dataset version, saved
+feature set, run or code revision directly from the thread. The first time you open
+a tool tab in a thread, it opens that thread's current dataset version, feature set or
+code file. **Earlier chats** in the assistant header opens read-only setup
+and run conversations from previous versions. New conversations are stored under
+`runs/.workspace/` and stay in their thread when training starts.
+
+With a completed reference run, type a short objective in the assistant and choose
+**Use as goal** to copy it to Agent Lab. Check the reference and budget, then generate
+a proposal. Review and approve or reject it in the thread or Agent Lab.
+
+**Edit in Python** opens a candidate as a pipeline script. **Queue plan** copies the
+structured plan into Experiment Studio as a new candidate. Custom Python logic stays
+in the script. The editor keeps saved revisions in `runs/.workspace/code/<project>/.revisions/`.
+Opening an older revision creates a separate working copy if the file has changed.
+
+Claude Code, Codex and OpenCode use your own CLI login. Assistant messages can
+include the project brief, summaries of up to eight recent runs, the thread's
+recent links, reference run, objective, setup and active tool context. Keep secrets
+out of project notes and scripts. Projects and threads share filesystem access.
+
+- **Replies stream** as they are written. Messages sent while the agent works wait in a queue.
+- **Permissions:** *Auto* lets Claude Code act on what it judges safe and keeps Codex sandboxed to the
+  folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
+  the agent wants beyond that appears as a card to allow or deny. OpenCode instead follows your own OpenCode
+  permission settings, and *Ask first* switches it to its Plan agent, which cannot edit files but can still run commands.
+- **Model and effort** are chosen per agent in **Assistant settings** beside the permissions selector. Codex lists its own models.
+- **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
+  its diff. This needs the checkout to be a git repository; your staging area is not touched.
+- **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
+- **Datasets:** drop one CSV or Parquet file in the dataset box or choose a sample.
+  The split preview shows planned percentages until **Check the data** returns exact row counts.
+- **Run history:** use the sidebar search to filter this project by dataset, target, model or planner.
+- **Attachments:** open **Assistant** and drop files in chat, paste a screenshot, or use **+**.
+- **Ask Codex to check it** (or Claude Code, whichever is not selected) asks the other agent for a
+  second opinion on a finished run, without changing files.
+- **More actions** → **Schedule** on a completed run that recorded its data file repeats the run with the same settings on the data
+  file as it is by then. A separate worker continues after the window closes. A
+  re-run whose cross-validation score moves by more than the previous winner's fold deviation raises a notification
+  while the app is open and marks the project in the sidebar. The run page shows the latest scheduled result.
+
+### Assistant tools (MCP)
+
+The chat assistant gets the app's own tools as a local MCP
+server (`python -m mlagent.mcp`), scoped to the project and thread of the
+conversation. It can list runs and dataset versions, profile and query a dataset
+with one read-only SELECT, compare two versions, inspect validation results, find
+weak groups, explain a row, fit a learning curve and run the project's promotion
+checks. A run, dataset or proposal a tool touched is linked in the thread.
+`propose_experiments` is the only tool that writes. It leaves up to five validated
+plans for you to review in Agent Lab and never starts training. Each research
+thread can hold one open proposal. Claude Code, Codex and OpenCode each start the
+server themselves, next to any servers you configured.
+
+### macOS app
+
+On macOS, `npm run app` (inside `gui/`) installs a double-clickable `/Applications/MLAgent.app`.
+The app remembers this checkout; run it again after changing GUI code.
+Opened from Finder, the app takes its `PATH` from your login shell so the planners are found.
+
+## Data Studio
+
+Open **Data Studio** in a project and try the Wine sample, import a CSV, Parquet or
+XLSX file (first worksheet), or choose **Explore in Studio** during run setup.
+Imports create local Parquet snapshots under `runs/.workspace/datasets/`. Allow disk
+space for a full copy per version. Local files are limited to 500 MB, 1 million
+rows and 512 columns. Processing runs in memory.
+
+- **Table** supports search, sorting and paging. **Columns** shows distributions.
+  **Quality** links to rows with missing values, duplicates and outliers.
+  **Correlations** compares 2–40 numeric columns using Pearson correlation.
+- **Transform** previews cleanup steps. **SQL** runs one read-only DuckDB query
+  against the current snapshot as `data` and an optional second snapshot as `other`.
+  On Wine, try `SELECT * EXCLUDE (ash) FROM data`. Filters in Table only affect
+  browsing. A SQL `LIMIT` also limits the saved result.
+- **Save as new version** keeps the full query result or transformation and its
+  recipe. **Versions** lets you branch from an older version or snapshot a changed
+  local source file again. **Train on v…** uses the selected saved version.
+- Studio supplies column names and summary counts to the project assistant when
+  you ask a question. Exploration covers the whole snapshot before training splits.
+  Keep a final evaluation set separate and fit learned transformations in training folds.
+
+### Compare versions and import from databases
+
+In Data Studio → **Versions**, **Compare** shows rows, added, removed and
+retyped columns and the columns whose distribution moved between a version and the
+open one. **Connect a database or bucket** imports one SELECT from PostgreSQL,
+MySQL, a SQLite or DuckDB file, or an S3 object, through DuckDB extensions that are
+downloaded on first use. The connection string and keys are used once and never
+saved. The query is saved with the snapshot. These imports cannot be refreshed.
+
+## Feature Engineering Studio
+
+1. In **New run**, choose your data and target, set the split and check the
+   data. Open **Features**. The target, split keys and excluded inputs cannot
+   be used as ordinary feature sources. Review flagged inputs in setup first.
+2. Name your set and add up to 32 transformations. Choose numeric interactions,
+   quantile bins, value frequency, missing indicators, dates, text counts,
+   lag or rolling mean. Each step reads original columns. To avoid encoding
+   raw text or dates, tick the option to use the first input only for
+   calculations. Prediction still requires that input.
+3. **Preview fold 1** shows up to ten validation rows before selection.
+   Optional top-K selection ranks encoded columns by univariate F scores
+   inside each training fold. Leave it blank to keep all columns.
+4. **Save and use in run** creates a project version. Load a saved version
+   and edit it to branch. Run details show the fitted selection and let you
+   compare raw input permutation importance between winners on matching
+   validation partitions. Correlated inputs can mask each other's importance.
+
+Python expressions accept `x`, numeric constants, arithmetic (+, -, *, /),
+`abs`, `sqrt` and `log1p`. For example, use `sqrt(x * x + 1)`. The interpreter
+cannot run imports or arbitrary Python. Nonfinite results become missing.
+Date parts use UTC. Lag and rolling mean use the last N observations across
+the entire training table strictly before each timestamp. They require a time
+split. The fitted predictor stores timestamped history and requires the clock
+at prediction time. New prediction batches do not update that history.
+Treat exported models containing history as sensitive.
+
+Recipes travel with runs, forks, replay and standalone Python exports.
+ONNX export is unavailable for these sets. Data Studio changes made before
+training remain part of the input snapshot. For CLI runs and profiles, pass
+a JSON argument such as
+`--features='{"name":"Totals","steps":[{"op":"product","column":"price","other":"quantity","name":"total"}],"keep":10}'`.
+
+## Models, forecasting and clustering
+
+In **New run**, choose a task and load a table. To reuse a saved Data Studio
+version, select it under **Project dataset** and choose **Use dataset**.
+The task menu lets you switch between **Predict**, **Forecast** and **Cluster**
+without loading the data again. Select a completed step to revisit its settings.
+
+**Classification and regression** use the original split and holdout workflow.
+Select a metric after checking the data. For uneven class sizes, consider
+balanced accuracy or macro F1. Open **Experiment Studio** on a completed run
+to compare XGBoost, LightGBM, CatBoost, Extra Trees, nearest neighbors and
+three ensembles alongside the original five families.
+
+- Voting averages class probabilities or regression predictions from a linear
+  model and Extra Trees. Stacking trains a final estimator on three-fold
+  predictions. Blending fits the base models on 75% of each training fold
+  and the final estimator on the remaining 25%. Both use shared preprocessing
+  fitted on the outer training fold and require random splits.
+- Classification candidates can use inverse-frequency weights or seeded
+  random over/undersampling within training folds. KNN supports resampling
+  only. Stacking and blending do not offer balancing. Oversampling is capped
+  at ten times the original number of training rows.
+- Choose **Optuna** as planner for offline Bayesian search over five tree
+  families, depth, rounds, learning rate where applicable and class weights.
+  The baseline counts toward the budget. After three completed trials, a
+  median pruner can stop weak candidates between folds. Only complete scores
+  rank. This planner uses the time and experiment limits instead of patience.
+  Replay rebuilds the winning plan without rerunning search.
+
+**Time-series forecast** takes one numeric series and a unique, regular time
+axis. Set a horizon, 2–10 expanding-window backtests and an optional period
+in observations. A weekly cycle on daily data uses 7. Leave two full cycles
+and at least six observations before the first backtest. Review seasonal
+means from that initial window and compare last-value, damped-trend, seasonal
+naive and additive Holt-Winters forecasts by mean absolute error. The best
+model is refitted on the complete history. Backtests are used for selection
+and do not provide an independent test score.
+
+**Clustering** accepts selected numeric and categorical inputs. Exclude labels
+and identifiers. Numeric columns use median imputation and standardization.
+Categories use mode imputation and one-hot encoding. Choose K-means or a
+diagonal Gaussian mixture. Set a count of 2–30 or use 0 to search 2–8 by
+silhouette on up to 3,000 fitted rows. Cluster numbers are arbitrary. Profiles
+show original numeric means and categorical modes. Assignment rows start at 1.
+
+Project overview retains these analyses separately from supervised runs.
+**Show files in Finder** opens the result folder. Forecasts include future
+values, individual backtests and optional seasonal means. Clustering includes
+row assignments, profiles and a fitted predictor for new inputs. Both save
+settings and dataset fingerprints. Use a fresh output directory for each run.
+
+```bash
+uv run mlagent run demo:wine --target target --planner optuna --max-experiments 12
+uv run mlagent analyze forecast sales.csv --options '{"time":"date","target":"sales","period":7,"horizon":7,"folds":3}' --out results/sales
+uv run mlagent analyze cluster demo:wine --options '{"columns":["alcohol","ash"],"algorithm":"kmeans","k":0}' --out results/groups
+uv run mlagent predict results/groups demo:wine
+```
+
+## Evaluation Studio
+
+Open a completed run and select **Evaluation Studio**. New runs store one
+`oof-<candidate>.parquet` file per successful candidate in the run directory.
+Treat these files as sensitive. They contain one-based source row positions,
+validation folds, actual targets, predictions and available class probabilities.
+They omit feature values, holdout rows and the training-only window of time splits.
+
+- **ML debugger** compares two candidates on the same rows within a run. Filter by
+  fold, inspect a confusion-matrix cell or review the largest regression errors.
+  The pooled metrics can differ from the leaderboard's mean across folds. Binary
+  thresholds affect only the selected candidate's preview.
+- **Break down by** shows up to 12 groups. Continuous columns use quantile bins.
+  Select a row number to load its features from the original, fingerprint-checked
+  source. Keep that file or Studio snapshot available for input inspection.
+- **Playground** scores edited inputs with the packaged winner, which has been
+  refitted on all available rows. Use **Predict file and export** to score CSV or
+  Parquet inputs and save predictions in input order. Only use trusted local model
+  packages. Older completed runs can use Playground but need a fresh run for diagnostics.
+
+### Debugger
+
+Evaluation Studio adds:
+
+- **Find weak groups** searches one- and two-column groups of validation rows for
+  an error rate clearly above the candidate's average, and **Show rows** opens
+  them. Groups are found by looking at the errors, so confirm one on new rows.
+- **Learning curve** refits a candidate on growing shares of three training folds
+  and says whether more rows are likely to help. It takes fifteen fits.
+- **Explain prediction** in Playground shows how far each input moves the packaged
+  model's output when that input alone takes the values of 100 other rows. Inputs
+  are varied one at a time, so effects do not add up and interactions are missed.
+- **Calibrate probabilities** previews isotonic calibration on two-class models,
+  each fold mapped by a curve fitted on the other folds, and reports the Brier score.
+- **Register with this operating point** carries the threshold and calibration of
+  the winner into the registered model version. The run's own package is unchanged.
+- Leaderboard rows, the holdout score and the report carry a 95% bootstrap interval
+  from resampled validation rows (`ci_low` and `ci_high` in `leaderboard.csv`). It
+  leaves out the variation from refitting and is too narrow for grouped or
+  time-ordered rows.
+
+## Experiment Studio
+
+Open a completed run with a saved recipe and choose **Experiment Studio**.
+The first slot is the baseline. Duplicate it, start a new candidate, or queue a
+previous model from **Candidate history**. Edit its model, hyperparameters,
+imputation, scaling, categorical encoding and dropped columns. Required exclusions
+carry over from the parent. Add a hypothesis, notes and tags to explain each change.
+Drafts stay in the local desktop profile. Launching saves the queue in the child
+run's recipe, leaving the parent unchanged.
+
+- **Run queue as branch** verifies the original data fingerprint and reuses the
+  parent validation settings. The policy and duplicate checks apply to every slot.
+  Pinning a baseline sets its position, without giving it preference in selection.
+- Choose one or two candidates per batch. The time budget is checked between
+  batches. **Pause queue** checkpoints the active batch without scoring the holdout.
+  Resume from the saved run. **Stop and keep best** skips remaining batches and
+  packages the best measured candidate. Use one worker for steadier timing.
+- Optional latency and size goals use the first fold's prediction time normalized
+  to 1,000 rows and uncompressed joblib size. The highest scoring eligible model wins.
+  If none qualify, the run reports that and falls back to the best validation score.
+  The refitted predictor can differ in size and speed. Its actual size is shown
+  after packaging.
+- Search history by model, tags, notes or hypothesis. Pin a comparison reference
+  and compare paired folds across compatible runs in the same project. Select
+  using validation evidence. Repeatedly choosing between branches by their shared
+  holdout scores can bias the estimate.
+
+### Package custom Python as a run
+
+In Experiment Studio, **Package as run** on a
+Local Python result trains that saved file as a branch of the reference run: the
+reference pipeline with your estimator or transformer swapped in, scored on the
+run's own metric. The result is an ordinary run that you can compare, reproduce
+from its folder, register and serve. The file's text is saved in the run, and the
+packaged predictor carries its classes, so it loads without the file. Packaging
+runs that one file in MLAgent's environment, so its imports must be installed
+there and it cannot import sibling files. Portable replay archives and ONNX export
+refuse these runs, because archives never carry code. Add the packages your
+component imports to the exported FastAPI bundle's `requirements.txt`.
+
+## Agent Lab
+
+Open **Agent Lab** and choose a completed run with a saved recipe. Write a goal,
+choose a strategy and request one to five new candidates. Offline rules use the
+strategy and compatible validation history. For natural-language planning,
+choose Codex, Claude Code, OpenCode or OpenAI. These providers can incur costs.
+Planning sends the project brief, saved memory, recent decisions, objective,
+schema and validation summaries to the selected provider. The planner payload
+omits raw rows and holdout scores. Keep sensitive details out of your notes.
+
+**Project memory** stores dataset definitions, constraints, leakage risks,
+lessons and open questions locally under `runs/.workspace`. The assistant
+uses this context too. Ask, Explore, Plan, Build, Experiment, Debug and Review
+guide chat behavior. Permissions are controlled separately. Written constraints
+guide AI suggestions. Pipeline checks enforce the model policy and required
+column exclusions.
+
+Review the hypotheses and pipeline settings, then reject the plan or select
+candidates to approve. Pending proposals survive restart. The planner skips
+previously scored pipelines on compatible splits and recently rejected plans
+for the same reference. **Autopilot** runs the reference first, followed by
+approved candidates in order. It checks elapsed time and the optional CV target
+between candidates, so a fit can exceed the budget and the reference can end
+the search early. Enter error targets in positive units. **Decisions** links
+each approved branch to its outcome and lets you plan another round.
+Branches reuse the original holdout, so reserve independent data for a final
+assessment if you use holdout results to guide later decisions.
+
+## Code and visual pipelines
+
+Open **Code** in a project to try a Wine example or import a Python script or
+Jupyter v4 notebook. **Run** saves the file and runs it with the interpreter shown
+above Output. Use **Shift+Enter** for the script or current cell and **⌘S** or
+**Ctrl+S** to save. Changing the filename saves a copy. **Reload** reads the saved
+file again if you have edited it elsewhere.
+
+- **Notebook** runs an IPython session with Markdown previews, text, tables
+  and PNG plots. Try `%time`, `%whos` or `%matplotlib inline`. Cells share
+  variables until you stop or restart the kernel, switch files, reload or
+  quit. The next cell starts a fresh process. **Run all** stops at the first
+  error. Save after execution to keep outputs. Tables show up to 101 rows
+  and 50 columns. Rich output excludes executable HTML and widget scripts.
+- **Python console** has a separate namespace for each project. Enter runs a
+  command and Shift+Enter adds a line. Reset clears variables. Interrupting a
+  busy session terminates its process.
+- **Environment** lists installed packages. Create an isolated project
+  environment with uv from the locked runtime dependencies. Install a trusted
+  package by name or exact version, remove by name, or switch back to MLAgent.
+  Stop active sessions before changing packages. The interpreter choice covers
+  project scripts, notebooks, console, local experiments and the terminal PATH.
+  Managed training continues to use the checkout environment.
+- **VS Code** and **Cursor** open the current project's code folder in the
+  installed editor. Save first to share changes. Reload after external edits.
+- **Terminal** starts an interactive shell in the project's code folder on macOS
+  and Linux. Use it for commands that need input. **End shell** closes that
+  session. Switching projects preserves each project's open editor and processes.
+- **Show folder** opens `runs/.workspace/code/<project-id>/`. Importing opens a
+  copy, and **Export** lets you choose a destination. The editor accepts files
+  up to 8 MiB. Only run trusted files and commands. Code runs with your local
+  permissions and can access files outside the project.
+
+On a completed run, choose **Open in Python** to edit its winning pipeline.
+Run it once to compare the validation score with the saved winner. Then try
+uncommenting the two lines that replace the estimator with Extra Trees and run
+it again. The generated script checks the dataset fingerprint, rebuilds the
+development folds and leaves the holdout and saved leaderboard untouched.
+Exported scripts need the MLAgent Python environment and the original data source.
+
+**Pipeline graph** reads the generated double-quoted `plan` dictionary above
+`config`. Edit numeric imputation, category encoding, scaling, model, class
+balance or hyperparameters from the graph or Python. Changing family clears
+its parameters. Status tracks script preparation and cross-validation. The
+diagram covers the generated plan. Subsequent Python overrides can change
+the executed model.
+
+In **Experiment Studio → Local Python experiments**, start a component in
+Code or choose a saved project module. Define any combination of `estimator`,
+`transformer` and `scorer`. The transformer receives the preprocessed matrix
+before the estimator. Use an sklearn scorer such as `make_scorer(my_metric)`
+and optionally set `metric_name`. Higher scores rank better, including negated
+losses. Confirm execution only for trusted modules. They run locally with
+your permissions and can read or change files. The evaluation uses the
+winner's development folds and saves the component source, fold scores and
+out-of-fold predictions under the project code folder's `.experiments`.
+Custom scores are separate from the automated queue, replay and registry.
+Choose **Files** to inspect a result.
+
+### Kernel-aware editor
+
+In Code, the editor completes names and attributes from
+the live session: the notebook's kernel for a notebook, the Python console for a
+script. The **Variables** tab lists what the session holds, and **Open in Data
+Studio** saves a DataFrame as a dataset version. The session answers between cells.
+
+## Reproduce a model
+
+The project overview follows the latest completed run. Select a different run
+to keep it in view as other experiments finish. The workflow links the input
+version, winning pipeline, Evaluation Studio, replay checks and registry entry.
+Use the links below it to plan another experiment, edit the queue or open the
+winner in Python.
+
+1. Select **More actions** → **Reproduce** on a completed run. Check the input, saved files and
+   environment. If the source moved, choose the exact original table. Row order,
+   types and index matter. For Kaggle inputs, supply the table locally.
+2. Choose **Rebuild winner**. MLAgent creates a separate run with its own
+   predictor, evaluation and report. It reruns the winning plan offline, skips
+   the search and holdout scoring, then refits on all rows. Registration and
+   production approval remain separate decisions.
+3. Compare fold scores, row partitions and out-of-fold predictions. A match
+   covers validation results. The fitted predictor may differ at the byte level.
+   Review any change in Python, MLAgent code or library versions separately.
+   Older runs may support only score comparison.
+4. Choose **Export ZIP** to share a replay. The default archive contains the
+   training plan, column names, fingerprints, scores and dependency versions.
+   It omits predictors, credentials, local paths, agent notes and data rows.
+   Including data adds **every row and label, including the holdout**. Treat
+   these archives as private. Import with **Open replay ZIP** in any project.
+
+The same workflow is available from the CLI. Use a fresh output directory
+for each rebuild.
+
+```bash
+uv run mlagent run demo:wine --target target --planner fake --folds 3 --out runs/wine
+uv run mlagent reproduce runs/wine
+uv run mlagent reproduce runs/wine --export replay.zip
+uv run mlagent reproduce replay.zip --data demo:wine --out runs/wine-rebuilt
+uv run mlagent reproduce runs/wine --export wine-with-data.zip --include-data
+```
+
+A check returns JSON with `ready`, `files`, `differences` and a recipe
+`fingerprint`. Pass that fingerprint with `--expect` to require the same plan
+when rebuilding. A rebuild adds `comparison.status` with `matched`, `different`
+or `scores only`. Check these fields when automating verification. Checksums
+detect changes against the recorded values. They cannot authenticate the author.
+Open archives only from trusted sources. The app uses the installed environment
+and never installs dependencies from a replay.
+
+## Production
+
+1. Choose **Register model** on a completed run. Use the same name for later
+   versions with the same target and task. Each project has its own registry
+   in `runs/.workspace/production/<project-id>/`.
+2. In **Registry**, review the winning plan, validation result, schema, source
+   run, environment, dataset fingerprint and artifact checksum. Add a decision
+   note and **Approve version**. Promote a reviewed version to production.
+   One version per model can be in production. Training and scheduled reruns
+   never promote a model automatically.
+3. In **Deploy**, select **Start server**. Test the example JSON, edit its
+   fields and send another request. The local FastAPI endpoint listens on
+   loopback. Use **Copy URL** and **Copy token** for external clients.
+   `GET /health` is public. `GET /schema` and `POST /predict` require
+   `Authorization: Bearer <token>`. Send a JSON object with a `rows` array
+   containing 1–1,000 records, up to 2 MB. All used features are required.
+   Omit the target and split columns. The server returns predictions,
+   confidence where available and input warnings.
+4. In **Monitor**, refresh local traffic statistics or check a CSV or Parquet
+   table. Choose a second version to compare both on the same rows. Include
+   the target to calculate accuracy or mean absolute error on labeled rows.
+   Use **Score and export CSV** to save results in input order.
+
+Switching projects keeps local servers running. Each project can serve one
+version at a time. Stopping the server, replacing its production version,
+retiring it or quitting the app ends the session and invalidates the token.
+**Roll back** restores the previous approved version. Start its server in
+**Deploy**. Restoring an archived version returns it to candidate review.
+
+The registry copies artifacts independently of the source run. Only register
+trusted local runs. Loading a joblib predictor can execute Python code.
+Checksums detect changes after registration. Treat exported files as private.
+**Export FastAPI ZIP** includes a standalone Python service, Dockerfile,
+requirements, sample request and instructions. Provide a new `MLAGENT_TOKEN`
+for the exported service. Exported services do not send telemetry to MLAgent.
+For compatible numeric models, **Export ONNX** checks sample predictions
+against the original pipeline. Supply a float32 matrix in the order specified
+in the ONNX model’s `feature_names` metadata.
+
+Monitoring uses aggregate distributions of the original inputs and the
+packaged model’s predictions on training data. It skips the baseline if the
+local source is missing, changed or remote. The registry retains aggregate
+traffic counts and the most recent batch summary, including its filename.
+Individual request rows are not persisted. Shift is total variation distance
+across numeric quantile bins or the 32 most common categories, with separate
+missing and overflow bins. At 50 or more rows, a shift of at least 20% or an
+increase in missingness of at least 10 percentage points triggers a review
+recommendation. Use fresh labeled data to assess model quality before retraining.
+
+### Promotion checks
+
+In **Production → Registry**, choose **Edit checks** to set
+rules every model of the project must pass: a validation score limit, a score in
+every group of a column (accuracy for classification, mean absolute error for
+regression, groups of 20 or more validation rows), no drop against production on
+the same validation folds, prediction time, model file size, and no new or retyped
+input columns against production. Results appear on each version, **Preview
+checks** judges a run before you register it, and **Promote to production** is
+refused while a check fails. A check that cannot be judged is skipped and never
+blocks, for example when production used different validation rows. Rules live in
+`checks.json` beside the registry. Rollback is not gated.
+
+## Recipes, recovery, forks and schedules
+
+New runs save `recipe.json` with the complete settings, planner model and effort,
+ordered dataset fingerprint, and library versions. Completed experiments and their
+budgets are saved atomically in `run.json` before they appear in the app.
+
+Continue an interrupted run with **Resume run** in the app, or:
+
+```bash
+uv run mlagent resume runs/<id>
+```
+
+Resume checks that the data, settings, MLAgent code and library versions match. It keeps finished
+experiments, planner usage and stop counters. An experiment interrupted during fitting
+runs again. If packaging was interrupted, recovery reuses any holdout score already saved.
+A run that finished packaging is complete. Older runs created without recipes remain readable.
+
+Use **More actions** → **Fork run** to start a linked attempt with inherited settings. Its page compares
+its winner against the parent on matching cross-validation folds. A changed dataset,
+metric or split disables paired comparison. Reused holdout rows are flagged.
+
+Recipes can also be reused from the CLI. Explicit flags override inherited settings:
+
+```bash
+uv run mlagent run --recipe runs/<id>/recipe.json --parent-run <id> --budget 600
+```
+
+### Schedules
+
+Daily and weekly schedules persist under `runs/.schedules/`. The desktop app starts a
+separate Python worker when scheduling is enabled and reconnects to it on later launches.
+The machine must be awake. After a reboot, opening the app restarts the worker and one
+missed occurrence runs. Closing the app leaves scheduled training running.
+
+To manage the same schedules from the CLI:
+
+```bash
+uv run mlagent schedule set --run-dir runs/<id> --every daily
+uv run mlagent schedule list
+uv run mlagent schedule worker
+uv run mlagent schedule set --run-dir runs/<id> --every off
+```
+
+The CLI `set` command saves the schedule. Run `worker` to execute due jobs. Each schedule
+keeps its latest outcome and log. Model packaging remains automatic and deployment remains
+a human decision.
+
+### Chat context across providers
+
+Chat requests include the original goal and recent saved messages and tool outcomes,
+with provider attribution. This gives Claude, Codex and OpenCode shared context when
+switching providers or starting a replacement session. Long histories are shortened to
+fit a 24,000-character context allowance. Attached file paths transfer with messages.
