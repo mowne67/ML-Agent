@@ -157,6 +157,7 @@ function bindResearch() {
   document.querySelector('[data-action=thread-branch]').innerHTML = icon('branch');
   function create(branch) {
     if (threadBusy()) return alert('Finish the current action before creating a thread.');
+    $('thread-picker').hidePopover();
     const form = $('thread-form');
     form.reset();
     form.dataset.parent = branch ? researchId() : '';
@@ -196,8 +197,8 @@ function bindResearch() {
   Object.assign(actions,{
     'show-thread':()=>{showChat(true);chatInput.focus();},
     'thread-open':el=>{
+      $('thread-picker').hidePopover();
       if (el.dataset.id !== researchId()) return changeThread(el.dataset.id);
-      if (document.body.classList.contains('navigation-open')) actions['navigation-toggle']();
       actions['show-thread']();
     },
     'thread-create':()=>create(false), 'thread-branch':()=>create(true),

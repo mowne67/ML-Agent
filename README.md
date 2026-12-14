@@ -457,8 +457,8 @@ continues. A sidebar notice links to the result when a background run finishes.
 Returning to an open run tab during the session restores your Evaluation Studio
 or Experiment Studio work, including Playground inputs and predictions.
 
-Choose a conversation under **Threads** in the sidebar. Expand **Project runs**
-at the bottom to browse or search runs. Every project keeps **Overview**, **Data Studio**,
+The sidebar lists the project's runs; search them there. Threads are conversations, so
+you switch them from the thread name at the top of the assistant. Every project keeps **Overview**, **Data Studio**,
 **Features**, **New run**, **Agent Lab** and **Code** as fixed tabs. Runs and studio
 sessions open as closable tabs after them. **Tools** at the start of the tab row also
 lists **Reproduce** and **Production**. **Main** continues the
