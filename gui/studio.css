@@ -87,3 +87,7 @@
 }
 .overview-data { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 28px; }
 .overview-data .btn { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+.studio-connect { margin:24px 0; }
+.studio-connect summary { cursor:pointer; font-weight:600; }
+.studio-connect form { display:grid; gap:12px; max-width:640px; margin-top:12px; }
+.studio-connect label { display:grid; gap:6px; font-size:12px; color:var(--dim); }

@@ -5,7 +5,7 @@ import {EditorView, keymap} from '@codemirror/view';
 import {indentWithTab} from '@codemirror/commands';
 import {indentUnit, syntaxHighlighting, HighlightStyle} from '@codemirror/language';
 import {tags} from '@lezer/highlight';
-import {python} from '@codemirror/lang-python';
+import {python, pythonLanguage} from '@codemirror/lang-python';
 import {markdown} from '@codemirror/lang-markdown';
 import {Terminal} from '@xterm/xterm';
 import {FitAddon} from '@xterm/addon-fit';
@@ -73,6 +73,7 @@ function workbench(id) {
     <div class="dev-source"></div>
     <div class="dev-bar dev-console">
       <button data-do="output">Output</button><button data-do="python">Python console</button><button data-do="terminal">Terminal</button>
+      <button data-do="variables">Variables</button>
       <span class="dev-env"></span><button data-do="clear">Clear</button>
       <button data-do="end">End shell</button><button data-do="toggle" aria-label="Toggle bottom panel">⌄</button>
     </div>
@@ -80,7 +81,7 @@ function workbench(id) {
       <div class="dev-python" hidden><pre class="dev-history"></pre>
         <div><textarea rows="2" class="dev-prompt" placeholder="Enter to run · Shift+Enter for a new line" aria-label="Python console"></textarea>
         <button data-do="submit">Execute</button><button data-do="python-reset">Reset console</button></div></div>
-      <pre class="dev-log"></pre><div class="dev-term" hidden></div>
+      <pre class="dev-log"></pre><div class="dev-term" hidden></div><div class="dev-vars dev-table" hidden></div>
     </div>`;
   const q=selector=>root.querySelector(selector);
   const button=action=>q('[data-do="'+action+'"]');
@@ -92,7 +93,19 @@ function workbench(id) {
   let token, terminal, shellToken, fit, pending=[], active=-1, tab='output', frame;
   const error = message=>{q('.dev-error').textContent=message; q('.dev-error').hidden=!message;};
   const graph=pipelineGraph(q('.dev-graph'),()=>editors[0],()=>api.experimentOptions());
-  const tools=panels(root,call,error,list);
+  // The live session behind the open file: a notebook's kernel, or the Python console for a script.
+  const kernel=()=>book?{token}:{token:tools.token(),console:true};
+  const tools=panels(root,call,error,list,kernel);
+  // Names and attributes from that session, beside the editor's own completions.
+  async function complete(context) {
+    const line=context.state.doc.lineAt(context.pos), text=line.text.slice(0,context.pos-line.from);
+    if(!context.explicit && !/[\w.]$/.test(text)) return null;
+    const found=await call('complete',{...kernel(),line:text}).catch(()=>null);
+    // IPython answers an attribute with its dot (".head" for ".he") and offers magics, which a file cannot use.
+    const dot=found?.text.startsWith('.')?1:0;
+    const options=(found?.matches||[]).filter(m=>!m.startsWith('%')).map(m=>({label:m.slice(dot),type:dot?'property':'variable'}));
+    return options.length?{from:context.pos-found.text.length+dot,options,validFor:/^\w*$/}:null;
+  }
   function refresh() {
     button('graph').hidden=!!book;
     button('candidate').hidden=!!book || !cells[0]?.source.startsWith('# MLAgent reference ');
@@ -128,7 +141,7 @@ function workbench(id) {
     log.hidden=which!=='output';
     termBox.hidden=which!=='terminal';
     tools.show(which);
-    for(const item of ['output','terminal','python']) button(item).setAttribute('aria-pressed',item===which);
+    for(const item of ['output','terminal','python','variables']) button(item).setAttribute('aria-pressed',item===which);
     button('toggle').textContent='⌄';
     refresh();
     if(which==='terminal') requestAnimationFrame(()=>{fit?.fit(); terminal?.focus();});
@@ -165,7 +178,7 @@ function workbench(id) {
       node.querySelector('pre').textContent=outputText(cell);
       const view=new EditorView({parent:node.querySelector('.dev-editor'),doc:asText(cell.source),
         extensions:[readOnly.of(EditorState.readOnly.of(false)),keymap.of([indentWithTab]),basicSetup,indentUnit.of('    '),syntaxHighlighting(colors),
-          code?python():markdown(),EditorView.contentAttributes.of({'aria-label':book?'Cell '+(i+1):'Python source'}),
+          code?[python(),pythonLanguage.data.of({autocomplete:complete})]:markdown(),EditorView.contentAttributes.of({'aria-label':book?'Cell '+(i+1):'Python source'}),
           EditorView.updateListener.of(update=>{
             if(update.docChanged) {cell.source=update.state.doc.toString(); changed();if(!book)graph.changed();}
           })]});
@@ -407,7 +420,7 @@ estimator = ${estimator}(n_estimators=80, random_state=42)
       const {dir,plan}=graph.candidate();
       return actions['xp-from-code'](dir,plan,name);
     }
-    if(action==='python') return show('python');
+    if(action==='python' || action==='variables') return show(action);
     if(['packages','vscode','cursor','submit','python-reset'].includes(action)||(action==='clear'&&tab==='python')) return tools.action(action);
     if(action==='terminal') return shell();
     if(action==='end') {shellToken=null; await call('end'); terminal.writeln('\r\nShell closed.');refresh();return;}

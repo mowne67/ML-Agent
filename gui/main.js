@@ -1,7 +1,7 @@
 // Electron main process owns the window, training and developer subprocesses.
 const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
 
-nativeTheme.themeSource = 'light';   // renderer restores the saved palette before its first paint
+nativeTheme.themeSource = 'dark';   // renderer restores the saved palette before its first paint
 ipcMain.handle('set-theme', (_e, theme) => {
   if (theme !== 'light' && theme !== 'dark') throw new Error('unknown theme');
   nativeTheme.themeSource = theme;
@@ -94,7 +94,7 @@ ipcMain.handle('workspace', () => {
   }
   const agents = Object.fromEntries(list.map(p=>{
     try { return [p.id,lab.read(p.id)]; }
-    catch { return [p.id,{memory:{},history:[],pending:null,loadError:true}]; }
+    catch { return [p.id,{memory:{},history:[],pending:{},loadError:true}]; }
   }));
   for (const p of list) p.analyses=savedAnalyses(p.id);
   return { projects: list, root: RUNS, datasets, agents };
@@ -134,7 +134,20 @@ let win = null;
 let child = null, activeDir = null, manualRun = false;
 ipcMain.handle('experiment-options', () => collectJson(['experiment-options']));
 ipcMain.handle('agent-lab', (_e,id,options)=>lab.request(id,options));
-ipcMain.handle('experiment-start', (_e, ...args) => startExperiments(...args));
+ipcMain.handle('experiment-start', (_e, project, dir, queue, budget) => {
+  // Code enters a queue only below, from a file the user already ran.
+  if (queue?.candidates?.some?.((c) => c?.component)) throw new Error('Package local Python from its experiment row.');
+  return startExperiments(project, dir, queue, budget);
+});
+// A local Python experiment becomes a real run: the reference pipeline with the saved component swapped in.
+ipcMain.handle('experiment-package', (_e, project, dir, key) => {
+  const part = developer.component(project, dir, key);
+  const record = JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'run.json'), 'utf8'));
+  if (!record.winner) throw new Error('Select a completed project run.');
+  const shown = { plan: record.experiments.find((e) => e.id === record.winner.id).plan, source: `Local Python · ${part.name}`, tags: 'Custom' };
+  const started = startExperiments(project, dir, { workers: 1, candidates: [{ ...shown, component: part }] }, 86400);
+  return { ...started, queue: { workers: 1, candidates: [shown] } };
+});
 function startExperiments(project, dir, queue, budget) {
   if (child) throw new Error('A run is already in progress.');
   const folder = insideRuns(dir);
@@ -393,8 +406,26 @@ function chatContext(key, about) {
       : 'This conversation is about a run the user is setting up and has not started. It becomes that run\'s conversation when the run starts.',
     'The chat draws charts. To show one, write a fenced code block whose language is `chart`, holding JSON such as {"type":"bar","title":"Fold scores","x":["Fold 1","Fold 2"],"series":[{"name":"ROC AUC","values":[0.91,0.93]}]}. "type" is "bar" (one horizontal bar per x label) or "line" (x in order). Up to six series, numbers only in "values". Do not make image files for charts.',
   ];
+  lines.push('The app\'s own tools are attached as the `mlagent` MCP server. list_runs, list_datasets, profile_data, query_data, diff_datasets, inspect_validation, worst_slices, explain_row, learning_curve and check_run read this project; prefer them to opening run folders by hand. propose_experiments leaves candidate pipelines for the user to approve in Agent Lab, which is the only way to start training from this chat.');
   if (about) lines.push(`What the app shows for it right now:\n${about}`);
   return lines.join('\n\n');
+}
+
+// The assistant's tools: `python -m mlagent.mcp`, scoped to the project and thread of the conversation.
+const TOOLS = { list_runs: 'Listed runs', list_datasets: 'Listed datasets', profile_data: 'Profiled a dataset',
+  query_data: 'Queried a dataset', diff_datasets: 'Compared dataset versions', inspect_validation: 'Inspected validation',
+  worst_slices: 'Searched for weak groups', explain_row: 'Explained a prediction', learning_curve: 'Fitted a learning curve',
+  check_run: 'Ran promotion checks', propose_experiments: 'Proposed experiments for review' };
+const toolLine = (tool, i = {}) => (TOOLS[tool] || `Used ${tool}`) + (typeof i.run === 'string' ? ` · ${i.run}` : '');
+function deskOf(key) {
+  const m = /^research:([^:]+):([a-f0-9-]{36})$/.exec(key);
+  if (m) return { project: m[1], thread: m[2] };
+  if (/^(project|draft):/.test(key)) return { project: key.slice(key.indexOf(':') + 1), thread: 'main' };
+  return { project: projects.read().assignments[key] || 'local', thread: 'main' };
+}
+function toolServer(key) {
+  const { project, thread } = deskOf(key);
+  return { command: PYTHON, args: ['-m', 'mlagent.mcp', '--runs', RUNS, '--project', project, '--thread', thread] };
 }
 
 const short = (p) => (p && p.startsWith(ROOT + path.sep) ? path.relative(ROOT, p) : p);
@@ -413,6 +444,7 @@ function onLines(stream, fn) {
 }
 
 function claudeTool(name, i = {}) {
+  if (name.startsWith('mcp__mlagent__')) return toolLine(name.slice(14), i);
   if (name === 'Bash') return `Ran ${command(i.command)}`;
   if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return `Edited ${short(i.file_path || i.notebook_path)}`;
   if (name === 'Read') return `Read ${short(i.file_path)}`;
@@ -421,6 +453,7 @@ function claudeTool(name, i = {}) {
 }
 
 function claudeAsk(name, i = {}) {
+  if (name.startsWith('mcp__mlagent__')) return { title: `MLAgent: ${(TOOLS[name.slice(14)] || name.slice(14)).toLowerCase()}`, detail: JSON.stringify(i, null, 2) };
   if (name === 'Bash') return { title: 'Run a command', detail: command(i.command) };
   if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) {
     return { title: `Edit ${short(i.file_path || i.notebook_path)}`, detail: i.new_string ?? i.content ?? i.new_source ?? '' };
@@ -433,6 +466,9 @@ function claudeAsk(name, i = {}) {
 function claudeTurn(o, t, context, out) {
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json',
     '--include-partial-messages', '--permission-prompt-tool=stdio',
+    '--mcp-config', JSON.stringify({ mcpServers: { mlagent: { ...toolServer(t.dir), env: { PYTHONPATH: ROOT } } } }),
+    // Reading the project needs no approval. A proposal does when the user asked to approve changes.
+    '--allowedTools', Object.keys(TOOLS).filter((n) => n !== 'propose_experiments').map((n) => `mcp__mlagent__${n}`).join(','),
     '--permission-mode', o.access === 'ask' ? 'manual' : 'auto', '--append-system-prompt', context,
     ...(o.model ? ['--model', o.model] : []), ...(o.effort ? ['--effort', o.effort] : []),
     ...[...new Set(o.files.map((f) => path.dirname(f)))].flatMap((d) => ['--add-dir', d]),
@@ -456,12 +492,14 @@ function claudeTurn(o, t, context, out) {
       else if (ev.type === 'content_block_stop' && b?.type === 'tool_use') {
         let input = {};
         try { input = JSON.parse(b.json || '{}'); } catch { /* cut short; the name is enough */ }
-        calls.set(b.id, claudeTool(b.name, input));
+        calls.set(b.id, { text: claudeTool(b.name, input), name: b.name, input });
       }
     } else if (e.type === 'user') {
       for (const c of Array.isArray(e.message?.content) ? e.message.content : []) {
         if (c.type === 'tool_result' && calls.has(c.tool_use_id) && !declined.has(c.tool_use_id)) {
-          out.item({ kind: 'tool', text: `${calls.get(c.tool_use_id)}${c.is_error ? ' (failed)' : ''}` });
+          const call = calls.get(c.tool_use_id);
+          out.item({ kind: 'tool', text: `${call.text}${c.is_error ? ' (failed)' : ''}` });
+          if (!c.is_error && call.name.startsWith('mcp__mlagent__')) out.used(call.name.slice(14), call.input);
         }
       }
     } else if (e.type === 'control_request' && e.request?.subtype === 'can_use_tool') {
@@ -517,7 +555,10 @@ function codexItem(it, out) {
   if (it.type === 'commandExecution') out.item({ kind: 'tool', text: `Ran ${command(it.command)}${it.exitCode ? ` (exit ${it.exitCode})` : ''}` });
   else if (it.type === 'fileChange') out.item({ kind: 'tool', text: `Edited ${it.changes.map((c) => short(c.path)).join(', ')}` });
   else if (it.type === 'webSearch') out.item({ kind: 'tool', text: `Searched the web for ${it.query}` });
-  else if (it.type === 'mcpToolCall') out.item({ kind: 'tool', text: `Used ${it.server} ${it.tool}` });
+  else if (it.type === 'mcpToolCall' && it.server === 'mlagent') {
+    out.item({ kind: 'tool', text: `${toolLine(it.tool, it.arguments || {})}${it.status === 'failed' ? ' (failed)' : ''}` });
+    if (it.status !== 'failed') out.used(it.tool, it.arguments || {});
+  } else if (it.type === 'mcpToolCall') out.item({ kind: 'tool', text: `Used ${it.server} ${it.tool}` });
   // reasoning, plans and the echo of the user's own message stay out of the transcript
 }
 
@@ -534,6 +575,9 @@ function codexTurn(o, t, context, out) {
     } else if (m.method === 'item/fileChange/requestApproval') {
       const changes = started.get(p.itemId)?.changes || [];
       out.ask({ title: `Edit ${changes.map((c) => short(c.path)).join(', ') || 'files'}`, detail: changes.map((c) => c.diff).join('\n'), reason: p.reason }, reply(m.id));
+    } else if (m.method === 'mcpServer/elicitation/request') {
+      out.ask({ title: `Use a ${p.serverName} tool`, detail: p.message ?? '' },
+        (allow) => rpc.send({ id: m.id, result: { action: allow ? 'accept' : 'decline', content: allow ? {} : null } }));
     } else if (m.method === 'error' && !p.willRetry) out.item({ kind: 'error', text: p.error?.message || 'Codex reported an error.' });
     else if (m.method === 'turn/completed') {
       if (p.turn.status === 'failed' && p.turn.error) out.item({ kind: 'error', text: p.turn.error.message });
@@ -544,7 +588,9 @@ function codexTurn(o, t, context, out) {
   const run = { proc: rpc.proc, completed: false };
   (async () => {
     await rpc.ready;
-    const settings = { cwd: ROOT, approvalPolicy: o.access === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write' };
+    const settings = { cwd: ROOT, approvalPolicy: o.access === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write',
+      // A dotted key adds one server and leaves the user's own in place.
+      config: { 'mcp_servers.mlagent': { ...toolServer(t.dir), env: { PYTHONPATH: ROOT } } } };
     let th = t.sessions.codex && (await rpc.call('thread/resume', { threadId: t.sessions.codex, ...settings }).catch(() => null))?.thread;
     if (!th) {
       if (t.sessions.codex) out.item({ kind: 'note', text: lost('codex') });
@@ -580,6 +626,8 @@ function opencodeTurn(o, t, context, out) {
         if ((c.status === 'completed' || c.status === 'failed') && !c.shown && !declined.has(u.toolCallId)) {
           c.shown = true;
           out.item({ kind: 'tool', text: `${opencodeTool(c)}${c.status === 'failed' ? ' (failed)' : ''}` });
+          const own = opencodeOwn(c);
+          if (own && c.status === 'completed') out.used(own, c.rawInput || {});
         }
       }
     } else if (m.method === 'session/request_permission') {
@@ -601,7 +649,7 @@ function opencodeTurn(o, t, context, out) {
   };
   (async () => {
     await rpc.call('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'mlagent', title: 'MLAgent', version: app.getVersion() } });
-    const where = { cwd: ROOT, mcpServers: [] };
+    const where = { cwd: ROOT, mcpServers: [{ name: 'mlagent', ...toolServer(t.dir), env: [{ name: 'PYTHONPATH', value: ROOT }] }] };
     if (t.sessions.opencode) {
       session = (await rpc.call('session/resume', { sessionId: t.sessions.opencode, ...where }).catch(() => null)) && t.sessions.opencode;
       if (!session) out.item({ kind: 'note', text: lost('opencode') });
@@ -632,8 +680,12 @@ function opencodeAsk(c) {
   return { title: `Use ${c.title || c.name || 'a tool'}`, detail: JSON.stringify(i, null, 2) };
 }
 
+// OpenCode names a server's tool server_tool.
+const opencodeOwn = (c) => { const m = /mlagent_+(\w+)/.exec(c.title || c.name || ''); return m && TOOLS[m[1]] ? m[1] : null; };
+
 function opencodeTool(c) {
   const i = c.rawInput || {};
+  if (opencodeOwn(c)) return toolLine(opencodeOwn(c), i);
   if (c.kind === 'execute') return `Ran ${command(i.command ?? c.title ?? '')}`;
   if (c.kind === 'edit' || c.kind === 'delete' || c.kind === 'move') return `Edited ${short(i.filePath ?? i.path ?? c.locations?.[0]?.path ?? c.title)}`;
   if (c.kind === 'read') return `Read ${short(i.filePath ?? i.path ?? c.locations?.[0]?.path ?? c.title)}`;
@@ -782,7 +834,23 @@ ipcMain.handle('chat-send', (_e, o) => {
       emit(item);
       asks.set(item.id, { item, t, respond });
     },
+    // One of the app's own tools finished: link what it looked at, once per turn.
+    used: (tool, input = {}) => {
+      const link = (type, ref, label) => {
+        if (linked.has(type + ref)) return;
+        linked.add(type + ref);
+        emit({ kind: 'artifact', type, ref, label: label.slice(0, 500), at: Date.now() });
+      };
+      if (tool === 'propose_experiments') {
+        const { project } = deskOf(t.dir);
+        const { state, added } = lab.collect(project);
+        if (added.length) send({ kind: 'lab', project, state });
+        for (const a of added) link('plan', a.plan.id, `Review plan · ${a.plan.objective}`);
+      } else if (typeof input.run === 'string') link('run', input.run, `${TOOLS[tool]} · ${input.run}`);
+      else if (typeof input.dataset === 'string') link('data', input.dataset, TOOLS[tool]);
+    },
   };
+  const linked = new Set();
   const before = snapshot();
   let err = '';
   const finish = (error) => {
@@ -798,6 +866,7 @@ ipcMain.handle('chat-send', (_e, o) => {
     }
     const changes = changesSince(before);
     if (changes) emit(changes);
+    try { out.used('propose_experiments'); } catch { /* a proposal the turn left behind is picked up next time */ }
     finished = true;
     turn = null;
     saveThread(t);
@@ -854,7 +923,7 @@ app.whenReady().then(() => {
     minWidth: 1000,
     minHeight: 560,
     title: 'MLAgent',
-    backgroundColor: '#ffffff',   // matches the default palette before the page paints
+    backgroundColor: '#191c23',   // matches the default palette before the page paints
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

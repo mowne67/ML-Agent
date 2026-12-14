@@ -219,6 +219,17 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
               "budget": {"elapsed_s": round(budget.elapsed, 2), "experiments": budget.experiments,
                          "tokens": budget.tokens}})
 
+    def construct(plan: ExperimentPlan, component=None):
+        """The pipeline a plan describes, with the user's own component swapped in."""
+        pipe = tools.build(plan, prof, seed=cfg.seed)
+        if component is None:
+            return pipe, None
+        from .developer import attach, load_component
+        module, version = load_component(component.name, component.source)
+        if not attach(pipe, module):
+            raise ValueError("Define estimator or transformer in the component.")
+        return pipe, {"name": component.name, "version": version}
+
     def attempt(plan: ExperimentPlan, stage: str, *, index=None, pool=None):
         record = {
             "id": (len(experiments) if index is None else index) + 1,
@@ -228,14 +239,20 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
             "plan_hash": plan.hash(),
             "plan": plan.model_dump(),
         }
+        component = None
         if manual:
-            record.update(planner.candidates[index].model_dump(exclude={"plan"}))
+            component = planner.candidates[index].component
+            record.update(planner.candidates[index].model_dump(exclude={"plan", "component"}))
         reasons = policy.check(plan, prof, cfg.allow)
         if reasons:
             record |= {"status": "rejected", "rejection_reasons": reasons}
             return record
         try:
-            pipe = tools.build(plan, prof, seed=cfg.seed)
+            pipe, custom = construct(plan, component)
+            if custom:
+                # The plan only names the preprocessing a component builds on.
+                record |= {"component": custom, "stage": "custom", "label": "custom · " + custom["name"],
+                           "plan_hash": custom["version"][:12]}
         except Exception as exc:
             return record | {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
@@ -393,8 +410,10 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
         raise RuntimeError(f"no candidate produced a valid score (stop reason: {stop_reason}); see {out_dir}/run.json")
 
     winner = leaderboard[0]
-    winning_plan = ExperimentPlan(**next(e["plan"] for e in experiments if e["id"] == winner["id"]))
-    pipe = tools.build(winning_plan, prof, seed=cfg.seed)
+    winning = next(e for e in experiments if e["id"] == winner["id"])
+    winning_plan = ExperimentPlan(**winning["plan"])
+    custom = planner.candidates[winner["id"] - 1].component if winning.get("component") else None
+    pipe, _ = construct(winning_plan, custom)
 
     run_record["winner"] = winner
     # Columns the winner dropped were never seen by the model; reporting an importance
@@ -408,17 +427,21 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     if replay:
         run_record["replay"] = reproduce.compare(replay, run_record, recipe["environment"])
     if not replay and hold is not None and "holdout" not in run_record:
-        raw = tools.score_holdout(pipe, X, y, hold, cfg.target, metric)
-        run_record["holdout"] = {"rows": len(hold), "score": round(_display(raw, metric), 6)}
+        raw = tools.score_holdout(pipe, X, y, hold, cfg.target, metric, cfg.seed)
+        run_record["holdout"] = {"rows": len(hold), "score": round(_display(raw["score"], metric), 6),
+                                 "interval": _span(raw["interval"], metric)}
         write_json(out_dir / "run.json", run_record)
 
     # The holdout has done its one job; the packaged model learns from every row.
     fitted = tools.train(pipe, full.drop(columns=[cfg.target]), full[cfg.target])
     schema = tools.make_schema(full, prof, metric)
-    schema["model"] = winning_plan.model
+    schema["model"] = "custom" if custom else winning_plan.model
     if cfg.features:
         schema["features"] = cfg.features
-        run_record["selected_features"] = list(map(str, fitted[:-1].get_feature_names_out()))
+        try:
+            run_record["selected_features"] = list(map(str, fitted[:-1].get_feature_names_out()))
+        except (AttributeError, ValueError):
+            pass  # a component need not name its outputs
         if "clock" in prof:
             name = prof["clock"]
             s = full[name]
@@ -429,7 +452,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                 clock["example"] = str(s.iloc[-1])
             schema["columns"].append(clock)
     schema["split_columns"] = split_cols      # accepted but ignored at predict time
-    run_record["artifacts"] = tools.package(fitted, schema, run_record, leaderboard, out_dir)
+    run_record["artifacts"] = tools.package(fitted, schema, run_record, leaderboard, out_dir, by_value=bool(custom))
     run_record["package_bytes"] = (out_dir / "predictor.joblib").stat().st_size
     (out_dir / "report.md").write_text(_report(run_record, leaderboard))
     run_record["artifacts"]["report.md"] = str(out_dir / "report.md")
@@ -457,6 +480,11 @@ def _display(score: float, metric: str) -> float:
     return -score if metric.startswith("neg_") else score
 
 
+def _span(interval, metric: str):
+    """A raw bootstrap interval in display units, low end first."""
+    return interval and sorted(round(_display(v, metric), 6) for v in interval)
+
+
 def _leaderboard(experiments: list[dict], metric: str) -> list[dict]:
     scored = [e for e in experiments if e["status"] == "ok"]
     # Deterministic tie-breakers: better score, then faster, then simpler, then plan hash.
@@ -470,6 +498,8 @@ def _leaderboard(experiments: list[dict], metric: str) -> list[dict]:
             "metric": metric.removeprefix("neg_"),
             "score": round(_display(e["score"], metric), 6),
             "score_std": round(e["score_std"], 6),
+            # Two plain columns so the CSV stays flat.
+            **dict(zip(("ci_low", "ci_high"), _span(e.get("interval"), metric) or (None, None))),
             "fit_time_s": e["fit_time_s"],
             "predict_ms_per_1k_rows": e["predict_ms_per_1k_rows"],
             "n_features_out": e["n_features_out"],
@@ -497,6 +527,10 @@ def _noise_note(leaderboard: list[dict]) -> str:
     )
 
 
+def _between(interval) -> str:
+    return f", 95% bootstrap interval {interval[0]:.4g} to {interval[1]:.4g}" if interval else ""
+
+
 def _holdout_note(run_record: dict) -> list[str]:
     h = run_record.get("holdout")
     if run_record.get("replay"):
@@ -504,7 +538,7 @@ def _holdout_note(run_record: dict) -> list[str]:
     if not h:
         return []
     return [f"Holdout ({h['rows']} rows, never seen by the search, scored once): "
-            f"**{h['score']:.6g}**.", ""]
+            f"**{h['score']:.6g}**{_between(h.get('interval'))}.", ""]
 
 
 def _report(run_record: dict, leaderboard: list[dict]) -> str:
@@ -528,7 +562,8 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
         "",
         "## Winner",
         "",
-        f"`{winner['model']}` scoring **{winner['score']:.6g}** (std {winner['score_std']:.4g}), "
+        f"`{winner['model']}` scoring **{winner['score']:.6g}** (std {winner['score_std']:.4g}"
+        f"{_between(winner['ci_low'] is not None and (winner['ci_low'], winner['ci_high']))}), "
         f"fit {winner['fit_time_s']}s, {winner['predict_ms_per_1k_rows']}ms per 1k rows.",
         "",
         run_record.get("selection") or _noise_note(leaderboard),
@@ -574,6 +609,8 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
                  "optimistic because it was the best of several tries."
                  if "holdout" in run_record else "This replay only evaluates development folds."
                  if "replay" in run_record else "There is no untouched holdout set (--holdout 0)."),
+              "- Bootstrap intervals resample rows of the validation predictions. They leave out the "
+              "variation from refitting, and are too narrow for grouped or time-ordered rows.",
               "- Feature importance is permutation-based on a single 25% split and is unstable for correlated columns.",
               "- Leakage detection is a single-column screen; it cannot see leaks that require two columns together.",
               f"- Only {len(leaderboard)} candidate(s) produced a valid score out of "

@@ -23,6 +23,55 @@ def reference(config, fingerprint, plan):
     return X, y, folds, tools.build(candidate, profile, cfg.seed)
 
 
+def load_component(name, text):
+    """Execute trusted local source once per version. Returns (module, sha256)."""
+    import hashlib
+    import sys
+    from types import ModuleType
+
+    import cloudpickle
+
+    data = text if isinstance(text, bytes) else text.encode()
+    version = hashlib.sha256(data).hexdigest()
+    key = "mlagent_component_" + version
+    module = sys.modules.get(key)
+    if module is None:
+        module = ModuleType(key)
+        module.__file__ = str(name)
+        sys.modules[key] = module
+        try:
+            exec(compile(data, str(name), "exec"), module.__dict__)
+        except BaseException:
+            del sys.modules[key]
+            raise
+        # A packaged predictor must load where this file does not exist.
+        cloudpickle.register_pickle_by_value(module)
+    return module, version
+
+
+def attach(pipe, module):
+    """Swap the module's estimator and transformer into a pipeline built from a plan.
+    Returns whether the module supplied either."""
+    estimator = getattr(module, "estimator", None)
+    transform = getattr(module, "transformer", None)
+    if estimator is not None:
+        pipe.set_params(model=estimator)
+    if transform is not None:
+        pipe.steps.insert(-1, ("custom", transform))
+    return estimator is not None or transform is not None
+
+
+def component_source(record, version):
+    """The saved text of a component that a run's own queue recorded."""
+    import hashlib
+
+    for item in record.get("queue", {}).get("candidates", []):
+        part = item.get("component")
+        if part and hashlib.sha256(part["source"].encode()).hexdigest() == version:
+            return part
+    raise ValueError("This run no longer holds the code of its custom component.")
+
+
 def evaluate_component(record, source, version, dest):
     """Run an explicitly trusted local plugin, never a plan supplied by a provider."""
     import hashlib
@@ -30,7 +79,6 @@ def evaluate_component(record, source, version, dest):
     import sys
     import tempfile
     from pathlib import Path
-    from types import ModuleType
     from .persistence import write_json, environment
 
     text = source.read_bytes()
@@ -39,19 +87,10 @@ def evaluate_component(record, source, version, dest):
     cfg = record["config"]
     winner = next(e for e in record["experiments"] if e["id"] == record["winner"]["id"])
     X, y, splits, pipe = reference(cfg, record["dataset_id"], winner["plan"])
-    module = ModuleType("mlagent_component_" + version)
-    module.__file__ = str(source)
-    sys.modules[module.__name__] = module
-    exec(compile(text, str(source), "exec"), module.__dict__)
-    estimator = getattr(module, "estimator", None)
-    transform = getattr(module, "transformer", None)
+    module, _ = load_component(source, text)
     metric = getattr(module, "scorer", None)
-    if all(item is None for item in (estimator, transform, metric)):
+    if not attach(pipe, module) and metric is None:
         raise ValueError("Define estimator, transformer or scorer in the selected Python file.")
-    if estimator is not None:
-        pipe.set_params(model=estimator)
-    if transform is not None:
-        pipe.steps.insert(-1, ("custom", transform))
     if metric is not None and not callable(metric):
         raise ValueError("scorer must follow the sklearn scorer interface.")
     dest = Path(dest)

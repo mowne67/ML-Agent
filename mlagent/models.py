@@ -50,6 +50,28 @@ class ManagedClassifier(ClassifierMixin, BaseEstimator):
         return self.estimator_.decision_function(X)
 
 
+class Decided(ClassifierMixin, BaseEstimator):
+    """A fitted binary classifier with a reviewed operating point: optional
+    probability calibration, then a threshold on the positive class."""
+    def __init__(self, model, threshold=0.5, calibrator=None):
+        self.model = model
+        self.threshold = threshold
+        self.calibrator = calibrator
+
+    @property
+    def classes_(self):
+        return self.model.classes_
+
+    def predict_proba(self, X):
+        p = self.model.predict_proba(X)[:, 1]
+        if self.calibrator is not None:
+            p = self.calibrator.predict(p)
+        return np.column_stack((1 - p, p))
+
+    def predict(self, X):
+        return self.classes_[(self.predict_proba(X)[:, 1] >= self.threshold).astype(int)]
+
+
 class _Blend(BaseEstimator):
     def __init__(self, seed, estimators):
         self.seed = seed

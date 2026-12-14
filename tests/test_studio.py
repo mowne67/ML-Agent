@@ -97,3 +97,28 @@ def test_refresh_local_source_preserves_old_rows(tmp_path):
     assert fresh["meta"]["version"] == 2
     assert fresh["stats"]["rows"] == 2
     assert studio.load(first["id"])[2]["rows"] == 1
+
+
+def test_version_diff_and_database_import(tmp_path, sample):
+    studio = Studio(tmp_path / "studio")
+    file = tmp_path / "shop.duckdb"
+    with duckdb.connect(str(file)) as db:
+        db.register("rows", sample.assign(cost=[1., 2, 2, 3, 4, 4, 5, 6]))
+        db.execute("CREATE TABLE orders AS SELECT * FROM rows")
+    first = studio.request(dict(action="connect", kind="duckdb", target=str(file), sql="SELECT * FROM orders"))["meta"]
+    assert first["recipe"] == dict(op="import", source="db:duckdb", sql="SELECT * FROM orders") and first["rows"] == 8
+    with pytest.raises(ValueError, match="read-only SELECT"):
+        studio.request(dict(action="connect", kind="duckdb", target=str(file), sql="DROP TABLE orders"))
+    with pytest.raises(ValueError, match="local files"):
+        studio.request(dict(action="refresh", id=first["id"]))
+    with pytest.raises(ValueError) as failed:
+        studio.request(dict(action="connect", kind="duckdb", target=str(tmp_path / "secret-password.duckdb"), sql="SELECT 1"))
+    assert "secret-password" not in str(failed.value)
+    token = studio.request(dict(action="preview", id=first["id"], recipe=dict(
+        op="sql", sql="SELECT name, cost * 100 AS cost, CAST(target AS VARCHAR) AS target, 1 AS extra FROM data WHERE cost > 1")))["token"]
+    second = studio.request(dict(action="save", id=first["id"], token=token))["meta"]
+    change = studio.request(dict(action="diff", id=second["id"], other=first["id"]))
+    assert change["rows"] == [8, 7] and change["added"] == ["extra"] and change["removed"] == []
+    assert change["retyped"][0]["name"] == "target" and change["changes"][0]["name"] == "cost"
+    assert change["changes"][0]["shift"] > .8
+    json.dumps(change, allow_nan=False)

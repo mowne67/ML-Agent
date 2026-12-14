@@ -12,6 +12,21 @@ function productionContext() {
     traffic:data.traffic.rows,monitoring:data.traffic.advice}) : 'No version selected.';
 }
 
+const prodKinds={cv:'Validation score limit',slice:'Score in every group of a column',regression:'No drop against production',
+  latency:'Prediction time, ms per 1,000 rows',size:'Model file size, MB',schema:'No new input columns against production'};
+const prodLimits={cv:'At least, or at most for errors',slice:'Accuracy at least, or MAE at most',regression:'Allowed drop, default 0',latency:'At most',size:'At most'};
+const prodResults=list=>`<ul class="prod-checks">${list.map(c=>`<li class="${esc(c.status)}"><b>${esc(c.status)}</b>${esc(c.rule)}<small>${esc(c.detail)}</small></li>`).join('')}</ul>`;
+
+function prodRules(d) {
+  return `<h2>Promotion checks</h2>
+    <p class="dim">Every model in this project must pass these before it can be promoted. A check that cannot be judged is skipped and never blocks.</p>
+    ${d.rules.map((r,i)=>`<div class="prod-rule" data-i="${i}"><select name="rule-kind" aria-label="Check">${studioOptions(Object.entries(prodKinds),r.kind)}</select>
+      ${r.kind==='slice'?`<input name="rule-column" aria-label="Column" placeholder="Column" value="${esc(r.column??'')}">`:''}
+      ${r.kind==='schema'?'':`<input name="rule-limit" type="number" step="any" aria-label="Limit" placeholder="${prodLimits[r.kind]}" value="${esc(r.limit??'')}">`}
+      ${prodButton('rule-drop','Remove')}</div>`).join('')}
+    <div class="prod-line">${prodButton('rule-add','Add check')}${prodButton('rules-save','Save checks',true)}${prodButton('rules-cancel','Cancel')}</div>`;
+}
+
 function prodSetup(d) {
   const runs=projectRuns().filter(r=>r.status==='completed' && r.winner);
   if(!runs.length) return `<h2>Train your first model</h2><p>Register the winner from a completed run to review, deploy and monitor it.</p>
@@ -26,16 +41,20 @@ function prodSetup(d) {
     <label>Model name<input name="name" required maxlength="80" value="${esc(d.name || r.target)}" list="prod-names"></label>
     <datalist id="prod-names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
     <label>Version notes<input name="note" maxlength="500" value="${esc(d.note)}" placeholder="What changed in this run?"></label>
-    <button class="btn primary">Register candidate</button>${d.data.id?prodButton('cancel','Cancel'):''}</form>`;
+    ${d.decision?.dir===d.dir?`<p>Registers the operating point reviewed in Evaluation: threshold <b>${fmt(d.decision.threshold)}</b>${d.decision.calibrate?' on calibrated probabilities':''}. ${prodButton('decision-drop','Use the model’s own')}</p>`:''}
+    ${d.assessed?.dir===d.dir?prodResults(d.assessed.list):''}
+    <button class="btn primary">Register candidate</button>${d.data.rules.length?prodButton('assess','Preview checks'):''}${d.data.id?prodButton('cancel','Cancel'):''}</form>`;
 }
 
 function prodCard(d,v) {
   const current=d.data.versions.find(row=>row.name===v.name && row.stage==='production');
   const prev=d.data.versions.find(row=>row.id===v.previous);
   const info=[['Cross-validation',fmt(v.winner.score)],['Metric',metricName(v.winner.metric)],['Target',v.target],['Package',size(v.size)]];
+  const failing=v.checks?.some(c=>c.status==='fail');
   const actions={
     candidate:prodButton('approve','Approve version',true)+prodButton('archive','Archive'),
-    approved:prodButton('promote','Promote to production',true)+prodButton('archive','Archive'),
+    approved:(failing?'<button type="button" class="btn primary" disabled title="A promotion check fails">Promote to production</button>'
+      :prodButton('promote','Promote to production',true))+prodButton('archive','Archive'),
     production:prodButton('deploy','Deployment settings',true)+(prev?.stage==='approved'?prodButton('rollback','Roll back to v'+prev.version):'')+prodButton('retire','Retire'),
     archived:prodButton('restore','Restore as candidate',true)
   };
@@ -43,6 +62,11 @@ function prodCard(d,v) {
   return `<div class="prod-line"><h2>${esc(modelName(v.winner.model))}</h2><span class="prod-stage ${v.stage}">${esc(v.stage)}</span><span class="dim">${esc(v.task)}</span></div>
     <div class="prod-metrics">${info.map(([k,n])=>`<div>${k}<strong>${esc(n)}</strong></div>`).join('')}</div>
     <p>From ${esc(basename(v.source))} · ${esc(when(v.created))} ${run?`<button class="link" data-action="open-run" data-dir="${esc(v.run)}">Inspect run ↗</button>`:''}</p>
+    ${v.decision?`<p>Operating point: threshold <b>${fmt(v.decision.threshold)}</b>${v.decision.calibrate?' on isotonic-calibrated probabilities':''}. Validation scores describe the model before this choice.</p>`:''}
+    <h2>Promotion checks</h2>
+    ${!d.data.rules.length?'<p class="dim">No checks yet. Add rules every model of this project must pass before promotion.</p>'
+      :v.checks?prodResults(v.checks):'<p class="dim">Not judged against the current checks and production version.</p>'}
+    <div class="prod-line">${d.data.rules.length?prodButton('check','Run checks'):''}${prodButton('rules','Edit checks')}</div>
     <details><summary>Model card and lineage</summary>
       <p>${d.data.schema.columns.filter(c=>c.used).length} input features · ${esc(v.task)} · ${esc(v.target)}</p>
       ${v.holdout?`<p>Holdout ${fmt(v.holdout.score)} · ${v.holdout.rows} rows</p>`:''}
@@ -73,7 +97,7 @@ function prodDeploy(d,v) {
     <h2>Deployment files</h2>
     ${['production','approved'].includes(v.stage)?`
     <p>Export a standalone FastAPI service with a Dockerfile, environment requirements, example request and model snapshot. Treat the files as sensitive.</p>
-    <div class="prod-line">${prodButton('export','Export FastAPI ZIP')}${schema.columns.every(c=>!c.used || c.dtype==='numeric')?prodButton('onnx','Export ONNX'):''}</div>
+    <div class="prod-line">${prodButton('export','Export FastAPI ZIP')}${!v.decision && schema.model!=='custom' && schema.columns.every(c=>!c.used || c.dtype==='numeric')?prodButton('onnx','Export ONNX'):''}</div>
     <p class="dim">ONNX supports compatible numeric pipelines. Use a float32 matrix in the order recorded in feature_names metadata.</p>`:
     '<p>Approve the version to export its deployment files.</p>'}
     <h2>Batch inference</h2><p>Score a CSV or Parquet table and save the predictions as CSV. Include the target to measure performance.</p>
@@ -115,7 +139,7 @@ function mountProduction() {
       `<button type="button" data-prod="${key}" aria-pressed="${d.tab===key}">${label}</button>`).join('')}</nav>`:'';
   main.innerHTML=`<div class="page lab production"><fieldset ${d.busy?'disabled':''}>${header}${nav}
     ${d.error?`<p class="error" role="alert">${esc(d.error)}</p>`:''}${d.notice?`<p role="status">${esc(d.notice)}</p>`:''}
-    ${d.busy?'<p class="busy">Working…</p>':!data?'':!v || d.add?prodSetup(d):d.tab==='deploy'?prodDeploy(d,v):d.tab==='monitor'?prodMonitor(d,v):prodCard(d,v)}
+    ${d.busy?'<p class="busy">Working…</p>':!data?'':d.rules?prodRules(d):!v || d.add?prodSetup(d):d.tab==='deploy'?prodDeploy(d,v):d.tab==='monitor'?prodMonitor(d,v):prodCard(d,v)}
     </fieldset></div>`;
 }
 
@@ -134,7 +158,9 @@ async function prodRequest(action, options={}) {
       d.reply=null; d.challenger=d.note='';
     }
     d.data=data;
-    if(action==='register') {d.add=false;d.tab='registry';d.name='';}
+    if(action==='register') {d.add=false;d.tab='registry';d.name='';d.decision=d.assessed=null;}
+    if(action==='rules') d.rules=null;
+    if(action==='assess') {d.assessed={dir:options.dir,list:data.result};return;}
     if(action==='batch') d.tab='monitor';
     if(['register','promote','approve','retire','archive','restore','rollback','batch','test'].includes(action)) await refreshRuns();
     if(data.saved) d.notice='Saved '+data.saved;
@@ -159,10 +185,13 @@ function bindProduction() {
   main.addEventListener('input',e=>{
     if(!e.target.closest('.production')) return;
     if(['note','name','body','dir','challenger'].includes(e.target.name)) prodState()[e.target.name]=e.target.value;
+    const row=e.target.closest('.prod-rule');
+    if(row) prodState().rules[row.dataset.i][e.target.name.slice(5)]=e.target.value;
   });
   main.addEventListener('change',e=>{
     if(!e.target.closest('.production')) return;
     if(e.target.name==='version') prodRequest('list',{id:e.target.value});
+    if(e.target.name==='rule-kind') mountProduction();
     if(e.target.name==='dir' && !prodState().name) {
       $('prod-form').elements.name.value=projectRuns().find(r=>r.dir===e.target.value).target;
     }
@@ -170,7 +199,8 @@ function bindProduction() {
   main.addEventListener('submit',e=>{
     if(e.target.id!=='prod-form') return;
     e.preventDefault();
-    prodRequest('register',Object.fromEntries(new FormData(e.target)));
+    const d=prodState(), form=Object.fromEntries(new FormData(e.target));
+    prodRequest('register',{...form,decision:d.decision?.dir===form.dir?{threshold:d.decision.threshold,calibrate:d.decision.calibrate}:undefined});
   });
   main.addEventListener('click',async e=>{
     const key=e.target.closest('[data-prod]')?.dataset.prod;
@@ -181,6 +211,13 @@ function bindProduction() {
     if(['registry','deploy','monitor'].includes(key)) d.tab=key;
     else if(key==='new' || key==='cancel') {d.add=key==='new';d.name=d.note=d.dir='';}
     else if(key==='sample') {d.body=JSON.stringify(d.data.sample,null,2);d.reply=null;}
+    else if(key==='rules') d.rules=structuredClone(d.data.rules);
+    else if(key==='rules-cancel') d.rules=null;
+    else if(key==='rule-add') d.rules.push({kind:'cv',limit:''});
+    else if(key==='rule-drop') d.rules.splice(e.target.closest('.prod-rule').dataset.i,1);
+    else if(key==='rules-save') return prodRequest('rules',{rules:d.rules});
+    else if(key==='decision-drop') d.decision=null;
+    else if(key==='assess') return prodRequest('assess',{dir:d.dir,name:$('prod-form').elements.name.value});
     else if(key==='copy' || key==='token') {
       try {
         await navigator.clipboard.writeText(key==='token'?d.data.live.token:d.data.live.url+'/predict');

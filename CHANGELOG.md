@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.19.0
+
+- Give the chat assistant the app's own tools through a local MCP server: runs,
+  datasets, validation diagnostics, promotion checks and reviewable experiment
+  proposals. Each research thread holds its own Agent Lab proposal.
+- Package a local Python experiment as a real run that can be compared,
+  reproduced, registered and served.
+- Set per-project promotion checks. A failing check blocks Promote.
+- Find weak groups, fit learning curves, explain single predictions, preview
+  probability calibration and keep a reviewed threshold in a registered version.
+  Scores carry bootstrap intervals.
+- Complete code from the live Python session, browse its variables and open a
+  DataFrame in Data Studio.
+- Compare dataset versions and import a query from PostgreSQL, MySQL, SQLite,
+  DuckDB or S3.
+- Start in dark mode. A saved light-mode choice is kept.
+- Fix prediction time per 1,000 rows, which was divided by the size of the last
+  validation fold instead of the timed sample.
+
 ## 0.18.1
 
 - The sidebar lists runs only. Switch threads from the thread name at the top of

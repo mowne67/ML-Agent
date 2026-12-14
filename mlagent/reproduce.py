@@ -50,6 +50,8 @@ class Replay(BaseModel):
     time_col: str | None
     allow: list[str]
     features: dict | None = None
+    # The hash of a local component. Its text stays in the run folder.
+    component: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     plan: ExperimentPlan
     scores: list[float]
     partitions: dict[str, str | None] | None
@@ -69,7 +71,8 @@ class Replay(BaseModel):
         return self
 
     def fingerprint(self):
-        body = self.model_dump(exclude={"features"} if self.features is None else set())
+        # Absent options stay out, so earlier runs keep their fingerprint.
+        body = self.model_dump(exclude={k for k in ("features", "component") if getattr(self, k) is None})
         if self.plan.balance == "none":
             body["plan"].pop("balance")
         content = json.dumps(body, sort_keys=True, allow_nan=False)
@@ -81,6 +84,7 @@ def specification(record, env):
     cfg = record["config"]
     return Replay(format=1, dataset=record["dataset_id"], environment=env,
                   features=cfg.get("features"), plan={**experiment["plan"], "rationale": ""},
+                  component=experiment.get("component", {}).get("version"),
                   scores=experiment["fold_scores"], partitions=record.get("partitions"),
                   predictions=experiment.get("oof", {}).get("fingerprint"),
                   **{k: cfg[k] for k in ("target", "metric", "folds", "seed", "holdout", "group_col", "time_col", "allow")})
@@ -152,10 +156,15 @@ def _archive(path):
         spec = Replay.model_validate_json(archive.read("replay.json"))
         if spec.folds > 1000:
             raise ValueError("Portable archives support up to 1,000 folds.")
+        if spec.component:
+            raise ValueError("Portable archives never carry code. Reproduce this run from its folder.")
         return spec, "data.parquet" in names
 
 
 def _export(dest, spec, frame):
+    if spec.component:
+        raise ValueError("This run uses a local Python component, and portable archives never carry code. "
+                         "Reproduce it from the run folder instead.")
     if spec.folds > 1000 or len(spec.model_dump_json(indent=2).encode()) > 4_000_000:
         raise ValueError("The replay recipe exceeds the portable archive limits.")
     if dest.suffix.lower() != ".zip":
@@ -183,7 +192,7 @@ def _export(dest, spec, frame):
         (tmp / "replay.zip").replace(dest)
 
 
-def _rebuild(dest, frame, source, spec, parent):
+def _rebuild(dest, frame, source, spec, parent, component=None):
     from .controller import RunConfig, run
 
     if dest.exists():
@@ -200,7 +209,7 @@ def _rebuild(dest, frame, source, spec, parent):
         cfg = RunConfig(data=source, parent_run=parent, max_experiments=1, budget_s=86400,
                         **spec.model_dump(include={"target", "metric", "folds", "seed", "holdout",
                                                   "time_col", "group_col", "allow", "features"}))
-        planner = ManualPlanner(candidates=[Candidate(plan=spec.plan, source="Offline replay")])
+        planner = ManualPlanner(candidates=[Candidate(plan=spec.plan, source="Offline replay", component=component)])
         record = run(frame, cfg, planner, folder, replay=spec)
         record["out_dir"] = str(dest)
         record["artifacts"] = {name: str(dest / name) for name in record["artifacts"]}
@@ -255,5 +264,9 @@ def reproduce(path, *, data=None, out=None, export=None, include_data=False, exp
         if out:
             dest = Path(out).absolute()
             parent = path.name if local and path.parent == dest.parent else None
-            result["comparison"] = _rebuild(dest, frame, source, spec, parent)
+            component = None
+            if spec.component:
+                from .developer import component_source
+                component = component_source(json.loads((path / "run.json").read_text()), spec.component)
+            result["comparison"] = _rebuild(dest, frame, source, spec, parent, component)
     return result

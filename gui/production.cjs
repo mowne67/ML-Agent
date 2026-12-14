@@ -10,9 +10,9 @@ function production({root, runs, python, projects, dialog}) {
     fs.mkdirSync(folder,{recursive:true});
     if(fs.realpathSync(folder)!==path.join(fs.realpathSync(runs),'.workspace','production',id))
       throw Error('Invalid registry directory.');
-    const {action, id:key, note, name, body, challenger} = options;
-    const params = {action, id:key, note, name, body, challenger};
-    if(action==='register') {
+    const {action, id:key, note, name, body, challenger, rules, decision} = options;
+    const params = {action, id:key, note, name, body, challenger, rules, decision};
+    if(action==='register' || action==='assess') {
       const dir=options.dir;
       if(!dir || path.basename(dir)!==dir || dir.startsWith('.') || projects.read().assignments[dir]!==id)
         throw Error('Choose a completed run in this project.');

@@ -75,6 +75,8 @@ function metricName(m) {
 }
 const lowerIsBetter = (m) => m.startsWith('neg_');
 const show = (raw, m) => (lowerIsBetter(m) ? -raw : raw);   // sklearn negates error metrics
+// A 95% bootstrap interval over validation rows, in the scorer's own sign.
+const span = (pair, m) => (pair ? pair.map((v) => show(v, m)).sort((a, b) => a - b).map(fmt).join(' – ') : '');
 const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(4));
 
 // 'kind:model:effort'. OpenCode model ids can hold colons themselves (ollama/qwen3:27b).
@@ -500,7 +502,8 @@ function renderLedger(run) {
       const l = x(e.score - e.score_std);
       const r = x(e.score + e.score_std);
       track = `<div class="track">${grid}${band}<i class="w" style="left:${l.toFixed(2)}%;width:${(r - l).toFixed(2)}%;--c:50%"></i></div>`;
-      score = `<div class="score">${fmt(show(e.score, m))}<small>±${fmt(e.score_std)}</small></div>`;
+      score = `<div class="score">${fmt(show(e.score, m))}<small>±${fmt(e.score_std)}</small>${e.interval
+        ? `<small title="95% bootstrap interval over the validation rows">${span(e.interval, m)}</small>` : ''}</div>`;
     } else if (e.status === 'pruned') {
       what = `<code>${esc(e.label)}</code><span class="tag gate">pruned</span><p>${esc(e.error)}</p>`;
       score = '<div class="score dim">partial</div>';
@@ -577,12 +580,13 @@ function renderVerdict(run) {
   const reuse = run.holdout ? holdoutUses(run) : 0;
   const quote = run.holdout
     ? `<div class="quote"><span class="big">${fmt(run.holdout.score)}</span>
-        <span>${esc(metricName(m))} on the ${plural(run.holdout.rows, 'row')} the search never saw. ${reuse > 1 ? '' : 'This is the final holdout score.'}</span></div>`
+        <span>${esc(metricName(m))} on the ${plural(run.holdout.rows, 'row')} the search never saw. ${reuse > 1 ? '' : 'This is the final holdout score.'}
+        ${run.holdout.interval ? `95% bootstrap interval ${run.holdout.interval.map(fmt).join(' – ')}.` : ''}</span></div>`
     : `<div class="quote"><span class="big">${fmt(show(w.score, m))}</span>
         <span>Cross-validated ${esc(metricName(m))}. ${run.replay?'Offline replay · '+esc(run.replay.status)+'. The holdout was not scored.':'No rows were held out, so this run has no unbiased score.'}</span></div>`;
 
   return `<section class="verdict" aria-label="Winning model">${quote}<div class="verdict-description">
-    <p><code>${esc(w.label)}</code> won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>.</p>
+    <p><code>${esc(w.label)}</code> won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>${w.interval ? ` (95% interval ${span(w.interval, m)})` : ''}.</p>
     <p class="note">${esc(run.selection || tie)}</p>
     ${run.packageBytes ? `<p class="note">Packaged predictor · ${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb*1e6 ? ' · exceeds the size goal after refitting' : ''}</p>` : ''}
     ${reuse > 1 ? `<p class="note">${reuse} runs share a holdout partition or matching split settings. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</div></section>`;
@@ -741,7 +745,7 @@ function render() {
   }
   main.classList.toggle('code-main',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
-  $('lab-badge').textContent = labState().saved.pending ? 'Review' : labState().busy ? '…' : '';
+  $('lab-badge').textContent = labPending() ? 'Review' : labState().busy ? '…' : '';
   $('prod-badge').textContent = desk().production?.data?.live ? 'Live' : '';
   if (state.view === 'features') main.innerHTML=renderFeatures();
   else if (state.view === 'replay') main.innerHTML=renderReplay();
@@ -1602,6 +1606,13 @@ chatInput.addEventListener('paste', async (e) => {
 
 api.onChatEvent((ev) => {
   const { thread, ...item } = ev;
+  if (item.kind === 'lab') {
+    // The assistant left a proposal for review.
+    const d = desks.get(item.project);
+    if (d?.lab) d.lab.saved = item.state;
+    if (project.id === item.project) { renderResearch(); render(); }
+    return;
+  }
   if (item.kind === 'done') {
     chat.working = null;
     chat.stopping = false;

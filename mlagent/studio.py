@@ -175,6 +175,63 @@ def read_source(source):
     return pd.read_excel(path) if path.suffix.lower() == ".xlsx" else load_frame(str(path))
 
 
+def quote(text):
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def connect(opts):
+    """One query result from the user's own database or bucket, through a DuckDB extension.
+    The first use of an extension downloads it. Credentials are used once and never saved."""
+    kind, target, sql = opts["kind"], str(opts.get("target") or "").strip(), opts.get("sql") or ""
+    if kind not in ("postgres", "mysql", "sqlite", "duckdb", "s3") or not target:
+        raise ValueError("Choose a source and enter its connection.")
+    with duckdb.connect(config=dict(threads=2, memory_limit="2GB")) as db:
+        try:
+            if kind == "s3":
+                if not target.startswith("s3://"):
+                    raise ValueError("Enter the s3:// address of a Parquet or CSV file.")
+                db.execute("INSTALL httpfs; LOAD httpfs")
+                if opts.get("key"):
+                    db.execute(f"CREATE SECRET (TYPE s3, KEY_ID {quote(opts['key'])}, SECRET {quote(opts.get('secret', ''))}, "
+                               f"REGION {quote(opts.get('region') or 'us-east-1')})")
+                sql = sql or "SELECT * FROM " + quote(target)
+            else:
+                if kind != "duckdb":
+                    db.execute(f"INSTALL {kind}; LOAD {kind}")
+                db.execute(f"ATTACH {quote(target)} AS source (TYPE {kind}, READ_ONLY); USE source")
+            statements = db.extract_statements(sql)
+            if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+                raise ValueError("Enter one read-only SELECT query.")
+            return clean_frame(db.sql(sql).limit(MAX_ROWS + 1).df())
+        except duckdb.Error as exc:
+            # Driver errors quote the connection string, password included.
+            raise ValueError(str(exc).replace(target, "(connection)")[:1200]) from None
+
+
+def diff(before, after):
+    """Column, row and distribution changes from one version to another."""
+    from .serving import compare, distribution
+
+    reference, counts = [], []
+    for name in after:
+        if name not in before or numeric(before[name]) != numeric(after[name]):
+            continue
+        spec = {"name": name}
+        if numeric(before[name]):
+            values = finite(before[name])
+            spec["edges"] = [float(v) for v in np.unique(np.quantile(values, np.linspace(0, 1, 11)))] if len(values) else []
+        else:
+            spec["keys"] = before[name].dropna().astype(str).value_counts().head(32).index.tolist()
+        spec["counts"] = distribution(before[name], spec)
+        reference.append(spec)
+        counts.append(distribution(after[name], spec))
+    return dict(rows=[len(before), len(after)], added=[c for c in after if c not in before],
+                removed=[c for c in before if c not in after],
+                retyped=[dict(name=c, before=str(before[c].dtype), after=str(after[c].dtype))
+                         for c in after if c in before and before[c].dtype != after[c].dtype],
+                changes=compare(reference, counts))
+
+
 class Studio:
     def __init__(self, root):
         self.root = Path(root)
@@ -238,11 +295,20 @@ class Studio:
             df = clean_frame(read_source(source))
             name = source[5:].replace("_", " ").title() if source.startswith("demo:") else Path(source).stem
             return self.save(df, name, dict(op="import", source=source))
+        if action == "connect":
+            kind = opts["kind"]
+            name = str(opts.get("name") or "").strip()[:80] or kind.title() + " import"
+            return self.save(connect(opts), name, dict(op="import", source="db:" + kind, sql=opts.get("sql") or ""))
         meta, frame, stats = self.load(opts["id"])
+        if action == "diff":
+            kept = self.cache
+            before = self.load(opts["other"])[1]
+            self.cache = kept
+            return diff(before, frame)
         if action == "refresh":
             original = next(m for m in self.library() if m["id"] == meta["family"])
             source = original["recipe"]["source"]
-            if source.startswith(("demo:", "kaggle:")):
+            if source.startswith(("demo:", "kaggle:", "db:")):
                 raise ValueError("Refresh is available for local files.")
             return self.save(clean_frame(read_source(source)), original["name"],
                              dict(op="refresh", source=source), original)

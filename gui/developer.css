@@ -80,3 +80,7 @@ main.code-main { padding:0; min-height:0; }
 .dev-group button:focus-visible { z-index: 1; }
 .dev-edit button[data-do=graph] { color: var(--signal); background: var(--band); border-color: transparent; }
 .dev-console button[aria-pressed=true] { font-weight: 600; }
+.dev-vars:not([hidden]) { height:100%; max-height:none; }
+.dev-vars p { margin:0; padding:8px 10px; font-size:12px; color:var(--dim); }
+.dev-vars td { text-align:left; max-width:46ch; overflow:hidden; text-overflow:ellipsis; }
+.dev-vars tr:first-child td { background:none; font-weight:400; position:static; }

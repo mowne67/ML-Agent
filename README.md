@@ -87,9 +87,75 @@ experiments appear as they finish, and **Stop and keep best** packages what has 
 measured so far. Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
-Use the sun/moon button in the toolbar to switch between dark and light mode; the app
-remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
+Use the sun/moon button in the toolbar to switch between dark and light mode. The app
+starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
 the assistant starts closed so the dataset and experiment results have room.
+
+### Assistant tools, promotion checks and a deeper debugger (0.19)
+
+**Assistant tools.** The chat assistant gets the app's own tools as a local MCP
+server (`python -m mlagent.mcp`), scoped to the project and thread of the
+conversation. It can list runs and dataset versions, profile and query a dataset
+with one read-only SELECT, compare two versions, inspect validation results, find
+weak groups, explain a row, fit a learning curve and run the project's promotion
+checks. A run, dataset or proposal a tool touched is linked in the thread.
+`propose_experiments` is the only tool that writes. It leaves up to five validated
+plans for you to review in Agent Lab and never starts training. Each research
+thread can hold one open proposal. Claude Code, Codex and OpenCode each start the
+server themselves, next to any servers you configured.
+
+**Promotion checks.** In **Production → Registry**, choose **Edit checks** to set
+rules every model of the project must pass: a validation score limit, a score in
+every group of a column (accuracy for classification, mean absolute error for
+regression, groups of 20 or more validation rows), no drop against production on
+the same validation folds, prediction time, model file size, and no new or retyped
+input columns against production. Results appear on each version, **Preview
+checks** judges a run before you register it, and **Promote to production** is
+refused while a check fails. A check that cannot be judged is skipped and never
+blocks, for example when production used different validation rows. Rules live in
+`checks.json` beside the registry. Rollback is not gated.
+
+**Custom Python that graduates.** In Experiment Studio, **Package as run** on a
+Local Python result trains that saved file as a branch of the reference run: the
+reference pipeline with your estimator or transformer swapped in, scored on the
+run's own metric. The result is an ordinary run that you can compare, reproduce
+from its folder, register and serve. The file's text is saved in the run, and the
+packaged predictor carries its classes, so it loads without the file. Packaging
+runs that one file in MLAgent's environment, so its imports must be installed
+there and it cannot import sibling files. Portable replay archives and ONNX export
+refuse these runs, because archives never carry code. Add the packages your
+component imports to the exported FastAPI bundle's `requirements.txt`.
+
+**Debugger.** Evaluation Studio adds:
+
+- **Find weak groups** searches one- and two-column groups of validation rows for
+  an error rate clearly above the candidate's average, and **Show rows** opens
+  them. Groups are found by looking at the errors, so confirm one on new rows.
+- **Learning curve** refits a candidate on growing shares of three training folds
+  and says whether more rows are likely to help. It takes fifteen fits.
+- **Explain prediction** in Playground shows how far each input moves the packaged
+  model's output when that input alone takes the values of 100 other rows. Inputs
+  are varied one at a time, so effects do not add up and interactions are missed.
+- **Calibrate probabilities** previews isotonic calibration on two-class models,
+  each fold mapped by a curve fitted on the other folds, and reports the Brier score.
+- **Register with this operating point** carries the threshold and calibration of
+  the winner into the registered model version. The run's own package is unchanged.
+- Leaderboard rows, the holdout score and the report carry a 95% bootstrap interval
+  from resampled validation rows (`ci_low` and `ci_high` in `leaderboard.csv`). It
+  leaves out the variation from refitting and is too narrow for grouped or
+  time-ordered rows.
+
+**Kernel-aware editor.** In Code, the editor completes names and attributes from
+the live session: the notebook's kernel for a notebook, the Python console for a
+script. The **Variables** tab lists what the session holds, and **Open in Data
+Studio** saves a DataFrame as a dataset version. The session answers between cells.
+
+**Data.** In Data Studio → **Versions**, **Compare** shows rows, added, removed and
+retyped columns and the columns whose distribution moved between a version and the
+open one. **Connect a database or bucket** imports one SELECT from PostgreSQL,
+MySQL, a SQLite or DuckDB file, or an S3 object, through DuckDB extensions that are
+downloaded on first use. The connection string and keys are used once and never
+saved. The query is saved with the snapshot. These imports cannot be refreshed.
 
 ### Models, forecasting and clustering (0.17)
 

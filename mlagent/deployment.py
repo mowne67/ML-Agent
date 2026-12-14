@@ -14,6 +14,8 @@ def bundle(folder, card, dest):
     if family in ("xgboost", "lightgbm", "catboost"):
         packages.append(family)
     requirements = "".join(f"{name}=={version(name)}\n" for name in packages)
+    if family == "custom":
+        requirements += f"cloudpickle=={version('cloudpickle')}\n# Add the packages your own component imports.\n"
     docker = f"""FROM python:{sys.version_info.major}.{sys.version_info.minor}-slim
 WORKDIR /app
 COPY requirements.txt .
@@ -71,6 +73,9 @@ def onnx_model(folder, card, dest):
     from skl2onnx.common.data_types import FloatTensorType
 
     runtime = serving.Runtime(folder, card["hashes"])
+    if card.get("decision") or runtime.schema.get("model") == "custom":
+        raise ValueError("ONNX export covers neither a reviewed threshold or calibration nor local Python "
+                         "components. Use the FastAPI bundle for this version.")
     if runtime.schema.get("features"):
         raise ValueError("Export feature sets with FastAPI to preserve preprocessing.")
     used = [c for c in runtime.schema["columns"] if c["used"]]

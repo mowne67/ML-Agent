@@ -32,7 +32,7 @@ function recordWork(type, ref, label, target = threadOwner()) {
 
 const artifactIcons = {data:'table', features:'features', run:'bars', plan:'lab', code:'code', analysis:'trend'};
 function artifactCard(m) {
-  const pending = labState().saved.pending;
+  const pending = labPending();
   if (m.type === 'plan' && pending?.id === m.ref && state.view !== 'lab') {
     const d = labState();
     return `<li class="thread-proposal lab"><details open><summary>Review agent proposal</summary>
@@ -135,7 +135,7 @@ async function openArtifact(el) {
     if (featureSets().some(s=>s.id===ref)) actions['fe-load']({dataset:{id:ref}});
   }
   if (type === 'plan') {
-    labState().tab = labState().saved.pending?.id === ref ? 'plan' : 'history';
+    labState().tab = labPending()?.id === ref ? 'plan' : 'history';
     return openTab('lab');
   }
   if (type === 'analysis') {
@@ -149,7 +149,7 @@ function updateGoalButton() {
   const text = chatInput.value.trim();
   const d = labState();
   $('chat-goal').hidden = !text || text.length > 1000 || chat.files.length > 0 || !!d.busy ||
-    !!d.saved.pending || !!chat.working || !labParents().length;
+    !!labPending() || !!chat.working || !labParents().length;
 }
 
 function bindResearch() {

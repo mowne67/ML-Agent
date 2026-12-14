@@ -73,3 +73,42 @@ metric_name = "Balanced"
     module.write_text("raise RuntimeError()")
     with pytest.raises(ValueError, match="changed"):
         evaluate_component(record, module, digest, tmp_path / "other")
+
+
+def test_component_becomes_a_run_that_loads_and_replays(tmp_path):
+    import json
+    import subprocess
+    import sys
+    from mlagent import run
+    from mlagent.experiments import Candidate, Component, ManualPlanner
+    from mlagent.reproduce import reproduce
+
+    path = tmp_path / "wine.parquet"
+    load_frame("demo:wine").to_parquet(path)
+    frame = load_frame(str(path))
+    cfg = RunConfig(target="target", data=str(path), folds=3)
+    code = """from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.linear_model import LogisticRegression
+class Double(TransformerMixin, BaseEstimator):
+    def fit(self, X, y=None):
+        return self
+    def transform(self, X):
+        return X * 2
+transformer = Double()
+estimator = LogisticRegression(max_iter=500)
+"""
+    queue = ManualPlanner(candidates=[Candidate(plan=baseline_plan(prepare(frame, cfg)[3]),
+                                                component=Component(name="double.py", source=code))])
+    record = run(frame, cfg, queue, tmp_path / "run")
+    assert record["winner"]["model"] == "custom · double.py" and record["experiments"][0]["stage"] == "custom"
+    assert "source" not in record["experiments"][0]["component"]
+    assert json.loads((tmp_path / "run/schema.json").read_text())["model"] == "custom"
+    # A fresh interpreter has never seen the component's classes.
+    load = ("import sys, joblib, pandas as pd; model = joblib.load(sys.argv[1]); "
+            "print(len(model.predict(pd.read_parquet(sys.argv[2]).drop(columns='target'))))")
+    done = subprocess.run([sys.executable, "-c", load, tmp_path / "run/predictor.joblib", path],
+                          capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == str(len(frame))
+    assert reproduce(tmp_path / "run", out=tmp_path / "again")["comparison"]["status"] == "matched"
+    with pytest.raises(ValueError, match="never carry code"):
+        reproduce(tmp_path / "run", export=tmp_path / "replay.zip")

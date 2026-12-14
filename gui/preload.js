@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('mlagent', {
   agentLab: (id,options) => ipcRenderer.invoke('agent-lab',id,options),
   experimentOptions: () => ipcRenderer.invoke('experiment-options'),
   experimentStart: (project, dir, queue, budget) => ipcRenderer.invoke('experiment-start', project, dir, queue, budget),
+  experimentPackage: (project, dir, key) => ipcRenderer.invoke('experiment-package', project, dir, key),
   experimentPause: dir => ipcRenderer.invoke('experiment-pause', dir),
   evaluate: (dir, options) => ipcRenderer.invoke('evaluate', dir, options),
   studio: (project, options) => ipcRenderer.invoke('studio', project, options),

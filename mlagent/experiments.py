@@ -6,9 +6,18 @@ from pydantic import BaseModel, ConfigDict, Field
 from .planner import ExperimentPlan
 
 
+class Component(BaseModel):
+    """Trusted local Python. The text is saved with the run, so resume and replay
+    need no other file. Only the user's own queue carries one, never a planner."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=130)
+    source: str = Field(min_length=1, max_length=200_000)
+
+
 class Candidate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     plan: ExperimentPlan
+    component: Component | None = None
     source: str = Field(default="", max_length=300)
     tags: str = Field(default="", max_length=500)
     notes: str = Field(default="", max_length=4000)

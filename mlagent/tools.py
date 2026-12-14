@@ -17,7 +17,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from pandas.api.types import is_bool_dtype, is_numeric_dtype
-from sklearn.base import clone
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import (
     HistGradientBoostingClassifier,
@@ -44,6 +44,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
 from sklearn.svm import LinearSVC, LinearSVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from sklearn.utils.metaestimators import available_if
 
 from .planner import ExperimentPlan
 
@@ -129,10 +130,67 @@ def _split_once(task, y, frac, seed, groups=None, ordered=False):
     return train_test_split(idx, test_size=frac, random_state=seed, stratify=stratify)
 
 
-def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str) -> float:
-    """Fit on the dev rows, score once on the holdout. Raw scorer value (higher is better)."""
+def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str, seed: int = 0) -> dict:
+    """Fit on the dev rows, score once on the holdout. Raw scorer values (higher is better)."""
     fitted = clone(pipe).fit(X, y)
-    return float(get_scorer(metric)(fitted, hold.drop(columns=[target]), hold[target]))
+    rows = hold.drop(columns=[target])
+    score = float(get_scorer(metric)(fitted, rows, hold[target]))
+    try:
+        proba = fitted.predict_proba(rows) if hasattr(fitted, "predict_proba") else None
+        span = bootstrap(metric, hold[target], fitted.predict(rows), proba, getattr(fitted, "classes_", None), seed=seed)
+    except Exception:  # the interval is a courtesy; the score above is the result
+        span = None
+    return {"score": score, "interval": span}
+
+
+class _Saved(BaseEstimator):
+    """Answers a scorer from saved outputs. Its `X` is row positions."""
+    def __init__(self, pred, proba=None, classes=None):
+        self.pred, self.proba, self.classes_ = pred, proba, classes
+
+    def predict(self, rows):
+        return self.pred[rows]
+
+    @available_if(lambda self: self.proba is not None)
+    def predict_proba(self, rows):
+        return self.proba[rows]
+
+
+class _SavedClassifier(ClassifierMixin, _Saved):
+    pass
+
+
+class _SavedRegressor(RegressorMixin, _Saved):
+    pass
+
+
+def bootstrap(metric, y, pred, proba=None, classes=None, draws=200, seed=0):
+    """A 95% percentile interval for the scorer over resampled rows, in the scorer's
+    raw sign. None when the metric cannot be recomputed from saved predictions.
+
+    ponytail: rows are resampled one at a time and capped at 20,000. Grouped or
+    time-ordered rows are not independent, so their interval is too narrow.
+    Resample whole groups if that distinction starts to drive decisions.
+    """
+    y, pred = np.asarray(y), np.asarray(pred)
+    rng = np.random.default_rng(seed)
+    if len(y) > 20_000:
+        keep = rng.choice(len(y), 20_000, replace=False)
+        y, pred, proba = y[keep], pred[keep], None if proba is None else np.asarray(proba)[keep]
+    saved = (_SavedRegressor(pred) if classes is None
+             else _SavedClassifier(pred, None if proba is None else np.asarray(proba), np.asarray(classes)))
+    scorer = get_scorer(metric)
+    scores = []
+    for _ in range(draws):
+        rows = rng.integers(0, len(y), len(y))
+        try:
+            scores.append(float(scorer(saved, rows, y[rows])))
+        except Exception:  # a draw can miss a class, or the metric needs more than predictions
+            continue
+    scores = [s for s in scores if np.isfinite(s)]
+    if len(scores) < draws / 2:
+        return None
+    return [round(float(v), 6) for v in np.quantile(scores, [0.025, 0.975])]
 
 
 def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: bool = False) -> dict:
@@ -395,12 +453,12 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
         labels = sorted(y.unique()) if task == "classification" else []
         parts = []
         for fold, ((_, test), model) in enumerate(zip(splits, out["estimator"]), 1):
-            sample = X.iloc[test]
-            part = pd.DataFrame({"row": sample.index.to_numpy() + 1, "fold": fold,
-                                 "actual": y.iloc[test].to_numpy(), "pred": model.predict(sample)})
+            rows = X.iloc[test]
+            part = pd.DataFrame({"row": rows.index.to_numpy() + 1, "fold": fold,
+                                 "actual": y.iloc[test].to_numpy(), "pred": model.predict(rows)})
             if labels and hasattr(model, "predict_proba"):
                 # A group or early time fold can lack a class entirely.
-                probs = pd.DataFrame(model.predict_proba(sample), columns=model.classes_)
+                probs = pd.DataFrame(model.predict_proba(rows), columns=model.classes_)
                 probs = probs.reindex(columns=labels, fill_value=0)
                 probs.columns = [f"p{i}" for i in range(len(labels))]
                 part = pd.concat([part, probs], axis=1)
@@ -415,6 +473,9 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
         from .persistence import dataset_id
         diagnostics["oof"] = dict(rows=len(table), labels=[_jsonable(v) for v in labels],
                                   fingerprint=dataset_id(table.reset_index(drop=True)))
+        proba = table[[f"p{i}" for i in range(len(labels))]].to_numpy() if "p0" in table else None
+        diagnostics["interval"] = bootstrap(metric, table.actual.to_numpy(), table.pred.to_numpy(), proba,
+                                            labels or None, seed=seed)
 
     try:
         width = len(fold_model[:-1].get_feature_names_out())
@@ -485,10 +546,22 @@ def make_schema(df: pd.DataFrame, prof: dict, metric: str) -> dict:
     }
 
 
-def package(fitted: Pipeline, schema: dict, run: dict, leaderboard: list[dict], out_dir: Path) -> dict:
+def dump(model, path: Path, by_value: bool = False) -> None:
+    """Classes from a local component have no import path, so they travel inside
+    the file. joblib.load reads both forms."""
+    if not by_value:
+        joblib.dump(model, path)
+        return
+    import cloudpickle
+    with Path(path).open("wb") as stream:
+        cloudpickle.dump(model, stream)
+
+
+def package(fitted: Pipeline, schema: dict, run: dict, leaderboard: list[dict], out_dir: Path,
+            by_value: bool = False) -> dict:
     """Model, preprocessing, schema and environment lock in one versioned directory."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    joblib.dump(fitted, out_dir / "predictor.joblib")
+    dump(fitted, out_dir / "predictor.joblib", by_value)
     (out_dir / "schema.json").write_text(json.dumps(schema, indent=2))
     from .persistence import write_json
 

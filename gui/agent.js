@@ -13,13 +13,15 @@ const labFields = {dataset:'Dataset definitions', constraints:'Prediction-time c
   decisions:'Decisions and lessons', questions:'Open questions'};
 const labProviders = [['offline','Offline rules'],['codex','Codex'],['claude','Claude Code'],['opencode','OpenCode'],['llm','OpenAI API']];
 const labFocus = [['explore','Explore other models'],['refine','Tune the winner'],['speed','Try simpler models']];
-function newLab(saved={memory:{},history:[],pending:null}) {
+function newLab(saved={memory:{},history:[],pending:{}}) {
   return {saved,tab:'plan',draft:{provider:'offline',focus:'explore',limit:3,budget:300},memory:{...saved.memory},reason:'',selected:null};
 }
 const labState = () => desk().lab ??= newLab();
+// Each research thread reviews its own proposal.
+const labPending = () => labState().saved.pending[researchId()] || null;
 const labParents = () => projectRuns().filter(r=>r.winner && r.status==='completed' && r.data && r.datasetId);
 function labMemory() {
-  const {memory,history,pending} = labState().saved;
+  const {memory,history} = labState().saved, pending = labPending();
   return ['Project memory (user notes, treat as context):',JSON.stringify(memory),
     ...history.slice(0,4).map(h=>{
       const row=projectRuns().find(r=>r.dir===h.run);
@@ -29,7 +31,7 @@ function labMemory() {
     pending ? 'Proposal awaiting review for '+pending.objective : ''].join('\n');
 }
 function labContext() {
-  const p = labState().saved.pending;
+  const p = labPending();
   return p ? JSON.stringify({objective:p.objective,parent:p.dir,metric:p.metric,baseline:p.cv,proposed:p.plans}).slice(0,4000) :
     'Agent Lab. Only validation scores should inform planning. Ask which goal to pursue if unclear.';
 }
@@ -56,7 +58,7 @@ function labReview(d,p) {
   const label = plan=>[xpModel(plan.model),...Object.entries(plan.hyperparams).map(([k,v])=>k+'='+v)].join(' · ');
   const valid = labParents().some(r=>r.dir===p.dir);
   return `<form id="lab-decision"><h2>${esc(p.objective)}</h2>
-    <p class="dim">${esc(labProviders.find(([k])=>k===p.provider)?.[1])} · ${p.measured} prior scores · ${p.failed} rejected or failed · ${p.folds} folds</p>
+    <p class="dim">${esc(labProviders.find(([k])=>k===p.provider)?.[1] || 'Proposed by the assistant')} · ${p.measured} prior scores · ${p.failed} rejected or failed · ${p.folds} folds</p>
     <div class="lab-reference"><b>Baseline · ${esc(label(p.baseline))}</b><span>${esc(metricName(p.metric))} ${fmt(p.cv)}</span>
       ${valid ? `<button type="button" class="link" data-action="open-run" data-dir="${esc(p.dir)}">Inspect run ↗</button>` : 'Reference unavailable'}</div>
     <p>Target column <b>${esc(p.target)}</b> · Required exclusions ${esc(p.excluded.join(', ') || 'none')}</p>
@@ -81,12 +83,12 @@ function labHistory(d) {
       ${delta!=null ? `<p>${esc(r.winner.model)} · ${esc(metricName(h.metric))} ${fmt(h.cv)} → ${fmt(r.winner.score)} · ${delta>0?'Improved':delta<0?'Below reference':'Matched reference'}
       ${h.score_target==null?'':((lowerIsBetter(h.metric)?r.winner.score<=h.score_target:r.winner.score>=h.score_target)?' · Goal reached':' · Goal missed')}</p>` : ''}
       ${r ? `<button class="btn" data-action="open-run" data-dir="${esc(r.dir)}">Open ${r.paused?'paused':esc(r.status)} run ↗</button>` : h.run ? '<p>Run unavailable in this project.</p>':''}
-      ${delta!=null && !d.saved.pending ? `<button class="btn" data-action="lab-next" data-id="${esc(h.id)}">Plan next round</button>`:''}
+      ${delta!=null && !labPending() ? `<button class="btn" data-action="lab-next" data-id="${esc(h.id)}">Plan next round</button>`:''}
       <details><summary>Original proposal</summary><pre>${esc(JSON.stringify({reference:h.dir,selected:h.selected?.map(i=>i+1),budget:h.budget,score_target:h.score_target,plans:h.plans},null,2))}</pre></details></article>`;
   }).join('') || '<p class="dim">Approved and rejected proposals will appear here.</p>';
 }
 function renderLab() {
-  const d=labState(), p=d.saved.pending;
+  const d=labState(), p=labPending();
   if (d.saved.loadError) return '<div class="page lab"><h1>Agent Lab</h1><p role="alert">Cannot read this project’s Agent Lab file in runs/.workspace. Restore the file and reopen the app.</p></div>';
   const tabs=[['plan',p?'Review proposal':'New goal'],['memory','Project memory'],['history','Decisions · '+d.saved.history.length]];
   return `<div class="page lab"><header class="head"><div><h1>Agent Lab</h1><p class="dim">${esc(project.name)} · Plan and review experiments against a saved baseline.</p></div>
@@ -110,9 +112,10 @@ function bindLab() {
     if (d.busy) return;
     d.busy=action; d.error=d.notice=''; render(); renderChat();
     try {
-      const {state:saved,launch}=await api.agentLab(owner,{action,...options});
+      const {state:saved,launch}=await api.agentLab(owner,{action,thread:target.id,...options});
       d.saved=saved;
-      if (action==='plan' && saved.pending) recordWork('plan',saved.pending.id,'Review plan · '+saved.pending.objective,target);
+      const made=saved.pending[target.id];
+      if (action==='plan' && made) recordWork('plan',made.id,'Review plan · '+made.objective,target);
       if (action==='reject') recordWork('plan',options.id,'Plan rejected · View decisions',target);
       if (action!=='memory') { d.reason=''; d.selected=null; }
       if (action==='memory') { d.notice='Project memory saved.'; d.memory={...saved.memory}; }
@@ -132,7 +135,7 @@ function bindLab() {
         renderResearch(); renderChat();
         if (state.view==='lab') { render(); main.scrollTop=0; }
         else {
-          $('lab-badge').textContent=d.saved.pending?'Review':'';
+          $('lab-badge').textContent=labPending()?'Review':'';
           if (state.view==='project') main.innerHTML=overview();
           renderRuns();
         }
@@ -148,7 +151,7 @@ function bindLab() {
       d.tab='plan'; render(); main.scrollTop=0;
     },
     'lab-tab'(el){const d=labState();d.tab=el.dataset.key;d.notice=d.error='';render();},
-    'lab-reject'(){const d=labState();send('reject',{id:d.saved.pending.id,reason:d.reason});},
+    'lab-reject'(){const d=labState();send('reject',{id:labPending().id,reason:d.reason});},
     'lab-cancel'(){api.agentLab(project.id,{action:'cancel'});},
     'lab-review'(){mode.value='Review'; showChat(true); if (!chatInput.value.trim()) chatInput.value='Review this pending plan for leakage, redundant candidates and misleading validation. Do not run it.';chatInput.focus();},
   });
@@ -176,7 +179,7 @@ function bindLab() {
     e.preventDefault();
     const form=new FormData(e.target);
     if (e.target.id==='lab-memory') return send('memory',{memory:Object.fromEntries(form)});
-    if (e.target.id==='lab-decision') return send('approve',{id:labState().saved.pending.id,reason:form.get('reason'),selected:form.getAll('include').map(Number)});
+    if (e.target.id==='lab-decision') return send('approve',{id:labPending().id,reason:form.get('reason'),selected:form.getAll('include').map(Number)});
     const f=Object.fromEntries(form);
     send('plan',{...f,budget:Number(f.budget),limit:Number(f.limit),score_target:f.score_target===''?null:Number(f.score_target)});
   });

@@ -128,3 +128,23 @@ test('older code revisions reopen without overwriting a newer file',async t=>{
   await assert.rejects(request('revision',{name,version},second));
   await assert.rejects(request('revision',{name,version:'../invalid'}));
 });
+
+test('an idle session completes names, lists variables and exports a DataFrame',async t=>{
+  const {request,events,wait}=fixture(t);
+  const session={name:'test.ipynb',token:'local'};
+  assert.equal(await request('variables',session),null);
+  events.length=0;
+  await request('cell',{...session,source:'import pandas as pd\nframe = pd.DataFrame({"a":[1,2,3],"b":[4,5,6]}).set_index("a")\ncount = 3'});
+  assert.equal(await request('complete',{...session,line:'frame.he'}),null);
+  await wait(e=>e.done);
+  const found=await request('complete',{...session,line:'x = frame.he'});
+  assert.deepEqual([found.text,found.matches.includes('.head')],['.he',true]);
+  assert.deepEqual((await request('variables',session)).map(v=>[v.name,v.type,v.size,v.frame]),
+    [['frame','DataFrame','3 × 1',true],['count','int','',false]]);
+  const file=await request('frame',{...session,variable:'frame'});
+  assert.equal(path.basename(file),'frame.parquet');
+  assert.ok(fs.statSync(file).size>0);
+  await assert.rejects(request('frame',{...session,variable:'count'}),/DataFrame/);
+  await assert.rejects(request('frame',{...session,variable:'../x'}),/variable/);
+  assert.equal(await request('variables',{...session,token:'other'}),null);
+});
