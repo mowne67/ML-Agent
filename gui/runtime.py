@@ -1,5 +1,4 @@
 """Developer tools subprocess. Runs only on explicit user request."""
-import ast
 import io
 import json
 import os
@@ -32,27 +31,97 @@ def notebook():
                 send({"data": text[-100_000:], "stderr": self.stderr})
             return len(text)
 
-    sys.stdout, sys.stderr = Stream(False), Stream(True)
-    namespace = {"__name__": "__main__"}
+    import base64
+    from IPython.core.interactiveshell import InteractiveShell
+    from IPython.core.displayhook import DisplayHook
+    from IPython.core.displaypub import DisplayPublisher
+    from traitlets import Type
+
+    from html.parser import HTMLParser
+
+    class Table(HTMLParser):
+        """Extract text only. Never pass user HTML to the renderer."""
+        def __init__(self):
+            super().__init__()
+            self.rows = []
+            self.cell = False
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "tr":
+                self.full = len(self.rows) >= 101
+                if not self.full:
+                    self.rows.append([])
+            if tag in ("th", "td") and self.rows and not self.full and len(self.rows[-1]) < 50:
+                self.rows[-1].append("")
+                self.cell = True
+
+        def handle_endtag(self, tag):
+            if tag in ("th", "td"):
+                self.cell = False
+
+        def handle_data(self, value):
+            if self.cell:
+                self.rows[-1][-1] = (self.rows[-1][-1] + value)[:500]
+
+    def output(data):
+        html = data.get("text/html")
+        if isinstance(html, str) and "<table" in html and len(html) < 500_000:
+            table = Table()
+            table.feed(html)
+            if table.rows:
+                send({"rich": {"application/vnd.mlagent.table+json": table.rows}})
+        png = data.get("image/png")
+        if isinstance(png, bytes):
+            png = base64.b64encode(png).decode("ascii")
+        if png and len(png) <= 2_000_000:
+            send({"rich": {"image/png": png}})
+        elif "text/plain" in data:
+            print(data["text/plain"])
+
+    class Publisher(DisplayPublisher):
+        def publish(self, data, **kwargs):
+            output(data)
+
+    class Hook(DisplayHook):
+        def write_output_prompt(self):
+            pass
+
+        def write_format_data(self, format_dict, md_dict=None):
+            output(format_dict)
+
+        def finish_displayhook(self):
+            self._is_active = False
+
+    class Kernel(InteractiveShell):
+        displayhook_class = Type(Hook)
+        display_pub_class = Type(Publisher)
+
+        def enable_gui(self, gui=None):
+            if gui not in (None, "inline", "agg"):
+                raise ValueError("Use %matplotlib inline.")
+
     sys.path.insert(0, os.getcwd())
+    os.environ["MPLBACKEND"] = "Agg"
+    shell = Kernel.instance(colors="nocolor", history_load_length=0)
+    shell.history_manager.enabled = False
+    sys.stdout, sys.stderr = Stream(False), Stream(True)
     for line in channel:
         cell = json.loads(line)
-        failed = False
+        failed = True
         try:
-            filename = f"<cell {cell['count']}>"
-            tree = ast.parse(cell["source"], filename)
-            expr = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
-            exec(compile(tree, filename, "exec"), namespace)
-            if expr:
-                result = eval(compile(ast.Expression(expr.value), filename, "eval"), namespace)
-                if result is not None and not cell["source"].rstrip().endswith(";"):
-                    namespace["_"] = result
-                    print(repr(result))
+            result = shell.run_cell(cell["source"], store_history=True)
+            failed = not result.success
+            if "matplotlib.pyplot" in sys.modules:
+                import matplotlib.pyplot as plt
+                for number in plt.get_fignums():
+                    figure = plt.figure(number)
+                    buffer = io.BytesIO()
+                    figure.savefig(buffer, format="png", bbox_inches="tight")
+                    output({"image/png": buffer.getvalue(), "text/plain": "Plot exceeds 2 MB."})
+                    plt.close(figure)
         except BaseException:
             traceback.print_exc()
             failed = True
-        sys.stdout.flush()
-        sys.stderr.flush()
         send({"failed": failed})
 
 

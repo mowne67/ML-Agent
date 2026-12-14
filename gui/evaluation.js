@@ -104,9 +104,9 @@ function renderEvaluation(run) {
   const d = run.evaluation;
   return `<div class="page evaluation"><header class="head"><div><h1>Evaluation Studio</h1><p class="dim">${esc(tableName(run))} · ${esc(run.target)}</p></div>
     <button class="btn" data-action="ev-close">Back to run</button></header>
-    <div class="ev-controls"><button class="btn ${!d.play ? 'primary':''}" data-action="ev-debug">ML debugger</button>
-    <button class="btn ${d.play ? 'primary':''}" data-action="ev-play">Playground</button>
-    ${d.busy ? '<span class="busy" role="status">Working…</span>' : ''}</div>
+    <nav class="studio-sections" aria-label="Evaluation tools"><button aria-pressed="${!d.play}" data-action="ev-debug">ML debugger</button>
+    <button aria-pressed="${!!d.play}" data-action="ev-play">Playground</button>
+    ${d.busy ? '<span class="busy" role="status">Working…</span>' : ''}</nav>
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     <div ${d.busy ? 'inert' : ''}>${d.play ? evaluationPlayground(run,d) : evaluationDebugger(run,d)}</div></div>`;
 }

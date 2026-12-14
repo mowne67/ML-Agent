@@ -16,4 +16,4 @@
 .lab .btn { font-size:13px; }
 .lab form > .btn { margin:10px 8px 0 0; }
 #lab-badge { margin-left:auto; font-size:11px; color:var(--signal); }
-.chat-opts .access-picker { grid-column:auto; display:grid; gap:5px; }
+.lab > p + .btn, .production fieldset > p + .btn { margin-top: 16px; }

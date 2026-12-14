@@ -1,38 +1,52 @@
 // A project can keep a reference run selected while new experiments finish.
-const workflowKey = () => sessionKey+'.workflow.'+project.id;
+const workflowKey = () => sessionKey+'.workflow.'+project.id+'.'+researchId();
 const workflowRuns = () => projectRuns().filter(r=>r.status==='completed' && r.winner);
 const workflowLabel = r => [tableName(r),r.target,modelName(r.winner.model),when(r.mtime),r.replay?'Replay':''].filter(Boolean).join(' · ');
 const workflowLink = (action,dir,title) =>
   `<button class="link" data-action="workflow" data-step="${action}" data-dir="${esc(dir)}">${esc(title)} ↗</button>`;
 
 function workflowPanel() {
-  const rows=workflowRuns(), pinned=remembered(workflowKey(),null);
-  const row=rows.find(r=>r.dir===pinned) || rows[0];
-  const open='<button class="btn" data-action="replay-import">Open replay ZIP</button>';
-  if(!row) return `<section class="workflow wf-empty"><h2>Build a model</h2>
-    <p class="dim">Explore a dataset, train a first model or rebuild a saved experiment.</p>
-    <div class="actions"><button class="btn" data-action="studio">Explore data</button>
-    <button class="btn" data-action="new">Train a model</button>${open}</div></section>`;
-  const dataset=studioState().library.find(m=>m.path===row.data);
-  const version=row.versions?.find(v=>v.stage==='production') || row.versions?.[0];
-  const verification=row.replay?row:rows.find(r=>r.replay && r.replay.origin===row.fingerprint);
-  const stages=[
-    ['Data',dataset?studioName(dataset):tableName(row),plural(row.rows,'row'),dataset?'dataset':'run'],
-    ['Winner',modelName(row.winner.model),row.target,'run'],
-    ['Validation',fmt(row.winner.score)+' '+metricName(row.metric),row.folds?row.folds+' folds':'Cross-validation','evaluation'],
-    ['Reproduce',verification?.replay.status || (row.hasRecipe?'Check run':'No recipe'),verification?'View comparison':row.hasRecipe?'Offline rebuild':'Open original run',row.hasRecipe?'replay':'run'],
-    ['Production',version?prodLabel(version):'Register model',version?version.stage+(version.checked?' · monitored':''):'Review required',version?'version':'register']
+  const rows = workflowRuns(), pinned = researchFocus().run || remembered(workflowKey(), null);
+  const row = rows.find(r => r.dir === pinned) || rows[0];
+  const open = `<button class="btn" data-action="replay-import">${icon('upload')} Open replay ZIP</button>`;
+  if (!row) return `<section class="workflow wf-empty">
+    <div><h2>Explore your data</h2>
+      <p>Profile columns, check data quality and prepare a dataset for training.</p>
+      <div class="actions"><button class="btn primary" data-action="studio">${icon('table')} Open Data Studio</button>${open}</div>
+    </div>
+    <svg aria-hidden="true" viewBox="0 0 520 180" preserveAspectRatio="none">
+      ${Array.from({length: 35}, (_, i) => `<path stroke="hsl(${258 - i * 1.7} 80% 62%)"
+        d="M-10 ${160-i} C140 ${180-i*1.2} 176 ${-80+6*i} 290 ${70+i*2} S445 ${195-6*i} 550 ${99-3*i}"/>`).join('')}
+    </svg>
+  </section>`;
+  const dataset = studioState().library.find(m => m.path === row.data);
+  const version = row.versions?.find(v => v.stage === 'production') || row.versions?.[0];
+  const verification = row.replay ? row : rows.find(r => r.replay && r.replay.origin === row.fingerprint);
+  const stages = [
+    ['table', 'Data', dataset ? studioName(dataset) : tableName(row), plural(row.rows, 'row'), dataset ? 'dataset' : 'run'],
+    ['cube', 'Winner', modelName(row.winner.model), row.target, 'run'],
+    ['bars', 'Validation', fmt(row.winner.score) + ' ' + metricName(row.metric), row.folds ? row.folds + ' folds' : 'Cross-validation', 'evaluation'],
+    ['replay', 'Reproduce', verification?.replay.status || (row.hasRecipe ? 'Check run' : 'No recipe'), verification ? 'View comparison' : row.hasRecipe ? 'Offline rebuild' : 'Open original run', row.hasRecipe ? 'replay' : 'run'],
+    ['production', 'Production', version ? prodLabel(version) : 'Register model', version ? version.stage + (version.checked ? ' · monitored' : '') : 'Review required', version ? 'version' : 'register'],
   ];
   return `<section class="workflow">
-    <div class="wf-bar"><h2>Model workflow</h2>${open}</div>
-    <select aria-label="Workflow run" id="wf-run">${studioOptions([['','Follow latest completed run'],...rows.map(r=>[r.dir,workflowLabel(r)])],row.dir===pinned?pinned:'')}</select>
-    <div class="wf-path">${stages.map(([name,value,detail,step],i)=>`<button data-action="workflow" data-dir="${esc(row.dir)}" data-step="${step}" data-version="${esc(version?.id)}" data-dataset="${esc(dataset?.id)}">
-      <small>${String(i+1).padStart(2,'0')} · ${name}</small><strong>${esc(value)}</strong><span>${esc(detail)}</span></button>`).join('')}</div>
-    ${row.holdout && holdoutUses(row)>1?'<p class="note">This holdout was scored more than once. Compare candidates on validation folds.</p>':''}
-    <div class="wf-links"><time>${esc(when(row.mtime))}</time>${row.hasRecipe && row.data?[
-      workflowLink('lab-run',row.dir,'Plan with agent'),workflowLink('experiments',row.dir,'Edit experiments'),
-      workflowLink('code-run',row.dir,'Open in Python')].join(''):''}
-      ${version?workflowLink('monitor',row.dir,'Monitor'):''}</div>
+    <div class="wf-bar"><h2>Model workflow</h2>
+      <select aria-label="Workflow run" id="wf-run">${studioOptions([['','Latest completed run'], ...rows.map(r => [r.dir, workflowLabel(r)])], row.dir === pinned ? pinned : '')}</select>
+      ${open}
+    </div>
+    <div class="wf-track">
+      <div class="wf-path">${stages.map(([glyph, name, value, detail, step]) =>
+        `<button data-action="workflow" data-dir="${esc(row.dir)}" data-step="${step}" data-version="${esc(version?.id)}" data-dataset="${esc(dataset?.id)}">
+          <small>${icon(glyph)}${name}</small><strong>${esc(value)}</strong><span>${esc(detail)}</span>
+        </button>`).join('')}</div>
+      <div class="wf-links"><time>${esc(when(row.mtime))}</time>
+        ${(row.hasRecipe && row.data ? [
+          ['lab-run','lab','Plan with agent'], ['experiments','branch','Edit experiments'], ['code-run','code','Open in Python'],
+        ] : []).concat(version ? [['monitor','trend','Monitor']] : []).map(([step,glyph,label]) =>
+          `<button data-action="workflow" data-step="${step}" data-dir="${esc(row.dir)}">${icon(glyph)}${label}</button>`).join('')}
+      </div>
+    </div>
+    ${row.holdout && holdoutUses(row) > 1 ? '<p class="note">This holdout was scored more than once. Compare candidates on validation folds.</p>' : ''}
   </section>`;
 }
 
@@ -158,7 +172,7 @@ function bindReplay() {
     }
   });
   main.addEventListener('change',e=>{
-    if(e.target.id==='wf-run') {remember(workflowKey(),e.target.value);main.innerHTML=overview();}
+    if(e.target.id==='wf-run') {remember(workflowKey(),e.target.value); if(e.target.value) selectReference(projectRuns().find(r=>r.dir===e.target.value)); else updateFocus({run:null}); main.innerHTML=overview();}
     if(e.target.id==='replay-run' && e.target.value) requestReplay('check',e.target.value);
   });
 }

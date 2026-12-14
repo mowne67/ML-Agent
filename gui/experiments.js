@@ -1,6 +1,6 @@
 // The first slot is the reference pipeline. Each launch creates a child run.
 let experimentBounds;
-const xpKey = run => sessionKey + '.experiments.' + project.id + '.' + run.dir;
+const xpKey = run => sessionKey + '.experiments.' + project.id + '.' + run.dir + (researchId()==='main'?'':'.'+researchId());
 const xpItem = (dir, e) => ({ plan: structuredClone(e.plan), source: dir + ' #' + e.id, tags:e.tags || '', notes:e.notes || '' });
 const xpModel = key => key === 'ridge' ? 'Ridge' : modelName(key);
 const xpSelect = (label, key, value, options) => `<label>${label}<select data-xp="${key}">${studioOptions(options, String(value))}</select></label>`;
@@ -27,7 +27,7 @@ function xpEditor(run,d) {
   const opts = list => list.map(v=>[v,v]);
   return `<section class="xp-editor">
     <header><h2>${d.index ? 'Candidate #'+(d.index+1) : 'Baseline'} </h2>
-    <div class="actions">${xpButton('duplicate','Duplicate')}${xpButton('pin','Pin as baseline',!d.index)}${xpButton('remove','Remove',d.queue.candidates.length===1)}</div></header>
+    <div class="actions">${xpButton('python','Edit in Python')}${xpButton('duplicate','Duplicate')}${xpButton('pin','Pin as baseline',!d.index)}${xpButton('remove','Remove',d.queue.candidates.length===1)}</div></header>
     <p class="dim">${item.source ? 'Branched from '+esc(item.source) : 'Manual configuration'}</p>
     <div class="xp-fields">${xpSelect('Model','model',p.model,models.map(k=>[k,xpModel(k)]))}
       ${run.profile.task==='classification'? xpSelect('Class balance','balance',p.balance||'none',opts(balancing)):''}
@@ -67,6 +67,24 @@ function experimentAncestry(run) {
   return chain.join(' → ');
 }
 
+function pythonExperiments(d) {
+  const {files=[],results=[]}=d.components||{};
+  const table=results.map(r=>{
+    const signed=v=>fmt(r.reference==null?v:show(v,r.metric));
+    return [esc(r.module)+'<small>'+esc(r.version.slice(0,10))+'</small>',esc(r.components.join(', ')),
+      esc(r.metric),signed(r.score),r.reference==null?'—':signed(r.reference),r.fold_scores.map(signed).join(' · '),
+      xpButton('component-files','Files',false,r.key)];
+  });
+  return `<section class="xp-local"><header><h2>Local Python experiments</h2>
+    ${xpButton('template','New component in Code',d.testing)}</header>
+    <p class="dim">Choose a saved .py file defining an estimator, transformer or sklearn scorer. The experiment uses the original development folds. Custom scores stay separate from the managed leaderboard.</p>
+    <div class="actions"><select id="xp-module" aria-label="Python component">${studioOptions(files.map(f=>[f.name,f.name]),d.module)}</select>
+    ${xpButton('test-module',d.testing?'Evaluating…':'Evaluate Python',!files.length||d.testing)}
+    ${d.testing?xpButton('stop-module','Stop'):''}</div>
+    ${d.localError?`<p class="error" role="alert">${esc(d.localError)}</p>`:''}
+    ${table.length?evTable(['Source','Components','Metric','CV','Reference','Folds','Evidence'],table):''}</section>`;
+}
+
 function renderExperiments(run) {
   const d = run.studio, q = d.queue;
   return `<div class="page evaluation xp"><header class="head"><div><h1>Experiment Studio</h1>
@@ -92,6 +110,7 @@ function renderExperiments(run) {
       <div class="ev-controls"><button class="btn primary" ${state.live?.running || d.busy ? 'disabled':''}>Run queue as branch</button>
       <span class="dim">${state.live?.running ? 'Another run is active' : 'Parent · '+esc(run.dir)}</span></div>
     </form>
+    ${pythonExperiments(d)}
     <header><h2>Candidate history</h2><input type="search" id="xp-search" placeholder="Search models, tags or notes" value="${esc(d.search)}"></header>
     <section id="xp-history">${xpHistory(run,d)}</section>`}</div>`;
 }
@@ -132,6 +151,7 @@ function bindExperiments() {
       try {
         const runs = projectRuns().filter(r=>r.dir !== run.dir && r.status==='completed' && r.datasetId===run.datasetId && r.target===run.target && r.metric===run.metric && r.split===run.split && r.folds===run.config.folds &&
           (!r.partitions || !run.partitions || r.partitions.validation===run.partitions.validation));
+        d.components=await api.developer(project.id,{action:'components',dir:run.dir});
         experimentBounds ??= await api.experimentOptions();
         for (const r of [run,...runs]) {
           let record;
@@ -143,6 +163,53 @@ function bindExperiments() {
       } catch (err) { d.error = errText(err); }
       d.loading = false;
       if (state.run===run) render();
+    },
+    async 'xp-python'() {
+      const d=current(), owner=desk(), dir=state.run.dir;
+      const plan=structuredClone(d.queue.candidates[d.index].plan);
+      await openTab('code');
+      await owner.code.ready;
+      await owner.code.dispatch('pipeline',{dir,plan});
+    },
+    async 'xp-from-code'(dir,plan,name) {
+      const row=projectRuns().find(r=>r.dir===dir && r.winner && r.status==='completed');
+      if (!row) throw Error('The pipeline reference is unavailable in this project.');
+      experimentBounds ??= await api.experimentOptions();
+      if (typeof plan.model!=='string' || !Object.hasOwn(experimentBounds,plan.model) ||
+          !plan.hyperparams || typeof plan.hyperparams!=='object' || Array.isArray(plan.hyperparams) ||
+          !Object.values(plan.hyperparams).every(Number.isFinite) ||
+          !Array.isArray(plan.drop_columns) || !plan.drop_columns.every(c=>typeof c==='string')) throw Error('Check the JSON model, hyperparameters and exclusions.');
+      await openTab(runKey(dir));
+      if (state.run?.dir!==dir) return;
+      const run=state.run;
+      await actions.experiments();
+      if (run===state.run && run.studio && !run.studio.error) {
+        append({plan,source:name,tags:'Python plan',notes:'Copied JSON settings only. Python overrides stay in the script.'});
+      }
+    },
+    async 'xp-template'() {
+      const owner=desk(), task=state.run.profile.task;
+      await openTab('code');
+      await owner.code.ready;
+      await owner.code.dispatch('template',task);
+    },
+    'xp-component-files':el=>api.developer(project.id,{action:'component-folder',dir:state.run.dir,key:el.dataset.index}),
+    'xp-stop-module':()=>api.developer(project.id,{action:'stop-component'}),
+    async 'xp-test-module'() {
+      const run=state.run,d=current(),id=project.id;
+      const file=d.components.files.find(f=>f.name===$('xp-module').value);
+      if(!file||d.testing||!confirm('Run '+file.name+' with your local permissions? Only run code you trust.')) return;
+      d.testing=true;d.localError='';d.module=file.name;
+      const updateLocal=()=>{
+        if(state.run===run&&run.studio===d&&state.view==='run') {
+          const section=main.querySelector('.xp-local');
+          if(section) section.outerHTML=pythonExperiments(d);
+        }
+      };
+      updateLocal();
+      try { d.components=await api.developer(id,{action:'evaluate-component',dir:run.dir,...file}); }
+      catch(err) { d.localError=errText(err); }
+      finally {d.testing=false;updateLocal();}
     },
     'xp-close'() { delete state.run.studio; render(); main.scrollTop=0; },
     'xp-edit': el => update(Number(el.dataset.index)),
@@ -235,7 +302,8 @@ function bindExperiments() {
     render();
     try {
       const {dir} = await api.experimentStart(owner,run.dir,d.queue,d.budget);
-      state.live = {dir,project:owner,running:true,planner:'manual',queue:d.queue,target:run.target,data:run.data,
+      recordWork('run',dir,'Experiment branch · '+plural(d.queue.candidates.length,'candidate'),threadOwner(owner));
+      state.live = {dir,threadOwner:threadOwner(owner),project:owner,running:true,planner:'manual',queue:d.queue,target:run.target,data:run.data,
         profile:null,status:'Checking the parent dataset',experiments:[]};
       if (state.run===run) await openTab(runKey(dir));
       else renderRuns();

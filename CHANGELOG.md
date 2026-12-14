@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.18.0
+
+- Keep Overview, Data Studio, Features, New run, Agent Lab and Code as fixed tabs in
+  every project. Runs and studio sessions open beside them. Earlier chats moves to the
+  assistant header. Forecast, cluster and feature tables share the evaluation table style.
+- Continue or branch a research thread across Data Studio, Features, Code,
+  Agent Lab and runs. Reopen saved work and review proposals from the conversation.
+- Edit experiment plans in Python, queue structured changes as candidates
+  and reopen earlier code revisions without replacing newer edits.
+
+- Revisit setup steps, pick saved dataset versions and restore the previous
+  draft after a reset or replacement. Check training limits, forecast windows
+  and cluster inputs before starting.
+- Resume open Evaluation and Experiment Studio tabs during a session and
+  jump to background run results from the sidebar.
+
+- Choose prediction, forecasting or clustering from Overview, New run or the
+  command palette. Use More actions on a completed run for reports, forks, scheduling and replay.
+
+- Edit generated pipeline settings in a synchronized graph and track execution.
+- Use a separate Python console, IPython notebook magics, table previews,
+  saved PNG plots, kernel controls and project environments.
+- Open project code in VS Code or Cursor and evaluate trusted custom estimators,
+  transformers and scorers on saved development splits.
+
 ## 0.17.0
 
 - Add XGBoost, LightGBM, CatBoost, Extra Trees, KNN, voting, stacking and

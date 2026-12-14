@@ -11,6 +11,8 @@ import {Terminal} from '@xterm/xterm';
 import {FitAddon} from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import './developer.css';
+import {pipelineGraph} from './pipeline-graph.js';
+import {panels,plot} from './code-panels.js';
 
 const colors = HighlightStyle.define([
   {tag:[tags.keyword,tags.bool,tags.null], color:'var(--signal)',fontWeight:'600'},
@@ -37,12 +39,20 @@ function workbench(id) {
     <div class="dev-bar">
       <select aria-label="Project files" class="dev-files"></select>
       <button data-do="reload" title="Reload saved file">Reload</button>
-      <button data-do="new">+ Script</button><button data-do="book">+ Notebook</button>
-      <button data-do="import">Import</button><button data-do="folder">Show folder</button>
+      <div class="dev-group" role="group" aria-label="Create a file">
+        <button data-do="new">+ Script</button><button data-do="book">+ Notebook</button>
+        <button data-do="import">Import</button>
+      </div>
+      <button data-do="packages">Environment</button>
+      <div class="dev-group" role="group" aria-label="Open project in">
+        <button data-do="folder">Finder</button><button data-do="vscode">VS Code</button><button data-do="cursor">Cursor</button>
+      </div>
       <select class="dev-runs" aria-label="Open a winning pipeline"></select>
     </div>
     <div class="dev-bar dev-edit">
       <input aria-label="Filename" spellcheck="false">
+      <button data-do="graph">Pipeline graph</button>
+      <button data-do="candidate" title="Copy only the JSON plan into Experiment Studio. Python overrides stay in this file.">Queue plan</button>
       <button data-do="save" title="Save (⌘/Ctrl S)">Save</button>
       <button data-do="export">Export</button>
       <span class="dev-status" role="status"></span>
@@ -51,13 +61,25 @@ function workbench(id) {
       <button data-do="run" class="dev-run">▶ Run</button>
     </div>
     <p class="dev-error" role="alert" hidden></p>
+    <section class="dev-packages" hidden>
+      <h3>Python environment</h3><p></p>
+      <button data-op="list">Refresh</button><button data-op="create" hidden>Create project environment</button>
+      <button data-op="select" hidden>Use project</button><button data-op="default" hidden>Use MLAgent</button>
+      <div class="dev-install" hidden><input aria-label="Package specification" placeholder="package or name==version">
+        <button data-op="install">Install</button><button data-op="uninstall">Remove</button></div>
+      <ul></ul>
+    </section>
+    <div class="dev-graph" hidden></div>
     <div class="dev-source"></div>
     <div class="dev-bar dev-console">
-      <button data-do="output">Output</button><button data-do="terminal">Terminal</button>
+      <button data-do="output">Output</button><button data-do="python">Python console</button><button data-do="terminal">Terminal</button>
       <span class="dev-env"></span><button data-do="clear">Clear</button>
       <button data-do="end">End shell</button><button data-do="toggle" aria-label="Toggle bottom panel">⌄</button>
     </div>
     <div class="dev-panel">
+      <div class="dev-python" hidden><pre class="dev-history"></pre>
+        <div><textarea rows="2" class="dev-prompt" placeholder="Enter to run · Shift+Enter for a new line" aria-label="Python console"></textarea>
+        <button data-do="submit">Execute</button><button data-do="python-reset">Reset console</button></div></div>
       <pre class="dev-log"></pre><div class="dev-term" hidden></div>
     </div>`;
   const q=selector=>root.querySelector(selector);
@@ -69,7 +91,12 @@ function workbench(id) {
   let files=[], name='', version=null, book, cells=[], editors=[], dirty=false, busy=false, locked=false;
   let token, terminal, shellToken, fit, pending=[], active=-1, tab='output', frame;
   const error = message=>{q('.dev-error').textContent=message; q('.dev-error').hidden=!message;};
+  const graph=pipelineGraph(q('.dev-graph'),()=>editors[0],()=>api.experimentOptions());
+  const tools=panels(root,call,error,list);
   function refresh() {
+    button('graph').hidden=!!book;
+    button('candidate').hidden=!!book || !cells[0]?.source.startsWith('# MLAgent reference ');
+    button('candidate').disabled=busy || locked;
     input.disabled=busy || locked;
     file.disabled=runs.disabled=busy || locked;
     for(const action of ['new','book','import','save','export','run']) button(action).disabled=busy || locked;
@@ -77,6 +104,8 @@ function workbench(id) {
     button('reset').disabled=locked;
     button('stop').disabled=locked;
     button('reset').hidden=!book || busy;
+    button('reset').textContent=token?'Restart kernel':'Kernel idle';
+    button('reset').disabled=locked||!token;
     button('stop').hidden=!busy;
     button('run').textContent=book?'▶ Run all':'▶ Run';
     source.querySelectorAll('button').forEach(b=>b.disabled=busy || locked);
@@ -98,7 +127,8 @@ function workbench(id) {
     panel.hidden=false;
     log.hidden=which!=='output';
     termBox.hidden=which!=='terminal';
-    for(const item of ['output','terminal']) button(item).setAttribute('aria-pressed',item===which);
+    tools.show(which);
+    for(const item of ['output','terminal','python']) button(item).setAttribute('aria-pressed',item===which);
     button('toggle').textContent='⌄';
     refresh();
     if(which==='terminal') requestAnimationFrame(()=>{fit?.fit(); terminal?.focus();});
@@ -137,10 +167,11 @@ function workbench(id) {
         extensions:[readOnly.of(EditorState.readOnly.of(false)),keymap.of([indentWithTab]),basicSetup,indentUnit.of('    '),syntaxHighlighting(colors),
           code?python():markdown(),EditorView.contentAttributes.of({'aria-label':book?'Cell '+(i+1):'Python source'}),
           EditorView.updateListener.of(update=>{
-            if(update.docChanged) {cell.source=update.state.doc.toString(); changed();}
+            if(update.docChanged) {cell.source=update.state.doc.toString(); changed();if(!book)graph.changed();}
           })]});
       editors.push(view);
     });
+    if(book) cells.forEach((cell,i)=>{for(const out of cell.outputs||[]) plot(source.children[i],out.data);});
     if(book) source.insertAdjacentHTML('beforeend','<footer><button data-do="add">+ Code</button><button data-do="markdown">+ Markdown</button></footer>');
     refresh();
   }
@@ -149,6 +180,7 @@ function workbench(id) {
     if (filename.endsWith('.ipynb') && (notebook?.nbformat!==4 || !Array.isArray(notebook.cells) ||
         notebook.cells.some(c=>!['markdown','code'].includes(c?.cell_type) || (c.outputs && !Array.isArray(c.outputs)))))
       throw Error('Choose a Jupyter v4 notebook containing Python and Markdown cells.');
+    q('.dev-graph').hidden=true;
     book=notebook;
     cells=book?book.cells:[newCell('code',text)];
     name=input.value=filename;
@@ -178,15 +210,19 @@ function workbench(id) {
     const target=input.value.trim();
     if(!target.endsWith(book?'.ipynb':'.py')) throw Error('Keep the current file extension.');
     const text=book?JSON.stringify(book,null,2)+'\n':cells[0].source;
+    const owner=threadOwner(id);
     const next=await call('save',{name:target,text,version:target===name?version:null});
     if(name!==target && token) await reset();
+    if (version!==next || name!==target) recordWork('code',target+'/'+next,target+' · '+next.slice(0,8),owner);
     name=input.value=target;
+    updateFocus({file:target},owner);
     version=next;
     dirty=false;
     remember(session,name);
     await list();
   }
   async function reset() {
+    graph.end(false);
     token=null;
     pending=[];
     busy=false;
@@ -199,6 +235,12 @@ function workbench(id) {
   async function open(action,value) {
     if (dirty && !confirm('Discard unsaved changes to '+name+'?')) return;
     let next;
+    if(action==='revision') {
+      const saved=await call('revision',value);
+      const pos=value.name.lastIndexOf('.');
+      next=saved.current ? {...value,text:saved.text} :
+        {name:unique(value.name.slice(0,pos)+'_'+value.version.slice(0,8),value.name.slice(pos)),text:saved.text};
+    }
     if(action==='read') next={name:value,...await call('read',{name:value})};
     if(action==='import') {
       next=await call('import');
@@ -206,11 +248,36 @@ function workbench(id) {
       const split=next.name.lastIndexOf('.');
       next.name=unique(next.name.slice(0,split),next.name.slice(split));
     }
-    if(action==='pipeline') next={name:unique('pipeline','.py'),text:await call('pipeline',{dir:value})};
+    if(action==='pipeline') {
+      const dir=typeof value==='string'?value:value.dir;
+      const template=await call('pipeline',{dir});
+      const text=value.plan?template.replace(/^plan = \{[\s\S]*?\}\nconfig = /m,()=> 'plan = '+JSON.stringify(value.plan,null,4)+'\nconfig = '):template;
+      next={name:unique('pipeline','.py'),text};
+    }
+    if(action==='template') {
+      const estimator=value==='classification'?'ExtraTreesClassifier':'ExtraTreesRegressor';
+      next={name:unique('component','.py'),text:`# Save, then choose this file in Experiment Studio → Local Python experiments.
+# Keep any subset of these three objects. Training occurs inside each fold.
+from sklearn.ensemble import ${estimator}
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import make_scorer, ${value==='classification'?'balanced_accuracy_score':'mean_absolute_error'}
+
+transformer = StandardScaler()  # after encoding, before the estimator
+estimator = ${estimator}(n_estimators=80, random_state=42)
+
+# Uncomment to evaluate a custom metric. Scorers maximize their return value.
+# scorer = make_scorer(${value==='classification'?'balanced_accuracy_score':'mean_absolute_error, greater_is_better=False'})
+# metric_name = "${value==='classification'?'Balanced accuracy':'Negative MAE'}"
+`};
+    }
     if(action==='new') next={name:unique('script','.py'),text:example};
     if(action==='book') next={name:unique('notebook','.ipynb'),text:JSON.stringify(starter())};
     if(token) await reset();
     setDoc(next.name,next.text,next.version);
+    if(action==='pipeline') {
+      if (project.id===id) selectReference(projectRuns().find(r=>r.dir===(value.dir || value)));
+      await graph.toggle();
+    }
     if(action==='book') dirty=false;
     show('output');
   }
@@ -218,6 +285,7 @@ function workbench(id) {
     active=pending.shift();
     const cell=cells[active];
     cell.outputs=[];
+    source.children[active].querySelectorAll('img,.dev-table').forEach(img=>img.remove());
     cell.execution_count=null;
     changed();
     refresh();
@@ -250,6 +318,7 @@ function workbench(id) {
     } else {
       busy=true;
       token=uid();
+      graph.start();
       await call('run',{name,version,token});
     }
   }
@@ -276,6 +345,7 @@ function workbench(id) {
     terminal.focus();
   }
   function receive(event) {
+    if(event.kind==='console') return tools.receive(event);
     if(event.kind==='terminal') {
       if(shellToken!==event.token) return;
       if(event.exit) {shellToken=null;terminal.writeln('\r\nShell closed.');refresh();}
@@ -283,11 +353,17 @@ function workbench(id) {
       return;
     }
     if(event.token!==token) return;
+    if(event.rich && book && active>=0) {
+      if(cells[active].outputs.length>100) return;
+      cells[active].outputs.push({output_type:'display_data',metadata:{},data:event.rich});
+      plot(source.children[active],event.rich);
+    }
+    if(event.kind==='script' && event.data) graph.log(log.textContent.slice(-50)+event.data);
     if(event.data) {
       if(book && active>=0) {
         const cell=cells[active];
         const text=(outputText(cell)+event.data).slice(-100000);
-        cell.outputs=[{output_type:'stream',name:event.stderr?'stderr':'stdout',text}];
+        cell.outputs=[{output_type:'stream',name:event.stderr?'stderr':'stdout',text},...cell.outputs.filter(o=>o.data)];
       } else log.textContent=(log.textContent+event.data).slice(-200000);
       if(!frame) frame=requestAnimationFrame(paint);
     }
@@ -302,6 +378,7 @@ function workbench(id) {
       } else refresh();
     }
     if(event.exit) {
+      graph.end(event.code===0);
       log.textContent+='\nProcess exited · '+(event.signal ?? event.code);
       busy=false;
       token=null;
@@ -311,6 +388,7 @@ function workbench(id) {
     }
   }
   function failed(err) {
+    graph.end(false);
     error(errText(err));
     busy=false;
     paint();
@@ -324,6 +402,13 @@ function workbench(id) {
       log.textContent=action==='stop'?'Process stopped.':'Python session reset.';
       return;
     }
+    if(action==='graph') return graph.toggle();
+    if(action==='candidate') {
+      const {dir,plan}=graph.candidate();
+      return actions['xp-from-code'](dir,plan,name);
+    }
+    if(action==='python') return show('python');
+    if(['packages','vscode','cursor','submit','python-reset'].includes(action)||(action==='clear'&&tab==='python')) return tools.action(action);
     if(action==='terminal') return shell();
     if(action==='end') {shellToken=null; await call('end'); terminal.writeln('\r\nShell closed.');refresh();return;}
     if(action==='output') return show('output');
@@ -335,7 +420,7 @@ function workbench(id) {
     refresh();
     try {
       if(action==='reload') {await open('read',name);await list();}
-      if(['new','book','read','import','pipeline'].includes(action)) await open(action,value);
+      if(['new','book','read','revision','import','pipeline','template'].includes(action)) await open(action,value);
       if(action==='save' || action==='export') {
         await save();
         if(action==='export') await call('export',{name});

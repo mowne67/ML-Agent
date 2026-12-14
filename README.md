@@ -93,7 +93,10 @@ the assistant starts closed so the dataset and experiment results have room.
 
 ### Models, forecasting and clustering (0.17)
 
-In **New run**, load a dataset and choose a task.
+In **New run**, choose a task and load a table. To reuse a saved Data Studio
+version, select it under **Project dataset** and choose **Use dataset**.
+The task menu lets you switch between **Predict**, **Forecast** and **Cluster**
+without loading the data again. Select a completed step to revisit its settings.
 
 **Classification and regression** use the original split and holdout workflow.
 Select a metric after checking the data. For uneven class sizes, consider
@@ -187,7 +190,7 @@ version, winning pipeline, Evaluation Studio, replay checks and registry entry.
 Use the links below it to plan another experiment, edit the queue or open the
 winner in Python.
 
-1. Select **Reproduce** on a completed run. Check the input, saved files and
+1. Select **More actions** → **Reproduce** on a completed run. Check the input, saved files and
    environment. If the source moved, choose the exact original table. Row order,
    types and index matter. For Kaggle inputs, supply the table locally.
 2. Choose **Rebuild winner**. MLAgent creates a separate run with its own
@@ -272,7 +275,10 @@ missing and overflow bins. At 50 or more rows, a shift of at least 20% or an
 increase in missingness of at least 10 percentage points triggers a review
 recommendation. Use fresh labeled data to assess model quality before retraining.
 
-### Code (0.13)
+### Code and visual pipelines (development branch)
+
+Run `uv sync` in the checkout, then `npm start` from `gui`. The features in this
+section follow the 0.17.0 release.
 
 Open **Code** in a project to try a Wine example or import a Python script or
 Jupyter v4 notebook. **Run** saves the file and runs it with the interpreter shown
@@ -280,10 +286,23 @@ above Output. Use **Shift+Enter** for the script or current cell and **⌘S** or
 **Ctrl+S** to save. Changing the filename saves a copy. **Reload** reads the saved
 file again if you have edited it elsewhere.
 
-- **Notebook** supports Python cells, Markdown previews and text output. Cells
-  share variables until you stop or reset Python, change files, reload the app
-  or quit. **Run all** stops at the first error. Save after execution to keep
-  outputs. This is plain Python without IPython magics or rich displays.
+- **Notebook** runs an IPython session with Markdown previews, text, tables
+  and PNG plots. Try `%time`, `%whos` or `%matplotlib inline`. Cells share
+  variables until you stop or restart the kernel, switch files, reload or
+  quit. The next cell starts a fresh process. **Run all** stops at the first
+  error. Save after execution to keep outputs. Tables show up to 101 rows
+  and 50 columns. Rich output excludes executable HTML and widget scripts.
+- **Python console** has a separate namespace for each project. Enter runs a
+  command and Shift+Enter adds a line. Reset clears variables. Interrupting a
+  busy session terminates its process.
+- **Environment** lists installed packages. Create an isolated project
+  environment with uv from the locked runtime dependencies. Install a trusted
+  package by name or exact version, remove by name, or switch back to MLAgent.
+  Stop active sessions before changing packages. The interpreter choice covers
+  project scripts, notebooks, console, local experiments and the terminal PATH.
+  Managed training continues to use the checkout environment.
+- **VS Code** and **Cursor** open the current project's code folder in the
+  installed editor. Save first to share changes. Reload after external edits.
 - **Terminal** starts an interactive shell in the project's code folder on macOS
   and Linux. Use it for commands that need input. **End shell** closes that
   session. Switching projects preserves each project's open editor and processes.
@@ -298,6 +317,25 @@ uncommenting the two lines that replace the estimator with Extra Trees and run
 it again. The generated script checks the dataset fingerprint, rebuilds the
 development folds and leaves the holdout and saved leaderboard untouched.
 Exported scripts need the MLAgent Python environment and the original data source.
+
+**Pipeline graph** reads the generated double-quoted `plan` dictionary above
+`config`. Edit numeric imputation, category encoding, scaling, model, class
+balance or hyperparameters from the graph or Python. Changing family clears
+its parameters. Status tracks script preparation and cross-validation. The
+diagram covers the generated plan. Subsequent Python overrides can change
+the executed model.
+
+In **Experiment Studio → Local Python experiments**, start a component in
+Code or choose a saved project module. Define any combination of `estimator`,
+`transformer` and `scorer`. The transformer receives the preprocessed matrix
+before the estimator. Use an sklearn scorer such as `make_scorer(my_metric)`
+and optionally set `metric_name`. Higher scores rank better, including negated
+losses. Confirm execution only for trusted modules. They run locally with
+your permissions and can read or change files. The evaluation uses the
+winner's development folds and saves the component source, fold scores and
+out-of-fold predictions under the project code folder's `.experiments`.
+Custom scores are separate from the automated queue, replay and registry.
+Choose **Files** to inspect a result.
 
 ### Agent Lab (0.12)
 
@@ -398,19 +436,43 @@ rows and 512 columns. Processing runs in memory.
 
 ### Project workspace (0.8)
 
-Open **Overview** to see the project brief and recent results. Use **+** beside the project
+Open **Overview** to see recent results, saved datasets and the project brief.
+Start with **Predict** for classification or regression, **Forecast** for a time
+series or **Cluster** to group similar rows. These choices also appear in **New run**
+and the command palette. Select a completed run in **Model workflow** to inspect
+its data, evaluate the winner, reproduce it or open its production version.
+
+Use **+** beside the project
 picker to create a project. **Edit project** changes its name, goal and notes. The desktop
 keeps projects and run membership in `runs/.workspace/projects.json`. Existing runs and
-standalone CLI runs appear in **Local workspace** by default. Open a saved run and choose
-**Move run** to organize it once you have a second project. Its files and chat stay together.
+standalone CLI runs appear in **Local workspace** by default. Open a completed run and choose
+**More actions** → **Move run** to organize it once you have a second project. Its files and legacy run chat move together. Research threads stay with their original project.
 Desktop runs use the active project. CLI forks with a known `--parent-run` and newly
 configured scheduled runs inherit their source project when first indexed. Schedules
 still apply to a dataset and target across the checkout.
 
 Each project restores its open tabs and active tab on this device. **Ctrl+Tab** and
 **Ctrl+Shift+Tab** cycle through them. Closing a tab leaves the run on disk and training
-continues. Each project has one setup draft. Unstarted form settings, unsent messages
-and attachments survive tab switches during the session. **Reset setup** clears form fields.
+continues. A sidebar notice links to the result when a background run finishes.
+Returning to an open run tab during the session restores your Evaluation Studio
+or Experiment Studio work, including Playground inputs and predictions.
+
+Choose a conversation under **Threads** in the sidebar. Expand **Project runs**
+at the bottom to browse or search runs. Every project keeps **Overview**, **Data Studio**,
+**Features**, **New run**, **Agent Lab** and **Code** as fixed tabs. Runs and studio
+sessions open as closable tabs after them. **Tools** at the start of the tab row also
+lists **Reproduce** and **Production**. **Main** continues the
+original project conversation. Select a thread to reopen its last tab during the session.
+Use **+** for a fresh thread or **Branch this thread**
+to copy the discussion, linked work, current setup and reference run. Each thread
+has its own setup draft during the session. The **New run** tab returns to that draft.
+Saved datasets, feature sets, code files, runs, project memory and the single pending
+Agent Lab proposal are shared within the project.
+Unsent messages and attachments survive tab switches during the session.
+After **Reset setup** or a dataset replacement, **Restore setup** brings back
+the previous draft until you dismiss it, replace it again, start training or
+quit the app. If a new file fails to load, the existing setup stays in place.
+
 Use **Cmd/Ctrl+K** to search commands, projects and runs across the checkout. Navigate
 with the arrow keys, select with Enter or dismiss with Escape.
 
@@ -418,21 +480,33 @@ The sidebar groups each project's runs by data file and target column. Matching 
 settings on the same file trigger a warning about possible reuse of holdout rows.
 Selecting the best score on a reused holdout can make the estimate optimistic.
 
-The assistant uses Claude Code, Codex or OpenCode. **Overview** has its own conversation
-saved under `runs/.workspace/`. Assistant messages include the project brief and summaries
-of up to eight recent project runs, plus the current setup or run when applicable.
-Keep sensitive information out of the brief. Projects organize context within the same
-checkout. They do not restrict an agent's filesystem access.
+The conversation follows you across tools. Open a linked dataset version, saved
+feature set, run or code revision directly from the thread. The first time you open
+a tool tab in a thread, it opens that thread's current dataset version, feature set or
+code file. **Earlier chats** in the assistant header opens read-only setup
+and run conversations from previous versions. New conversations are stored under
+`runs/.workspace/` and stay in their thread when training starts.
 
-Opening a run shows its conversation, saved in `runs/<id>/chat.json`. The setup
-conversation moves into the run when training starts. Agents use your own CLI login.
+With a completed reference run, type a short objective in the assistant and choose
+**Use as goal** to copy it to Agent Lab. Check the reference and budget, then generate
+a proposal. Review and approve or reject it in the thread or Agent Lab.
+
+**Edit in Python** opens a candidate as a pipeline script. **Queue plan** copies the
+structured plan into Experiment Studio as a new candidate. Custom Python logic stays
+in the script. The editor keeps saved revisions in `runs/.workspace/code/<project>/.revisions/`.
+Opening an older revision creates a separate working copy if the file has changed.
+
+Claude Code, Codex and OpenCode use your own CLI login. Assistant messages can
+include the project brief, summaries of up to eight recent runs, the thread's
+recent links, reference run, objective, setup and active tool context. Keep secrets
+out of project notes and scripts. Projects and threads share filesystem access.
 
 - **Replies stream** as they are written. Messages sent while the agent works wait in a queue.
 - **Permissions:** *Auto* lets Claude Code act on what it judges safe and keeps Codex sandboxed to the
   folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
   the agent wants beyond that appears as a card to allow or deny. OpenCode instead follows your own OpenCode
   permission settings, and *Ask first* switches it to its Plan agent, which cannot edit files but can still run commands.
-- **Model and effort** are chosen per agent above the transcript. Codex lists its own models.
+- **Model and effort** are chosen per agent in **Assistant settings** beside the permissions selector. Codex lists its own models.
 - **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
   its diff. This needs the checkout to be a git repository; your staging area is not touched.
 - **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
@@ -442,7 +516,7 @@ conversation moves into the run when training starts. Agents use your own CLI lo
 - **Attachments:** open **Assistant** and drop files in chat, paste a screenshot, or use **+**.
 - **Ask Codex to check it** (or Claude Code, whichever is not selected) asks the other agent for a
   second opinion on a finished run, without changing files.
-- **Re-run daily or weekly** from the page of a run that recorded its data file repeats the run with the same settings on the data
+- **More actions** → **Schedule** on a completed run that recorded its data file repeats the run with the same settings on the data
   file as it is by then. A separate worker continues after the window closes. A
   re-run whose cross-validation score moves by more than the previous winner's fold deviation raises a notification
   while the app is open and marks the project in the sidebar. The run page shows the latest scheduled result.
@@ -468,7 +542,7 @@ experiments, planner usage and stop counters. An experiment interrupted during f
 runs again. If packaging was interrupted, recovery reuses any holdout score already saved.
 A run that finished packaging is complete. Older runs created without recipes remain readable.
 
-Use **Fork run** to start a linked attempt with inherited settings. Its page compares
+Use **More actions** → **Fork run** to start a linked attempt with inherited settings. Its page compares
 its winner against the parent on matching cross-validation folds. A changed dataset,
 metric or split disables paired comparison. Reused holdout rows are flagged.
 

@@ -356,10 +356,11 @@ class _SizeCounter:
         return self.position
 
 
-def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=False, predictions=None, prune=None) -> dict:
+def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=False, predictions=None, prune=None, splits=None) -> dict:
     """The fixed validation protocol. Same splits, same seed, same metric for
     every candidate in a run, so the leaderboard compares like with like."""
-    splits = _cv(task, folds, seed, y, groups, ordered)
+    if splits is None:
+        splits = _cv(task, folds, seed, y, groups, ordered)
     if prune is None:
         out = cross_validate(pipe, X, y, cv=splits, scoring=metric, return_estimator=True, error_score="raise")
     else:
@@ -415,6 +416,11 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
         diagnostics["oof"] = dict(rows=len(table), labels=[_jsonable(v) for v in labels],
                                   fingerprint=dataset_id(table.reset_index(drop=True)))
 
+    try:
+        width = len(fold_model[:-1].get_feature_names_out())
+    except AttributeError:
+        # Third-party transformers need not implement feature naming.
+        width = getattr(fold_model[-1], "n_features_in_", None)
     return {
         **diagnostics,
         "score": float(np.mean(out["test_score"])),
@@ -422,7 +428,7 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
         "fold_scores": [round(float(s), 6) for s in out["test_score"]],
         "fit_time_s": round(float(np.mean(out["fit_time"])), 3),
         "predict_ms_per_1k_rows": round(elapsed_ms / len(sample) * 1000, 3),
-        "n_features_out": int(len(fold_model[:-1].get_feature_names_out())),
+        "n_features_out": int(width) if width is not None else None,
     }
 
 

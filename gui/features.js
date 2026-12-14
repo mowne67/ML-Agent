@@ -37,7 +37,7 @@ function renderFeatures() {
   const head=`<header class="head"><div><h1>Feature Engineering Studio</h1><p class="dim">${f.review ?
     esc(basename(f.data))+' · Predicting '+esc(f.target)+' · '+plural(f.review.dev_rows,'development row') :
     'Choose a target and check the data to see eligible inputs.'}</p></div>
-    <button class="btn" data-action="new">${f.review ? 'Back to setup' : 'Set up a run'}</button></header>`;
+    <button class="btn" data-action="choose-task" data-task="supervised">${f.review ? 'Back to setup' : 'Set up a run'}</button></header>`;
   if (!f.review) return `<div class="page xp">${head}<h2>Saved feature sets</h2>${library || '<p class="dim">Save a set to reuse it with another run in this project.</p>'}</div>`;
   const p=f.review.profile, op=d.op, input=d.input;
   const choices=Object.entries(p.columns).filter(([c,v])=>(!p.excluded.includes(c)||f.allow.has(c)) &&
@@ -92,12 +92,13 @@ function bindFeatures() {
         const set=await api.saveFeatures(owner.id,d.recipe,d.parent);
         (owner.featureSets ??= []).push(set);
         f.features=structuredClone(set.recipe);
+        recordWork('features',set.id,set.recipe.name+' · v'+set.version,threadOwner(owner.id));
         d.parent=set.id;
       }
     } catch(err) { d.error=errText(err); }
     finally { d.busy=false; f.busy=false; }
     if (f!==state.form) return;
-    if (apply && !d.error && state.view==='features') await openTab('new');
+    if (apply && !d.error && state.view==='features') chooseTask('supervised');
     else render();
     main.querySelector('#fe-preview, .fe .error, .setup-page [data-action=features]')?.scrollIntoView({block:'nearest'});
   }
@@ -106,7 +107,7 @@ function bindFeatures() {
     'fe-load':el=>{
       const set=featureSets().find(s=>s.id===el.dataset.id);
       state.form.featureDraft=newFeatureDraft(set.recipe,set.id);
-      if (!state.form.review) { state.form.pendingSet=set; openTab('new'); } else render();
+      if (!state.form.review) { state.form.pendingSet=set; chooseTask('supervised'); } else render();
     },
     'fe-new':()=>{state.form.featureDraft=newFeatureDraft(); render();},
     'fe-clear':()=>{state.form.features=null; state.form.featureDraft=null; render();},

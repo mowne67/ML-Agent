@@ -11,11 +11,12 @@
 .ev-metrics div { display: grid; flex: 1; gap: 6px; color: var(--dim); }
 .ev-metrics strong { overflow-wrap: anywhere; color: var(--fg); font: 600 23px var(--sans); font-variant-numeric: tabular-nums; }
 .ev-scroll { overflow: auto; max-height: 480px; }
-.evaluation table { width: 100%; border-collapse: collapse; font: 12px var(--mono); white-space: nowrap; }
-.evaluation th, .evaluation td { padding: 10px; text-align: right; border-bottom: 1px solid var(--rule); }
-.evaluation th { background: var(--paper); color: var(--dim); position: sticky; top: 0; font: 500 12px var(--sans); }
-.evaluation tr:hover { background: var(--tint); }
-.evaluation td:first-child, .evaluation th:first-child { text-align: left; }
+/* evTable is shared by Evaluation, Experiments, Features and forecast/cluster results. */
+:is(.evaluation, .ev-scroll) table { width: 100%; border-collapse: collapse; font: 12px var(--mono); white-space: nowrap; }
+:is(.evaluation, .ev-scroll) :is(th, td) { padding: 10px; text-align: right; border-bottom: 1px solid var(--rule); }
+:is(.evaluation, .ev-scroll) th { background: var(--paper); color: var(--dim); position: sticky; top: 0; font: 500 12px var(--sans); }
+:is(.evaluation, .ev-scroll) tr:hover { background: var(--tint); }
+:is(.evaluation, .ev-scroll) :is(td, th):first-child { text-align: left; }
 .ev-matrix td { padding: 2px 8px; }
 .ev-matrix button { border: 0; cursor: pointer; width: 100%; color: var(--fg); border-radius: 4px; padding: 12px; font: 13px var(--mono); }
 .ev-matrix button:enabled:hover { outline: 1px solid var(--signal); }

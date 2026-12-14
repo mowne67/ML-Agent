@@ -13,6 +13,19 @@ const tableName = (r) => (r.data ? basename(r.data) : r.rows ? `a table of ${plu
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 const kaggleRef = (data) => data.slice(7).split('/').slice(0, 2).join('/');   // kaggle:owner/dataset/file -> owner/dataset
 const ICONS = {
+  overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  features: '<path d="M3 6h9m5 0h4M3 12h3m5 0h10M3 18h11m5 0h2"/><circle cx="14.5" cy="6" r="2.5"/><circle cx="8.5" cy="12" r="2.5"/><circle cx="16.5" cy="18" r="2.5"/>',
+  code: '<path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18"/>',
+  replay: '<path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/>',
+  production: '<path d="m3 11 9-8 9 8M6 9v12h12V9m-9 5h6m-6 3h6"/>',
+  cube: '<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>',
+  edit: '<path d="M16 4l4 4M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15z"/>',
+  lab: '<path d="M8 3h8M10 3v6L3.8 18.5A1.6 1.6 0 0 0 5.2 21h13.6a1.6 1.6 0 0 0 1.4-2.5L14 9V3M7.5 13h9"/>',
+  run: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/>',
+  branch: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 7-12 1-12 8"/>',
+  file: '<path d="M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6m-6 4h4"/>',
+  next: '<path d="m9 6 6 6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
   table: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M4 9h16M4 15h16M10 9v12"/>',
   upload: '<path d="M12 16V4m-4 4 4-4 4 4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
@@ -38,7 +51,7 @@ const STOPS = {
 
 function newForm() {
   return {
-    data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
+    step: 0, task: 'supervised', data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
     holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 8,
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
@@ -201,41 +214,84 @@ function renderKaggle(f) {
 }
 
 function useKaggle(ref, name) {
-  state.form.kaggle = { ...state.form.kaggle, results: null, tables: null, ref: null };
   setData(`kaggle:${ref}/${name}`);
 }
 
-function renderData(f) {
-  const loaded = f.columns.length > 0;
-  const off = f.busy ? 'disabled' : '';
+function sampleChoices(busy) {
+  const off = busy ? 'disabled' : '';
   const samples = [
     ['breast_cancer', 'Breast cancer', 'Binary classification', 'clusters', 569, 30],
     ['wine', 'Wine', 'Multiclass classification', 'bars', 178, 13],
     ['diabetes', 'Diabetes', 'Regression', 'trend', 442, 10],
   ];
-  const choices = `<div class="sample-grid">${samples.map(([key, name, detail, glyph, rows, features]) => `
+  return `<div class="sample-grid">${samples.map(([key, name, detail, glyph, rows, features]) => `
     <button class="sample" data-action="sample" data-sample="${key}" ${off}>
       <span class="sample-symbol ${key}">${icon(glyph)}</span>
       <strong>${name}</strong><span>${detail}</span>
       <span>${rows} rows · ${features} features</span>
     </button>`).join('')}</div>`;
-  return `<section class="data-section" aria-label="Dataset">
-    ${loaded ? `<div class="dataset-selected"><span class="file-symbol">${icon('table')}</span><div><strong>${esc(basename(f.data))}</strong><p class="dim">${plural(f.nRows, 'row')} · ${plural(f.columns.length, 'column')}${f.data.startsWith('kaggle:') ? ` · ${esc(kaggleRef(f.data))}` : ''}</p></div><button class="btn" data-action="studio-source" ${off}>Explore in Studio</button><button class="btn" data-action="pick" ${off}>Change file</button></div>`
-      : `<div class="data-intake" data-drop>
-        <canvas aria-hidden="true"></canvas>
-        <span class="upload-symbol">${icon('upload')}</span>
-        <h3>Drop your dataset here</h3><p>CSV or Parquet files</p>
-        <button class="btn primary" data-action="pick" ${off}>Browse files</button>
-      </div>`}
-    ${f.busy === 'columns' ? `<p class="note busy" role="status">${f.data.startsWith('kaggle:') ? `Downloading ${esc(kaggleRef(f.data))}` : 'Reading the table'}</p>` : ''}
+}
+
+function datasetSummary(f) {
+  const version = studioState().library.find(m => m.path === f.data);
+  const name = version ? studioName(version) : basename(f.data);
+  return `<div class="dataset-selected" data-drop><span class="file-symbol">${icon('table')}</span>
+    <div><strong title="${esc(f.data)}">${esc(name)}</strong>
+    <p class="dim">${plural(f.nRows, 'row')} · ${plural(f.columns.length, 'column')}${f.data.startsWith('kaggle:') ? ` · ${esc(kaggleRef(f.data))}` : ''}</p></div>
+    ${f.step === 0 ? '<button class="btn primary" data-action="setup-step" data-step="1">Keep this dataset</button>' :
+      `<button class="btn" data-action="studio-source">Explore in Studio</button>
+      <button class="btn" data-action="setup-step" data-step="0">Change dataset</button>`}
+  </div>`;
+}
+
+function renderData(f) {
+  const versions = studioState().library;
+  return `<section class="data-section" aria-label="Choose a dataset">
+    ${f.data ? datasetSummary(f) : ''}
+    ${versions.length ? `<form id="saved-dataset"><label>Project dataset
+      <select name="version">${studioVersions(studioState(), versions.find(m => m.path === f.data)?.id)}</select></label>
+      <button class="btn">Use dataset</button></form>` : ''}
+    <div class="data-intake" data-drop>
+      <canvas aria-hidden="true"></canvas>
+      <span class="upload-symbol">${icon('upload')}</span>
+      <h3>Drop your dataset here</h3><p>CSV or Parquet files</p>
+      <button class="btn primary" data-action="pick">Browse files</button>
+    </div>
     <details class="dataset-search" ${f.kaggle.query || f.kaggle.results || f.kaggle.tables || f.busy === 'kaggle' ? 'open' : ''}><summary><b aria-hidden="true">k</b> Search Kaggle datasets</summary>${renderKaggle(f)}</details>
-    ${loaded ? `<details class="sample-alternatives"><summary>Use a different built-in dataset</summary>${choices}</details>` : `<div class="section-heading samples-heading"><h3>Sample datasets</h3></div>${choices}`}
+    ${f.task === 'forecast' ? '' : `<div class="section-heading samples-heading"><h3>Sample datasets</h3></div>${sampleChoices(f.busy)}`}
   </section>`;
 }
 
 function setupProgress(f) {
-  const stage = f.review ? 2 : f.columns.length ? 1 : 0;
-  return `<ol class="setup-progress" aria-label="Run setup">${['Dataset', 'Prediction', 'Review & train'].map((label, i) => `<li class="${i < stage ? 'done' : i === stage ? 'current' : ''}" ${i === stage ? 'aria-current="step"' : ''}><span>${i < stage ? icon('check') : i + 1}</span>${label}</li>`).join('')}</ol>`;
+  const predict = f.task === 'supervised';
+  const labels = ['Dataset', predict ? 'Prediction' : 'Settings', predict ? 'Review & train' : 'Results'];
+  const available = (predict ? f.review : f.result) ? 2 : f.data ? 1 : 0;
+  return `<ol class="setup-progress" aria-label="Run setup">${labels.map((label, i) =>
+    `<li class="${i === f.step ? 'current' : i < available ? 'done' : ''}">
+      <button data-action="setup-step" data-step="${i}" ${i === f.step ? 'aria-current="step" disabled' : i > available ? 'disabled' : ''}>
+      <span>${i < available && i !== f.step ? icon('check') : i + 1}</span>${label}</button>
+    </li>`).join('')}</ol>`;
+}
+
+function setupHeader(f) {
+  const title = f.sourceRun ? 'Fork this experiment' : f.step === 0 ? (f.data ? 'Change dataset' : 'Start a new run')
+    : f.step === 1 ? {supervised:'Configure prediction', forecast:'Configure forecast', cluster:'Configure clustering'}[f.task]
+    : f.task === 'supervised' ? 'Review and train' : f.task === 'forecast' ? 'Forecast results' : 'Cluster results';
+  return `<header class="head"><div>
+    <h1 tabindex="-1">${title}</h1>
+    ${f.sourceRun ? `<p class="dim">Based on ${esc(f.sourceRun)}</p>` : ''}
+    ${!f.step && !f.sourceRun ? `<p class="dim">${runTasks[f.task].hint || 'Choose a dataset to train and compare models.'}</p>` : ''}
+  </div>
+  <div class="actions">
+    ${f.step && !f.sourceRun ? `<select aria-label="Task" data-field="task">${studioOptions(Object.entries(runTasks).map(([key, task]) => [key, task.title]), f.task)}</select>` : ''}
+    ${f.data ? '<button class="btn" data-action="reset-setup">Reset setup</button>' : ''}
+  </div></header>
+  ${setupProgress(f)}
+  ${!f.step && !f.sourceRun ? taskChoices(f.task) : ''}
+  ${f.busy === 'columns' ? `<p role="status" class="busy setup-notice">${f.loading.startsWith('kaggle:') ? 'Downloading ' + esc(kaggleRef(f.loading)) : 'Reading ' + esc(basename(f.loading))}…</p>` : ''}
+  ${f.error ? `<p class="error" role="alert">${esc(f.error)}</p>` : ''}
+  ${desk().previousSetup && !f.busy && !(f.step >= 2) ? `<div class="setup-notice"><span>Previous setup · ${esc(basename(desk().previousSetup.data))}</span>
+    <button class="link" data-action="restore-setup">Restore setup</button><button class="btn quiet" aria-label="Dismiss previous setup" data-action="dismiss-setup">×</button></div>` : ''}`;
 }
 
 function renderNew() {
@@ -245,21 +301,12 @@ function renderNew() {
     .map((c) => `<option value="${esc(c)}" ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
   const others = cols.filter((c) => c !== f.target);
 
-  let html = `<div class="page setup-page">
-    <header class="head"><div>
-      <h1>${f.sourceRun ? 'Fork this experiment' : 'Start a new run'}</h1>
-      <p class="dim">${f.sourceRun ? `Build on ${esc(f.sourceRun)} with a new experiment.` : 'Choose a dataset to train and compare models.'}</p>
-    </div>${f.data ? '<button class="btn" data-action="reset-setup">Reset setup</button>' : ''}</header>
-    ${!f.task||f.task==="supervised"?setupProgress(f):""}
-    ${renderData(f)}`;
-
-  if (cols.length) {
-    if (!f.sourceRun) html += `<label class="field"><span>Task</span><select data-field="task">${studioOptions([
-      ['supervised','Classification or regression'],['forecast','Time-series forecast'],['cluster','Clustering']
-    ],f.task||'supervised')}</select></label>`;
-    if (f.task==='forecast'||f.task==='cluster') return html + analysisSetup(f) + '</div>';
+  let html = `<div class="page setup-page">${setupHeader(f)}`;
+  if (!f.step) return html + renderData(f) + '</div>';
+  html += datasetSummary(f);
+  if (f.task !== 'supervised') return html + analysisSetup(f) + '</div>';
+  if (f.step === 1) {
     html += `<section class="step">
-      <h2>What to predict</h2>
       <label class="field"><span>Column to predict</span><select data-field="target">${opts(f.target)}</select></label>
       <fieldset>
         <legend>Where will this model make predictions?</legend>
@@ -267,38 +314,37 @@ function renderNew() {
           <span>On new rows like these</span>
           <span class="hint">Rows are shuffled into folds at random.</span></label>
         <label class="choice"><input type="radio" name="use" value="groups" ${f.use === 'groups' ? 'checked' : ''}>
-          <span>On people or things it has never seen, grouped by
-            <select data-field="groupCol" aria-label="Group column">${opts(f.groupCol, [f.target])}</select></span>
-          <span class="hint">All rows that share a value stay on one side of every split, so the model cannot learn a customer in training and then be scored on the same customer.</span></label>
+          <span>On new groups, identified by
+            ${f.use === 'groups' ? `<select data-field="groupCol" aria-label="Group column">${opts(f.groupCol, [f.target])}</select>` : 'a shared column'}</span>
+          <span class="hint">Keep each group together so the same customer, for example, never appears in both training and validation.</span></label>
         <label class="choice"><input type="radio" name="use" value="time" ${f.use === 'time' ? 'checked' : ''}>
           <span>On future data, ordered by
-            <select data-field="timeCol" aria-label="Time column">${opts(f.timeCol, [f.target])}</select></span>
-          <span class="hint">Validation always predicts forward in time, and the rows set aside are the most recent ones.</span></label>
+            ${f.use === 'time' ? `<select data-field="timeCol" aria-label="Time column">${opts(f.timeCol, [f.target])}</select>` : 'a time column'}</span>
+          <span class="hint">Train on earlier rows and reserve the most recent rows for the final check.</span></label>
       </fieldset>
-      <label class="field"><span>Rows set aside for a final check</span>
-        <input type="number" data-field="holdout" min="0" max="50" step="5" value="${esc(f.holdout)}"> %</label>
+      <div class="holdout-settings"><label class="field"><span>Rows for final check</span>
+        <input type="number" data-field="holdout" min="0" max="50" step="any" required value="${esc(f.holdout)}"> %</label>
       <div class="split-preview">
         <div><span>Model search</span><span>Final check</span></div>
         <div class="split-track"><i></i></div>
         <output aria-live="polite"></output>
-      </div>
-      <button class="btn primary ${f.busy === 'review' ? 'busy' : ''}" data-action="review" ${f.busy || !others.length ? 'disabled' : ''}>${f.busy === 'review' ? 'Checking the data' : 'Check the data'}</button>
+      </div></div>
+      <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="0">Back</button>
+      <button class="btn primary ${f.busy === 'review' ? 'busy' : ''}" data-action="review" ${f.busy || !others.length ? 'disabled' : ''}>${f.busy === 'review' ? 'Checking the data' : f.review ? 'Continue to review' : 'Check the data'}</button></div>
       ${others.length ? '' : '<p class="error">The table needs at least one column besides the target.</p>'}
     </section>`;
   }
 
-  if (f.error) html += `<p class="error" role="alert">${esc(f.error)}</p>`;
-
-  if (f.review) {
+  if (f.step === 2) {
     const { profile: p, dev_rows: dev, holdout_rows: hold } = f.review;
     const flagged = p.excluded;
     const metrics = [...new Set([p.metric, f.metric, ...(p.task==='classification'?
       ['accuracy','balanced_accuracy','f1_macro','f1_weighted']:['neg_root_mean_squared_error','neg_mean_absolute_error','r2'])].filter(Boolean))];
     html += `<section class="step">
-      <h2>Before training</h2>
+      <div class="section-heading"><h2>Predict ${esc(f.target)}</h2>
+        <button class="link" data-action="setup-step" data-step="1">Edit prediction</button></div>
       <div class="facts">
-        <p>The search will see ${plural(dev, 'row')}. ${hold ? `${plural(hold, 'row')} are set aside and scored once, after the search is over.` : 'No rows are set aside, so the only scores will be from cross-validation.'}</p>
-        <p>${esc(taskSentence(p))} Candidates are scored by ${esc(metricName(f.metric||p.metric))}${lowerIsBetter(f.metric||p.metric) ? ', where lower is better' : ''}.</p>
+        <p>${esc(taskSentence(p))} ${f.use === 'groups' ? 'Grouped by ' + esc(f.groupCol) : f.use === 'time' ? 'Ordered by ' + esc(f.timeCol) : 'Shuffled rows'} · ${plural(dev, 'row')} for search · ${hold ? plural(hold, 'row') + ' held out for one final check' : 'Cross-validation only'}</p>
       </div>
       ${flagged.length ? `<h3>${flagged.length === 1 ? 'One column' : `${flagged.length} columns`} will be kept out of training</h3>
         <ul class="flags">${flagged.map((c) => {
@@ -312,23 +358,67 @@ function renderNew() {
       <h3>Feature engineering</h3>
       <div class="actions"><button class="btn" data-action="features">Feature Engineering Studio</button>
       ${f.features ? `<span>${esc(f.features.name)} · ${f.features.steps.length} derived</span><button class="link" data-action="fe-clear">Remove</button>` : '<span class="dim">Use original inputs or add derived features.</span>'}</div>
-      <h3>Search</h3>
-      <label class="field"><span>Selection metric</span><select data-field="metric">${studioOptions(metrics.map(m=>[m,metricName(m)]),f.metric||p.metric)}</select></label>
+      <h3>Search settings</h3>
+      <div class="search-settings">
+      <label class="field"><span>Selection metric · ${lowerIsBetter(f.metric||p.metric) ? 'lower' : 'higher'} is better</span><select data-field="metric">${studioOptions(metrics.map(m=>[m,metricName(m)]),f.metric||p.metric)}</select></label>
       <label class="field"><span>Planner</span><select data-field="planner">
         ${Object.entries(PLANNERS).map(([k, label]) => `<option value="${k}" ${k === f.planner ? 'selected' : ''}>${esc(label)}</option>`).join('')}
       </select></label>
       ${plannerModelField(f)}
       ${f.planner==='optuna'?'<p class="note">The baseline counts toward the experiment limit. After three completed trials, Optuna can prune underperforming trials between folds. Allow at least five experiments for adaptive search.</p>':''}
-      <label class="field"><span>Time limit</span><input type="number" data-field="budget" min="10" step="30" value="${esc(f.budget)}"> seconds</label>
-      <label class="field"><span>Experiment limit</span><input type="number" data-field="maxExperiments" min="1" max="200" value="${esc(f.maxExperiments)}"></label>
-      <button class="btn primary" data-action="start" ${state.live?.running ? 'disabled' : ''}>Start run</button>
-      ${state.live?.running ? '<p class="note">Another run is in progress. Wait for it to finish or stop it first.</p>' : ''}
+      </div>
+      <div class="search-settings">
+      <label class="field"><span>Time limit in seconds</span><input type="number" data-field="budget" min="10" max="86400" step="any" required value="${esc(f.budget)}"></label>
+      <label class="field"><span>Experiment limit</span><input type="number" data-field="maxExperiments" min="1" max="200" required value="${esc(f.maxExperiments)}"></label>
+      </div>
+      <p id="setup-limits" class="error" aria-live="polite"></p>
+      <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="1">Back</button>
+        <button class="btn primary" data-action="start" ${state.live?.running ? 'disabled' : ''}>${f.busy === 'start' ? 'Starting…' : 'Start run'}</button></div>
+      ${state.live?.running ? '<p id="setup-wait" class="note">Another run is in progress. Wait for it to finish or stop it first.</p>' : ''}
     </section>`;
   }
   return `${html}</div>`;
 }
 
 // ------------------------------------------------------------------ run
+
+function runActions(run, interrupted, scheduledActive) {
+  if (run.running) {
+    const canPause = run.planner === 'manual' && run.profile && !run.finalizing &&
+      run.experiments.length + run.queue.workers < run.queue.candidates.length;
+    return `<div class="actions">
+      ${canPause ? `<button class="btn" data-action="xp-pause" ${run.pausing || run.stopping ? 'disabled' : ''}>${run.pausing ? 'Pausing…' : 'Pause queue'}</button>` : ''}
+      <button class="btn" data-action="stop" ${run.stopping || (run.planner === 'manual' && run.finalizing) ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>
+    </div>`;
+  }
+  const move = projects.length > 1 && run !== state.live ? '<button class="btn" data-action="move-run">Move run</button>' : '';
+  const fork = run.hasRecipe && run.planner !== 'manual' ? '<button class="btn" data-action="fork">Fork run</button>' : '';
+  if (!run.dir || run.winnerId == null) {
+    return `<div class="actions">${move}${fork}
+      ${interrupted && !scheduledActive ? '<button class="btn primary" data-action="resume">Resume run</button>' : ''}
+    </div>`;
+  }
+  const editable = run.hasRecipe && run.config?.data;
+  return `<div class="actions run-tools">
+    <button class="btn primary" data-action="evaluation">${icon('bars')} Evaluation Studio</button>
+    ${editable ? `<button class="btn" data-action="experiments">${icon('branch')} Experiment Studio</button>
+      <button class="btn" data-action="code-run">${icon('code')} Open in Python</button>` : ''}
+    <button class="btn" data-action="prod-run">${icon('cube')} Register model</button>
+    <button class="btn" popovertarget="run-menu">More actions ${icon('down')}</button>
+    <div id="run-menu" popover>
+      ${editable ? '<button class="btn" data-action="lab-run">Plan next experiments</button>' : ''}
+      ${fork}
+      ${run.hasRecipe ? '<button class="btn" data-action="reproduce">Reproduce</button>' : ''}
+      <button class="btn" data-action="second-opinion">Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it</button>
+      <button class="btn" data-action="report">Open report</button>
+      <button class="btn" data-action="reveal">Show files</button>
+      ${move}
+      ${run.config?.data ? `<label>Schedule<select id="schedule" aria-label="Re-run on a schedule">
+        ${studioOptions([['', 'Do not re-run'], ['daily', 'Re-run daily'], ['weekly', 'Re-run weekly']], schedules[projectKey(run)]?.every ?? '')}
+      </select></label>` : ''}
+    </div>
+  </div>`;
+}
 
 function renderRun(run) {
   if (run.studio) return renderExperiments(run);
@@ -344,14 +434,7 @@ function renderRun(run) {
       ${prof ? `<p class="dim">${plural(prof.n_rows, 'row')} in the search, ${run.validation.holdout_rows.toLocaleString()} held out.
         ${esc(run.validation.cv)}, ${run.validation.folds} folds, scored by ${esc(metricName(run.metric))}. Planned by ${esc(plannerName(run.planner))}.</p>` : ''}
     </div>
-    <div class="actions">${!run.running && projects.length > 1 && run !== state.live ? '<button class="btn" data-action="move-run">Move run</button>' : ''}${!run.running && run.hasRecipe && run.planner !== 'manual' ? '<button class="btn" data-action="fork">Fork run</button>' : ''}${!run.running && !scheduledActive && interrupted
-      ? '<button class="btn" data-action="resume">Resume run</button>' : ''}${run.running
-      ? `${run.planner === 'manual' && run.profile && !run.finalizing && run.experiments.length + run.queue.workers < run.queue.candidates.length ? `<button class="btn" data-action="xp-pause" ${run.pausing || run.stopping ? 'disabled' : ''}>${run.pausing ? 'Pausing…' : 'Pause queue'}</button>` : ''}<button class="btn" data-action="stop" ${run.stopping || (run.planner==='manual' && run.finalizing) ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>`
-      : run.dir && run.winnerId != null ? `${run.hasRecipe && run.config?.data ? '<button class="btn primary" data-action="experiments">Experiment Studio</button><button class="btn" data-action="lab-run">Plan next experiments</button><button class="btn" data-action="code-run">Open in Python</button>' : ''}<button class="btn" data-action="evaluation">Evaluation Studio</button><button class="btn" data-action="prod-run">Register model</button>${run.hasRecipe ? '<button class="btn" data-action="reproduce">Reproduce</button>' : ''}<button class="btn" data-action="report">Open report</button><button class="btn" data-action="reveal">Show files</button>
-        <button class="btn" data-action="second-opinion">Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it</button>
-        ${run.config?.data ? `<select id="schedule" aria-label="Re-run on a schedule">${[['', 'Do not re-run'], ['daily', 'Re-run daily'], ['weekly', 'Re-run weekly']]
-          .map(([v, label]) => `<option value="${v}" ${(schedules[projectKey(run)]?.every ?? '') === v ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}` : ''}
-    </div>
+    ${runActions(run, interrupted, scheduledActive)}
   </header>`;
 
   if (!prof) {
@@ -539,7 +622,24 @@ const whenShort = (ms) => (new Date(ms).toDateString() === new Date().toDateStri
   ? new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   : new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
 
+function renderRunNotice() {
+  const notice = $('run-notice');
+  const done = state.lastRun;
+  if (done && state.run?.dir === done.dir) state.lastRun = null;
+  if (!state.lastRun) {
+    if (notice.childElementCount) notice.replaceChildren();
+    return;
+  }
+  const owner = projects.find(p => p.id === done.project);
+  const label = (owner === project ? '' : owner.name + ' · ') + done.name;
+  const html = `<button data-action="view-outcome"><strong>${esc(done.status)}</strong>
+    <span title="${esc(label)}">${esc(label)}</span>${done.failed ? 'View error' : 'View results'} →</button>
+    <button data-action="dismiss-outcome" aria-label="Dismiss run notification">×</button>`;
+  if (notice.innerHTML !== html) notice.innerHTML = html;
+}
+
 function renderRuns() {
+  renderRunNotice();
   const rows = projectRuns().filter((r) => r.dir !== state.live?.dir);
   if (projectLive()) rows.unshift(state.live);
   const query = $('run-search').value.trim().toLowerCase();
@@ -558,7 +658,7 @@ function renderRuns() {
         return `<li class="live"><button data-action="open-live" ${onScreen === r ? 'aria-current="true"' : ''}>
           <span class="t">${r.running ? 'Searching' : r.error ? 'Failed' : 'Finishing'}</span>
           <span class="s">${esc(['Now', planner].filter(Boolean).join(' · '))}</span>
-          <span class="v">${r.running ? `${r.experiments.length} tried` : ''}</span></button></li>`;
+          <span class="v">${r.running ? r.limits ? `${r.budget.experiments} / ${r.limits.max_experiments}` : 'Starting…' : ''}</span></button></li>`;
       }
       const score = r.winner ? `${fmt(r.holdout ? r.holdout.score : r.winner.score)}` : 'no model';
       const current = onScreen?.dir === r.dir && onScreen !== state.live;
@@ -607,6 +707,7 @@ function updateSplit() {
   if (!input) return;
   const pct = input.valueAsNumber;
   const valid = pct >= 0 && pct <= 50;
+  input.setAttribute('aria-invalid', String(!valid));
   const preview = main.querySelector('.split-preview');
   preview.querySelector('i').style.width = valid ? `${100-pct}%` : '0';
   const review = state.form.review;
@@ -616,26 +717,37 @@ function updateSplit() {
   main.querySelector('[data-action="review"]').disabled = !valid || !!state.form.busy || state.form.columns.length < 2;
 }
 
+function updateLimits() {
+  const message = $('setup-limits');
+  if (!message) return;
+  const errors = [];
+  for (const input of main.querySelectorAll('.setup-page input[type=number]')) {
+    input.setAttribute('aria-invalid', String(!input.validity.valid));
+    if (!input.validity.valid) errors.push(input.dataset.field === 'budget'
+      ? 'Use a time limit of 10 to 86,400 seconds.' : 'Choose 1 to 200 whole experiments.');
+  }
+  message.textContent = errors.join(' ');
+  main.querySelector('[data-action=start]').disabled = !!(errors.length || state.live?.running || state.form.busy);
+}
+
 function render() {
   document.body.classList.remove('navigation-open');
   document.querySelector('.navigation-toggle').setAttribute('aria-expanded', 'false');
+  renderResearch();
   renderTabs();
-  document.querySelector('.fe-link').setAttribute('aria-pressed', state.view === 'features');
+  for (const link of $('project-nav').children) {
+    if (link.dataset.view === state.view) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
   main.classList.toggle('code-main',state.view==='code');
-  document.querySelector('.code-link').setAttribute('aria-pressed',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
-  document.querySelector('.studio-link').setAttribute('aria-pressed', state.view === 'studio');
-  document.querySelector('.lab-link').setAttribute('aria-pressed',state.view==='lab');
   $('lab-badge').textContent = labState().saved.pending ? 'Review' : labState().busy ? '…' : '';
-  document.getElementById('page-location').textContent = state.view === 'features' ? 'Features' : state.view === 'replay' ? 'Reproduce' : state.view === 'production' ? 'Production' : state.view === 'code' ? 'Code' : state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'project' ? 'Overview' : state.view === 'run' ? (state.run?.studio ? 'Experiment Studio' : state.run?.evaluation ? 'Evaluation Studio' : 'Run overview') : state.form.sourceRun ? 'Fork run' : 'New run';
-  document.querySelector('.production-link').setAttribute('aria-pressed',state.view==='production');
   $('prod-badge').textContent = desk().production?.data?.live ? 'Live' : '';
   if (state.view === 'features') main.innerHTML=renderFeatures();
   else if (state.view === 'replay') main.innerHTML=renderReplay();
   else if (state.view === 'production') mountProduction();
   else if (state.view === 'code') codeTools.mount();
   else main.innerHTML = state.view === 'lab' ? renderLab() : state.view === 'studio' ? renderStudio() : state.view === 'project' ? overview() : state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
-  document.querySelector('.new-run').disabled = !!state.form.busy;
   $('project-picker').disabled = !!state.form.busy;
   document.querySelector('[data-action="create-project"]').disabled = !!state.form.busy;
   if (state.form.busy) {
@@ -644,12 +756,17 @@ function render() {
   const canvas = main.querySelector('.data-intake canvas');
   if (canvas) drawField(canvas);
   updateSplit();
+  updateLimits();
+  if ($('analysis-form')) validateAnalysis($('analysis-form'));
   renderRuns();
   syncChat();
 }
 
 async function refreshRuns() {
-  state.runs = await api.listRuns();
+  const rows = await api.listRuns();
+  // Leave open analysis details and keyboard focus alone on unchanged polls.
+  if (JSON.stringify(rows) === JSON.stringify(state.runs)) return;
+  state.runs = rows;
   renderRuns();
   renderTabs();
   if (state.view === 'project') main.innerHTML = overview();
@@ -665,18 +782,65 @@ function fail(err) {
   main.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' });
 }
 
-async function setData(data) {
-  const f = state.form;
-  Object.assign(f, { data, metric:null, analysis:null, result:null, features:null, featureDraft:null, forkAllowed:null, columns: [], review: null, error: null, busy: 'columns', allow: new Set() });
+function showSetupStep(step) {
+  Object.assign(state.form, { step, error: null });
+  desk().views.delete('new');
   render();
+  if (state.view !== 'new') return;
+  main.scrollTop = 0;
+  main.querySelector('.setup-page h1').focus({ preventScroll: true });
+}
+
+// Keep one recoverable draft in this project for the lifetime of the session.
+function replaceSetup(next) {
+  if (state.form.data) {
+    const f = state.form;
+    const complete = f.task === 'supervised' ? f.review : f.result;
+    desk().previousSetup = { ...f, step: complete ? 2 : 1 };
+  }
+  state.form = desk().form = next;
+  showSetupStep(next.step);
+}
+
+async function setData(data, { fresh = false } = {}) {
+  const f = state.form;
+  if (f.busy) return false;
+  if (!fresh && f.data === data && studioState().library.some(m => m.path === data)) {
+    showSetupStep(1);
+    return true;
+  }
+  Object.assign(f, { loading: data, busy: 'columns', error: null });
+  render();
+  let profile;
   try {
-    const res = await api.columns(data);
-    Object.assign(f, { columns: res.columns, nRows: res.n_rows, busy: false });
-    f.target = res.columns.includes('target') ? 'target' : res.columns[res.columns.length - 1];
-    f.groupCol = f.timeCol = res.columns.find((c) => c !== f.target) ?? '';
+    profile = await api.columns(data);
+    if (!profile.columns.length) throw new Error('Choose a table with at least one column.');
+  } catch (err) {
+    const reason = errText(err);
+    const guidance = reason.includes('FileNotFoundError') ? 'The file could not be found. Choose it again from its current location.' : reason;
+    f.error = `Could not open ${basename(data)}. ${guidance}${f.data ? ' Your setup is unchanged.' : ''}`;
+  } finally {
+    delete f.loading;
+    f.busy = false;
+  }
+  if (f.error) {
     render();
-    if (state.view === 'new') main.scrollTop = 0;
-  } catch (err) { fail(err); }
+    main.querySelector('.setup-page [role=alert]')?.scrollIntoView({block:'nearest'});
+    return false;
+  }
+  const { columns, n_rows } = profile;
+  const target = columns.includes('target') ? 'target' : columns.at(-1);
+  const other = columns.find(c => c !== target) ?? '';
+  const next = { ...newForm(), data, columns, nRows: n_rows, target, groupCol: other, timeCol: other, step: 1 };
+  if (!fresh) {
+    for (const field of ['task','pendingSet','planner','model','budget','maxExperiments','sourceRun','seed','folds']) {
+      next[field] = f[field];
+    }
+  }
+  replaceSetup(next);
+  const version = studioState().library.find(m => m.path === data);
+  updateFocus({data:version?.id, target});
+  return true;
 }
 
 function runOptions() {
@@ -687,18 +851,50 @@ function runOptions() {
   };
 }
 
+function chooseTask(task) {
+  if (state.form.busy) return;
+  if (state.form.sourceRun && task !== 'supervised') {
+    if (!confirm('Replace the current fork with a new setup?')) return;
+    replaceSetup(newForm());
+  }
+  const f = state.form;
+  if (task !== f.task) {
+    Object.assign(f, { task, result: null, error: null });
+    if (f.step) f.step = task === 'supervised' && f.review ? 2 : 1;
+    desk().views.delete('new');
+  }
+  if (state.view === 'features' && f.review) f.step = 2;
+  if (state.view !== 'new') {
+    openTab('new');
+    main.scrollTop = 0;
+  } else {
+    const selected = document.activeElement;
+    render();
+    if (selected?.dataset.task) main.querySelector('[aria-pressed=true][data-task]')?.focus({preventScroll:true});
+    if (selected?.dataset.field === 'task') main.querySelector('[data-field=task]')?.focus({preventScroll:true});
+  }
+}
+
 const actions = {
   'navigation-toggle'() {
     const open = document.body.classList.toggle('navigation-open');
     document.querySelector('.navigation-toggle').setAttribute('aria-expanded', String(open));
   },
-  sample(el) { setData(`demo:${el.dataset.sample}`); },
-  new() { return openTab('new'); },
-  'reset-setup'() {
-    state.form = desk().form = newForm();
-    render();
-    main.scrollTop = 0;
+  'choose-task': el => chooseTask(el.dataset.task),
+  sample(el) {
+    const fromOverview = state.view === 'project';
+    if (fromOverview) openTab('new');
+    return setData(`demo:${el.dataset.sample}`, { fresh: fromOverview });
   },
+  new() { return openTab('new'); },
+  'setup-step'(el) { showSetupStep(Number(el.dataset.step)); },
+  'reset-setup'() { replaceSetup(newForm()); },
+  'restore-setup'() {
+    const previous = desk().previousSetup;
+    delete desk().previousSetup;
+    replaceSetup(previous);
+  },
+  'dismiss-setup'() { delete desk().previousSetup; render(); },
   async pick() { try { const p = await api.pickData(); if (p) setData(p); } catch (err) { fail(err); } },
   async 'kaggle-pick'(el) {
     const f = state.form;
@@ -718,6 +914,7 @@ const actions = {
   'kaggle-table'(el) { useKaggle(state.form.kaggle.ref, el.dataset.name); },
   async review() {
     const f = state.form;
+    if (f.review) return showSetupStep(2);
     Object.assign(f, { busy: 'review', error: null, review: null, allow: new Set() });
     render();
     try {
@@ -730,57 +927,55 @@ const actions = {
       f.allow = new Set((f.forkAllowed || []).filter(c => f.review.profile.excluded.includes(c)));
       f.forkAllowed = null;
       f.busy = false;
-      render();
-      main.querySelector('.setup-page .step:last-child')?.scrollIntoView({ block: 'nearest' });
+      showSetupStep(2);
     } catch (err) { fail(err); }
   },
   async start() {
     const f = state.form;
     try {
-      if (f.busy) return;
+      if (f.busy || state.live?.running || !f.review || $('setup-limits')?.textContent) return;
       f.busy = 'start';
       render();
       const { dir } = await api.startRun({
         project: project.id, ...runOptions(), metric:f.metric||f.review.profile.metric, features:f.features || null, planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
       });
       state.live = { dir, project: project.id, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
-      const draft = 'draft:' + project.id;
-      if (chat.working === draft) chat.working = dir;
-      for (const q of chat.queue) if (q.thread === draft) q.thread = dir;
-      if (chat.thread === draft) chat.thread = dir;
-      else if (composers.has(draft)) {
-        composers.set(dir, composers.get(draft));
-        composers.delete(draft);
-      }
+      state.live.threadOwner = threadOwner();
+      recordWork('run',dir,'Training · '+basename(f.data)+' → '+f.target);
       const d = desk();
+      delete d.previousSetup;
       d.form = state.form = newForm();
       d.tabs = d.tabs.filter(k => k !== 'new');
       d.views.delete('new');
       await openTab(runKey(dir), false);
     } catch (err) { fail(err); }
   },
-  async fork() {
+  async fork(el) {
     const run = state.run;
     const c = run.config;
-    if (run.planner === 'manual') return actions.experiments();
+    const forFeatures = el?.dataset?.action === 'thread-features';
+    if (run.planner === 'manual' && !forFeatures) return actions.experiments();
     if (state.form.busy) return;
     if (state.form.data && !confirm('Replace the current setup with this fork?')) return;
-    state.form = desk().form = newForm();
     openTab('new');
-    await setData(c.data);
+    if (!await setData(c.data, { fresh: true })) return;
     Object.assign(state.form, { sourceRun: run.dir, metric:c.metric, forkAllowed:c.allow, features:c.features || null, target: c.target, holdout: c.holdout * 100,
-      use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || '',
-      timeCol: c.time_col || '', seed: c.seed, folds: c.folds,
-      planner: plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
+      use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || state.form.columns.find(col => col !== c.target),
+      timeCol: c.time_col || state.form.columns.find(col => col !== c.target), seed: c.seed, folds: c.folds,
+      planner: run.planner==='manual' ? 'fake' : plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
       model: plannerParts(run.planner).model,
       budget: c.budget_s, maxExperiments: c.max_experiments });
     render();
+    if (forFeatures) {
+      await actions.review();
+      if (state.view==='new' && state.form.review) await openTab('features');
+    }
   },
   async resume() {
     try {
       const run = state.run, owner = project.id;
       const { dir } = await api.resumeRun(run.dir);
-      state.live = { ...run, project: owner, dir, running: true, paused:false, pausing:false, stopping: false, status: 'Resuming saved experiments' };
+      state.live = { ...run, threadOwner:threadOwner(owner), project: owner, dir, running: true, paused:false, pausing:false, stopping: false, status: 'Resuming saved experiments' };
       if (state.run === run) state.run = state.live;
       render();
     } catch (err) { fail(err); }
@@ -793,6 +988,11 @@ const actions = {
     if (!state.expanded.delete(id)) state.expanded.add(id);
     render();
   },
+  'view-outcome'() {
+    const {project: id, dir} = state.lastRun;
+    return switchProject(projects.find(p => p.id === id), runKey(dir));
+  },
+  'dismiss-outcome'() { state.lastRun = null; renderRunNotice(); },
   'open-live'() { return openTab(runKey(state.live.dir)); },
   'open-run'(el) {
     const dir = el.dataset.dir;
@@ -804,24 +1004,35 @@ const actions = {
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
+  el?.closest('#run-menu, #agent-options, #project-nav')?.hidePopover();
   if (el && !el.disabled) actions[el.dataset.action]?.(el);
 });
 
 // Kept in state as it is typed, so a re-render from a live run does not wipe it.
 main.addEventListener('input', (e) => {
   if (e.target.name === 'q') state.form.kaggle.query = e.target.value;
+  if (['budget', 'maxExperiments'].includes(e.target.dataset.field)) {
+    state.form[e.target.dataset.field] = e.target.value;
+    updateLimits();
+  }
   if (e.target.dataset.field === 'holdout') {
     state.form.holdout = e.target.value;
     state.form.review = null;
     if (state.form.featureDraft) state.form.featureDraft.preview = null;
     state.form.features = null;
-    main.querySelector('.step + .step')?.remove();
+    main.querySelector('[data-action=review]').textContent = 'Check the data';
     main.querySelector('.setup-progress').outerHTML = setupProgress(state.form);
     updateSplit();
   }
 });
 
 main.addEventListener('submit', async (e) => {
+  if (e.target.id === 'saved-dataset') {
+    e.preventDefault();
+    const version = studioState().library.find(m => m.id === e.target.elements.version.value);
+    if (version) await setData(version.path);
+    return;
+  }
   if (e.target.id !== 'kaggle-form') return;
   e.preventDefault();
   const f = state.form;
@@ -851,17 +1062,35 @@ main.addEventListener('change', (e) => {
     return;
   }
   if (el.id === 'schedule') { setSchedule(el.value); return; }
-  if (el.name === 'use') { f.features = f.featureDraft = null; f.use = el.value; f.review = null; render(); return; }
+  if (el.name === 'use') {
+    f.features = f.featureDraft = f.review = f.error = null;
+    f.use = el.value;
+    render();
+    main.querySelector('[name=use]:checked').focus({ preventScroll: true });
+    return;
+  }
   const field = el.dataset.field;
   if (!field) return;
-  if (field === 'sample') { if (el.value) setData(`demo:${el.value}`); return; }
+  if (field === 'task') return chooseTask(el.value);
   f[field] = el.value;
-  if (field === 'metric') { render(); return; }
-  if (field === 'target') f.metric=null;
-  if (field === 'task') { f.result=null; f.error=null; render(); return; }
-  if (field === 'planner') { f.model = ''; render(); loadModels(f.planner); return; }
+  if (field === 'metric' || field === 'planner') {
+    if (field === 'planner') f.model = '';
+    render();
+    main.querySelector(`[data-field="${field}"]`).focus({ preventScroll: true });
+    return;
+  }
+  if (field === 'target') {
+    f.metric = null;
+    for (const key of ['groupCol','timeCol']) {
+      if (f[key] === f.target) f[key] = f.columns.find(c => c !== f.target) ?? '';
+    }
+  }
   // Anything that changes which rows or columns the run sees makes the review stale.
-  if (['target', 'groupCol', 'timeCol'].includes(field)) { f.features = f.featureDraft = null; f.review = null; render(); }
+  if (['target', 'groupCol', 'timeCol'].includes(field)) {
+    f.features = f.featureDraft = f.review = f.error = null;
+    render();
+    main.querySelector(`[data-field="${field}"]`).focus({ preventScroll: true });
+  }
 });
 
 api.onRunEvent(async (ev) => {
@@ -880,21 +1109,41 @@ api.onRunEvent(async (ev) => {
     if (ev.text.startsWith('Refitting')) live.finalizing = true;
     if (!live.stopping) live.status = ev.text;
   } else if (ev.event === 'exit') {
-    live.running = false;
-    if (ev.code === 0) {
-      const finished = fromRecord(await api.readRun(ev.dir), ev.dir);
-      const showing = state.run === live;
-      state.live = null;
-      if (showing) state.run = finished;
-      await refreshRuns();
-
-    } else {
-      live.error = `The run stopped with an error: ${ev.message}`;
+    let finished;
+    try {
+      if (ev.code !== 0) throw new Error(ev.message || 'Training failed.');
+      finished = fromRecord(await api.readRun(ev.dir), ev.dir);
+    } catch (err) {
+      live.error = 'The run stopped with an error. ' + errText(err);
       live.status = 'Failed';
-
     }
+    live.running = false;
+    if (finished) {
+      state.live = null;
+      if (state.run === live) state.run = finished;
+    }
+    if (state.run?.dir !== live.dir) {
+      state.lastRun = { dir: live.dir, project: live.project, name: tableName(live), failed: !finished,
+        status: !finished ? 'Run failed' : finished.paused ? 'Run paused' : finished.stopReason === 'stopped_by_user' ? 'Run stopped' : 'Run finished' };
+    }
+    await refreshRuns();
+    const owner = live.threadOwner || threadOwner(live.project);
+    const row = state.runs.find(r => r.dir === live.dir);
+    if (finished && row) {
+      const score = row.winner ? ' · '+fmt(row.winner.score)+' '+metricName(row.metric) : '';
+      recordWork('run',live.dir,(finished.paused?'Paused':row.winner?modelName(row.winner.model):'Run finished')+score,owner);
+      if (!finished.paused && row.winner) {
+        updateFocus({run:live.dir},owner);
+        const d = desks.get(owner.owner);
+        if (researchId(d) === owner.id && d.lab) Object.assign(d.lab.draft,{dir:live.dir,score_target:''});
+      }
+    }
+    // Leave unrelated editors and keyboard focus intact when a background run ends.
+    if (state.run?.dir === live.dir || state.view === 'project' || $('lab-decision') || $('xp-form')) return render();
+    $('setup-wait')?.remove();
+    updateLimits();
   }
-  if (state.run === live || ev.event === 'exit') render();
+  if (state.run === live) render();
   else { renderRuns(); renderTabs(); }
 });
 
@@ -1009,6 +1258,7 @@ function diffHtml(text) {
 
 const STATUS = { A: 'added', M: 'changed', D: 'deleted', T: 'changed' };
 function renderItem(m) {
+  if (m.kind === 'artifact') return artifactCard(m);
   if (m.kind === 'user') {
     const files = (m.files || []).map((f) => `<span class="chip" title="${esc(f)}">${esc(basename(f))}</span>`).join('');
     return `<li class="msg user">${esc(m.text)}${files ? `<span class="chips">${files}</span>` : ''}</li>`;
@@ -1037,8 +1287,10 @@ function renderItem(m) {
 }
 
 function chatScope() {
-  const scope = state.view === 'features' ? 'Features' : state.view === 'replay' ? 'Reproduce' : state.view === 'production' ? 'Production' : state.view === 'code' ? 'Code' : state.view === 'lab' ? 'Agent Lab' : state.view === 'studio' ? 'Data Studio' : state.view === 'run' ? tableName(state.run) : state.view === 'project' ? 'Project brief and recent runs' : 'New run';
-  return [project.name, scope].join(' · ');
+  const scope = state.view === 'project' ? 'Project brief and recent runs'
+    : state.view === 'run' ? tableName(state.run)
+    : state.view === 'new' ? runTasks[state.form.task].title : projectTools[state.view].name;
+  return scope;
 }
 
 function renderChat() {
@@ -1055,10 +1307,24 @@ function renderChat() {
     }
   });
   const inProject = ['project', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
-  $('assistant-title').textContent = inProject ? 'Project assistant' : 'Run assistant';
-  const prompts = state.view === 'studio' ? ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'] : inProject ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : inRun ? ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'] : ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'];
-  chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'A second pair of eyes'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Choose a target, plan your validation, or talk through your data with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">${inProject ? 'Saved with your project.' : inRun ? 'This conversation is saved with your run.' : 'Your conversation stays with the run you start.'}</p></li>`;
+  $('assistant-title').textContent = currentResearch().name;
+  const prompts = {
+    studio: ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'],
+    features: ['Review my feature set', 'Which features could leak the target?', 'Explain fold-local fitting'],
+    lab: ['Refine the experiment goal', 'Review the proposed changes', 'What should I test next?'],
+    production: ['Review this model version', 'How should I check for drift?', 'Plan a rollout'],
+    replay: ['Explain the replay checks', 'What can change a fold score?', 'Review the environment differences'],
+    code: ['Help me edit a pipeline', 'How can I compare custom models?', 'Explain the project environment'],
+    run: ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'],
+    new: {
+      supervised: ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'],
+      forecast: ['Choose a forecast horizon', 'Explain expanding backtests', 'How do I check seasonality?'],
+      cluster: ['Which inputs should I use?', 'Compare clustering algorithms', 'Explain silhouette scores'],
+    }[state.form.task],
+  }[state.view] || ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'];
+  chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'Set up your run'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Talk through your data and settings with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">Saved across tools in this thread.</p></li>`;
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
+  updateGoalButton();
   $('chat-stop').hidden = !here;
   $('chat-stop').disabled = chat.stopping;
   $('chat-send').textContent = chat.working === null ? 'Send' : 'Queue';
@@ -1096,7 +1362,10 @@ async function loadModels(agent = chat.agent) {
   if (!Object.hasOwn(chat.models, agent) || chat.models[agent]) return;
   try { chat.models[agent] = await api.chatModels(agent); } catch { chat.models[agent] = []; }
   renderPickers();
-  if (state.view === 'new') render();
+  if (state.view === 'new' && state.form.planner === agent) {
+    const model = main.querySelector('[data-field=model]');
+    if (model && !state.form.busy) model.closest('label').outerHTML = plannerModelField(state.form);
+  }
 }
 
 // The agent CLIs list their models; the offline sequence has none, and the OpenAI API takes MLAGENT_MODEL.
@@ -1127,7 +1396,11 @@ function runContext() {
   const r = state.view === 'run' ? state.run : null;
   if (!r) {
     const f = state.form;
-    if (!f.data) return 'No table has been chosen yet.';
+    if (!f.data) return runTasks[f.task].detail + '. No table has been chosen yet.';
+    if (f.task !== 'supervised') return JSON.stringify({
+      task: f.task, table: f.data, rows: f.nRows, columns: f.columns, settings: f.analysis,
+      winner: f.result?.winner, metric: f.result?.metric,
+    });
     return [`Table: ${f.data} (${plural(f.nRows, 'row')}; columns: ${f.columns.join(', ')}).`,
       `Column to predict: ${f.target || 'not chosen'}. Holdout: ${f.holdout}% of rows.`,
       f.use === 'groups' ? `Rows are grouped by ${f.groupCol}; the model must work on unseen groups.` : '',
@@ -1159,7 +1432,7 @@ function runContext() {
 const composers = new Map();
 let loadingChat = 0;
 async function syncChat() {
-  const thread = state.view === 'run' ? state.run.dir : (state.view === 'new' ? 'draft:' : 'project:') + project.id;
+  const thread = researchKey();
   if (thread === chat.thread) {
     if ($('chat-scope').textContent !== chatScope()) renderChat();
     return;
@@ -1189,7 +1462,7 @@ async function syncChat() {
 
 // Messages wait in the queue until the agent is free; the settings are the ones in force when each was written.
 function enqueue(text, agent = chat.agent) {
-  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + threadContext(), access: prefs.access, ...prefs[agent] });
+  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + researchContext() + '\n' + threadContext(), access: prefs.access, ...prefs[agent] });
   chat.files = [];
   pump();
   renderChat();
@@ -1227,10 +1500,10 @@ function attach(paths) {
 }
 
 Object.assign(actions, {
-  'chat-prompt'(el) { chatInput.value = el.dataset.prompt; chatInput.focus(); },
+  'chat-prompt'(el) { chatInput.value = el.dataset.prompt; updateGoalButton(); chatInput.focus(); },
   'chat-new'() {
     if (chat.working !== null || !chat.items.length) return;
-    if (chat.thread && !confirm('Clear this conversation?')) return;
+    if (chat.thread && !confirm('Clear messages and activity links in this thread? Saved resources will remain in the project.')) return;
     api.chatNew(chat.thread);
     chat.items = [];
     renderChat();
@@ -1402,7 +1675,7 @@ showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', false));
 $('run-search').addEventListener('input', renderRuns);
 narrowWindow.addEventListener('change', (event) => { if (event.matches) showChat(false); });
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+  if (event.key !== 'Escape' || document.querySelector('dialog[open], :popover-open')) return;
   if (document.body.classList.contains('navigation-open')) {
     document.body.classList.remove('navigation-open');
     const toggle = document.querySelector('.navigation-toggle');

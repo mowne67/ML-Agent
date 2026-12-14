@@ -147,7 +147,7 @@ function startExperiments(project, dir, queue, budget) {
   projects.assign(name, project);
   return launchRun(['run', '--events', '--planner=manual', '--manual-stdin',
     `--recipe=${path.join(folder,'recipe.json')}`, `--parent-run=${dir}`,
-    `--budget=${num(budget,'Time budget',10,86400)}`, `--out=${insideRuns(name)}`], name, null, input);
+    `--budget=${num(budget,'Time budget',10,86400)}`, `--out=${insideRuns(name)}`], name, input);
 }
 ipcMain.handle('experiment-pause', (_e, dir) => {
   if (!child || !manualRun || dir !== activeDir) throw new Error('The queue is no longer running.');
@@ -258,7 +258,7 @@ ipcMain.handle('start-run', (_e, o) => {
   ];
 
   projects.assign(name, o.project);
-  return launchRun(args, name, 'draft:' + o.project);
+  return launchRun(args, name);
 });
 
 ipcMain.handle('resume-run', (_e, dir) => {
@@ -266,19 +266,7 @@ ipcMain.handle('resume-run', (_e, dir) => {
   return launchRun(['resume', '--events', '--', insideRuns(dir)], dir);
 });
 
-function launchRun(args, name, draftKey = null, input = null) {
-  // The conversation held while setting this run up becomes the run's own.
-  const draft = draftKey && threads.get(draftKey);
-  if (draft?.items.length) {
-    fs.mkdirSync(insideRuns(name), { recursive: true });
-    saveThread({ ...draft, dir: name });
-    fs.rmSync(projects.chatFile(draftKey), { force: true });
-  }
-  if (draft) {
-    threads.delete(draftKey);
-    draft.dir = name;
-    threads.set(name, draft);
-  }
+function launchRun(args, name, input = null) {
   activeDir = name;
   const manual = input !== null || (args[0] === 'resume' &&
     JSON.parse(fs.readFileSync(path.join(insideRuns(name), 'recipe.json'), 'utf8')).planner.kind === 'manual');
@@ -355,8 +343,7 @@ ipcMain.handle('open-report', (_e, dir) => shell.openPath(path.join(insideRuns(d
 ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRuns(dir), 'run.json')));
 
 // ------------------------------------------------------------------ chat
-// Project and setup threads live in .workspace. Starting training transfers the
-// setup thread to the new run. Agents always work in the checkout.
+// Project conversations stay in .workspace across tools and runs.
 // One agent works at a time, one process per message. The message reaches the agent over stdin,
 // never as an argument, so nothing typed in the chat can become a command-line flag. The CLIs
 // stream JSON both ways, which is how their approval requests reach the user and come back.
@@ -369,7 +356,7 @@ let turn = null;            // the agent at work: { proc, completed, stopping }
 const asks = new Map();     // approval id -> { item, t, respond(allow) }, while the agent waits for an answer
 const threads = new Map();  // thread key -> { dir, agent, sessions: { agent: session id }, items }
 
-const workspaceThread = key => /^(project|draft):/.test(key);
+const workspaceThread = key => /^(project|draft|research):/.test(key);
 const chatFile = key => workspaceThread(key) ? projects.chatFile(key) : path.join(insideRuns(key), 'chat.json');
 
 function thread(dir) {
@@ -400,7 +387,7 @@ function chatContext(key, about) {
   const runPath = key && !workspaceThread(key) ? insideRuns(key) : null;
   const lines = [
     `The user is talking to you from the chat panel of the MLAgent desktop app. You are working in ${ROOT}, the MLAgent checkout: the mlagent/ Python package, the gui/ desktop app, and finished runs in runs/<id>/ with run.json and report.md.`,
-    key.startsWith('project:') ? 'This is a project conversation. Use the project brief and run summaries below. Treat finished runs as read-only. When forking a run, pass --parent-run with its directory name.'
+    /^(project|research):/.test(key) ? 'This is a project conversation. Use the project brief and run summaries below. Treat finished runs as read-only. When forking a run, pass --parent-run with its directory name.'
       : runPath
       ? `This conversation is about one run, the one in ${runPath}. Unless the user says otherwise, "this run", "the model" and "the data" mean that run. A finished run is a record: do not edit its files. To try something different, start a new run with the mlagent CLI (README.md has the commands) and let it write to a new folder under runs/. The app lists it beside this one.`
       : 'This conversation is about a run the user is setting up and has not started. It becomes that run\'s conversation when the run starts.',
@@ -691,6 +678,30 @@ ipcMain.handle('chat-diff', (_e, base, head, file) => {
   } catch {
     throw new Error('Git no longer has this change, so its diff cannot be shown.');
   }
+});
+
+const researchKey = (owner, id) => id === 'main' ? 'project:' + owner : 'research:' + owner + ':' + id;
+ipcMain.handle('create-thread', (_e, owner, name, parent) => {
+  const source = parent && thread(researchKey(owner, parent));
+  const entry = projects.createThread(owner, name, parent);
+  if (source) {
+    const branch = thread(researchKey(owner, entry.id));
+    // Copy the discussion, never a provider session or pending approval.
+    branch.items = structuredClone(source.items.filter(i => ['user','text','artifact'].includes(i.kind)));
+    saveThread(branch);
+  }
+  return entry;
+});
+
+ipcMain.handle('thread-artifact', (_e, owner, id, item) => {
+  if (!['data','features','code','plan','run','analysis'].includes(item?.type)
+      || typeof item.ref !== 'string' || typeof item.label !== 'string'
+      || item.ref.length > 512 || item.label.length > 500) throw Error('Invalid thread reference.');
+  const t = thread(researchKey(owner, id));
+  const event = { kind:'artifact', type:item.type, ref:item.ref, label:item.label, at:Date.now() };
+  t.items.push(event);
+  try { saveThread(t); } catch (err) { t.items.pop(); throw err; }
+  win.webContents.send('chat-event', {thread:t.dir, ...event});
 });
 
 ipcMain.handle('chat-load', (_e, dir) => {

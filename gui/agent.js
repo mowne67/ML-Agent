@@ -36,8 +36,8 @@ function labContext() {
 function labSetup(d) {
   const runs = labParents(), f = d.draft;
   if (!runs.length) return `<h2>Start with a baseline</h2><p>Train a first model to establish the dataset, metric and validation folds. Agent Lab will use this evidence to propose the next experiments.</p>
-    <button class="btn primary" data-action="new">Set up a run</button>`;
-  const r = runs.find(r=>r.dir===f.dir) || runs[0];
+    <button class="btn primary" data-action="choose-task" data-task="supervised">Set up a run</button>`;
+  const r = runs.find(r=>r.dir===f.dir) || runs.find(r=>r.dir===researchFocus().run) || runs[0];
   f.dir=r.dir;
   const select = (key,label,items)=>`<label>${label}<select name="${key}">${studioOptions(items,f[key])}</select></label>`;
   return `<form id="lab-plan"><label>Research objective<textarea name="objective" required maxlength="1000" rows="2" placeholder="What should the next experiments improve?">${esc(f.objective ?? project.goal)}</textarea></label>
@@ -91,9 +91,9 @@ function renderLab() {
   const tabs=[['plan',p?'Review proposal':'New goal'],['memory','Project memory'],['history','Decisions · '+d.saved.history.length]];
   return `<div class="page lab"><header class="head"><div><h1>Agent Lab</h1><p class="dim">${esc(project.name)} · Plan and review experiments against a saved baseline.</p></div>
     <button class="btn" data-action="edit-project">Edit project brief</button></header>
-    <div class="lab-actions">${tabs.map(([key,label])=>`<button data-action="lab-tab" data-key="${key}" class="btn ${key===d.tab?'primary':''}">${label}</button>`).join('')}</div>
+    <nav class="studio-sections" aria-label="Agent Lab tools">${tabs.map(([key,label])=>`<button data-action="lab-tab" data-key="${key}" aria-pressed="${key===d.tab}">${label}</button>`).join('')}</nav>
     ${d.error?`<p class="error" role="alert">${esc(d.error)}</p>`:''}
-    ${d.notice?`<p role="status">${esc(d.notice)}</p>`:''}
+    ${d.notice&&d.noticeTab===d.tab?`<p role="status">${esc(d.notice)}</p>`:''}
     ${d.busy ? `<p class="busy">Working…</p>${d.busy==='plan'?'<button data-action="lab-cancel" class="btn">Cancel planning</button>':''}` :
       d.tab==='plan' ? (p ? labReview(d,p) : labSetup(d)) : d.tab==='history' ? labHistory(d) :
       `<form id="lab-memory"><h2>${esc(project.goal || 'Project memory')}</h2>
@@ -106,25 +106,30 @@ function bindLab() {
   mode.innerHTML=studioOptions(Object.keys(assistantModes).map(k=>[k,k]),prefs.mode || 'Ask');
   mode.onchange=()=>{ prefs.mode=mode.value; remember('mlagent.chat',prefs); };
   async function send(action,options) {
-    const owner=project.id,d=labState();
+    const owner=project.id,d=labState(), target=threadOwner();
     if (d.busy) return;
-    d.busy=action; d.error=d.notice=''; render();
+    d.busy=action; d.error=d.notice=''; render(); renderChat();
     try {
       const {state:saved,launch}=await api.agentLab(owner,{action,...options});
       d.saved=saved;
+      if (action==='plan' && saved.pending) recordWork('plan',saved.pending.id,'Review plan · '+saved.pending.objective,target);
+      if (action==='reject') recordWork('plan',options.id,'Plan rejected · View decisions',target);
       if (action!=='memory') { d.reason=''; d.selected=null; }
       if (action==='memory') { d.notice='Project memory saved.'; d.memory={...saved.memory}; }
       else if (action==='reject') d.notice='Decision saved. You can revise the goal and propose again.';
       else d.tab='plan';
+      d.noticeTab=d.tab;
       if (launch) {
         d.tab='history';
-        state.live={...launch,project:owner,running:true,planner:'manual',profile:null,status:'Checking the parent dataset',experiments:[]};
-        if (project.id===owner && state.view==='lab') await openTab(runKey(launch.dir));
+        recordWork('run',launch.dir,'Approved plan · Training branch',target);
+        state.live={...launch,threadOwner:target,project:owner,running:true,planner:'manual',profile:null,status:'Checking the parent dataset',experiments:[]};
+        if (project.id===owner) await openTab(runKey(launch.dir));
       }
     } catch(err) { d.error=errText(err); }
     finally {
       d.busy='';
       if (project.id===owner) {
+        renderResearch(); renderChat();
         if (state.view==='lab') { render(); main.scrollTop=0; }
         else {
           $('lab-badge').textContent=d.saved.pending?'Review':'';
@@ -147,9 +152,9 @@ function bindLab() {
     'lab-cancel'(){api.agentLab(project.id,{action:'cancel'});},
     'lab-review'(){mode.value='Review'; showChat(true); if (!chatInput.value.trim()) chatInput.value='Review this pending plan for leakage, redundant candidates and misleading validation. Do not run it.';chatInput.focus();},
   });
-  main.addEventListener('input',e=>{
+  document.addEventListener('input',e=>{
     const el=e.target;
-    if (state.view!=='lab' || !el.form) return;
+    if (!el.form || !el.form.id.startsWith('lab-')) return;
     const d=labState();
     if (el.form.id==='lab-memory') {
       d.memory[el.name]=el.value;
@@ -158,7 +163,7 @@ function bindLab() {
     }
     if (el.form.id==='lab-plan') {
       d.draft[el.name]=el.value;
-      if (el.name==='dir') d.draft.score_target='';
+      if (el.name==='dir') { d.draft.score_target=''; selectReference(labParents().find(r=>r.dir===el.value)); }
       if (['provider','dir'].includes(el.name)) render();
     }
     if (el.form.id==='lab-decision') {
@@ -166,7 +171,7 @@ function bindLab() {
       d.selected=new FormData(el.form).getAll('include').map(Number);
     }
   });
-  main.addEventListener('submit',e=>{
+  document.addEventListener('submit',e=>{
     if (!e.target.id.startsWith('lab-')) return;
     e.preventDefault();
     const form=new FormData(e.target);

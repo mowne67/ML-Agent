@@ -15,7 +15,7 @@ function productionContext() {
 function prodSetup(d) {
   const runs=projectRuns().filter(r=>r.status==='completed' && r.winner);
   if(!runs.length) return `<h2>Train your first model</h2><p>Register the winner from a completed run to review, deploy and monitor it.</p>
-    <button class="btn primary" data-action="new">New run</button>${d.data.id?prodButton('cancel','Cancel'):''}`;
+    <button class="btn primary" data-action="choose-task" data-task="supervised">New run</button>${d.data.id?prodButton('cancel','Cancel'):''}`;
   const r=runs.find(item=>item.dir===d.dir) || runs[0];
   d.dir=r.dir;
   const names=[...new Set(d.data.versions.map(v=>v.name))];
@@ -111,7 +111,8 @@ function mountProduction() {
   const header=`<header class="head"><div><h1>Production</h1><p class="dim">${esc(project.name)} · Model registry and inference</p></div>
     <div class="prod-line">${prodButton('list','Refresh')}${v?prodButton('new','Register model',true):''}</div></header>`;
   const nav=v && !d.add?`<label>Model version<select name="version">${studioOptions(data.versions.map(row=>[row.id,prodLabel(row)+' · '+row.stage+(data.live?.id===row.id?' · Live':'')]),data.id)}</select></label>
-    <div class="lab-actions">${[['registry','Registry'],['deploy','Deploy'],['monitor','Monitor']].map(([key,label])=>prodButton(key,label,d.tab===key)).join('')}</div>`:'';
+    <nav class="studio-sections" aria-label="Production tools">${[['registry','Registry'],['deploy','Deploy'],['monitor','Monitor']].map(([key,label])=>
+      `<button type="button" data-prod="${key}" aria-pressed="${d.tab===key}">${label}</button>`).join('')}</nav>`:'';
   main.innerHTML=`<div class="page lab production"><fieldset ${d.busy?'disabled':''}>${header}${nav}
     ${d.error?`<p class="error" role="alert">${esc(d.error)}</p>`:''}${d.notice?`<p role="status">${esc(d.notice)}</p>`:''}
     ${d.busy?'<p class="busy">Working…</p>':!data?'':!v || d.add?prodSetup(d):d.tab==='deploy'?prodDeploy(d,v):d.tab==='monitor'?prodMonitor(d,v):prodCard(d,v)}

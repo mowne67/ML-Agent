@@ -4,7 +4,6 @@
 .production .head { justify-content:space-between; }
 .production .head p,.prod-line h2 { margin:0; }
 .prod-line { margin:12px 0; }
-.production .lab-actions { border-bottom:1px solid var(--rule); padding-bottom:14px; }
 .prod-stage { background:var(--band); color:var(--signal); padding:4px 9px; border-radius:5px; text-transform:capitalize; font-size:12px; font-weight:600; }
 .prod-stage.production,.prod-stage.approved,#prod-badge,.production [role=status] { color:var(--success); }
 #prod-badge { margin-left:auto; font-size:11px; }
