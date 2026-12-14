@@ -21,9 +21,35 @@ export function plot(parent,data) {
   parent.append(img);
 }
 
-export function panels(root,call,error,list) {
+export function panels(root,call,error,list,kernel) {
   const q=s=>root.querySelector(s);
-  const box=q('.dev-python'), history=q('.dev-history'), prompt=q('.dev-prompt');
+  const box=q('.dev-python'), history=q('.dev-history'), prompt=q('.dev-prompt'), vars=q('.dev-vars');
+  // What the live session holds. A DataFrame can be saved as a dataset version.
+  async function variables() {
+    const session=kernel();
+    const rows=await call('variables',session).catch(()=>null);
+    const note=document.createElement('p');
+    note.textContent=rows?(session.console?'Python console':'Notebook kernel')+' · '+rows.length+(rows.length===1?' variable':' variables')
+      :'No idle Python session. '+(session.console?'Run something in the Python console':'Run a cell')+', then open this tab again.';
+    const table=document.createElement('table');
+    for(const v of rows||[]) {
+      const tr=table.insertRow();
+      for(const text of [v.name,v.type,v.size,v.preview]) tr.insertCell().textContent=text;
+      const cell=tr.insertCell();
+      if(!v.frame) continue;
+      const open=document.createElement('button');
+      open.textContent='Open in Data Studio';
+      open.onclick=async()=>{
+        try {
+          const file=await call('frame',{...session,variable:v.name});
+          await openTab('studio');
+          await importStudio(file);
+        } catch(err) {error(err.message);}
+      };
+      cell.append(open);
+    }
+    vars.replaceChildren(note,table);
+  }
   let token, running=false;
   const update=()=>{
     prompt.disabled=running;
@@ -72,7 +98,13 @@ export function panels(root,call,error,list) {
   }
   env.addEventListener('click',e=>{if(e.target.dataset.op) manage(e.target.dataset.op);});
   return {
-    show(which) {box.hidden=which!=='python';if(!box.hidden) prompt.focus();},
+    token:()=>token,
+    show(which) {
+      box.hidden=which!=='python';
+      vars.hidden=which!=='variables';
+      if(!box.hidden) prompt.focus();
+      if(!vars.hidden) variables();
+    },
     receive(e) {
       if(e.token!==token) return;
       if(e.data) write(e.data);

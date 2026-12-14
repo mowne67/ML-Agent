@@ -30,7 +30,7 @@ function studioContext() {
 }
 
 function adoptSnapshot(d, result) {
-  Object.assign(d, result, { section: 'Table', filter: {}, preview: null, matrix: null, other: '',
+  Object.assign(d, result, { section: 'Table', filter: {}, preview: null, matrix: null, other: '', diff: null, connect: null,
     recipe: { op: 'deduplicate', column: result.stats.columns[0].name, value: '' },
     sql: 'SELECT *\nFROM data\nLIMIT 100', selected: result.stats.columns[0].name });
   d.corrNames = studioNumeric(d).slice(0, 16);
@@ -56,10 +56,11 @@ async function studioRequest(options) {
         break;
       case 'correlation': d.matrix = result; break;
       case 'preview': d.preview = result; break;
+      case 'diff': d.diff = { ...result, other: options.other }; break;
       default:
         adoptSnapshot(d, result);
         updateFocus({data:d.meta.id},target);
-        if (['import','save'].includes(options.action)) recordWork('data', d.meta.id, studioName(d.meta)+' · '+plural(d.stats.rows,'row'),target);
+        if (['import','save','connect'].includes(options.action)) recordWork('data', d.meta.id, studioName(d.meta)+' · '+plural(d.stats.rows,'row'),target);
     }
   } catch (err) {
     d.error = errText(err);
@@ -88,10 +89,36 @@ function renderStudio() {
     <div class="actions">${m ? '<button class="btn" data-action="library">All datasets</button>' : ''}
     <button class="btn ${m ? '' : 'primary'}" data-action="studio-pick">${icon('upload')} Import file</button>
     ${m ? '<button class="btn primary" data-action="studio-train">Train on v' + m.version + '</button>' : ''}</div></header>`;
-  const status = d.busy ? `<div role="status" class="studio-status"><span class="busy">${({ import: 'Profiling dataset', open: 'Opening version', page: 'Reading rows', correlation: 'Calculating correlations', preview: 'Preparing preview', save: 'Saving version' })[d.busy]}…</span>
+  const status = d.busy ? `<div role="status" class="studio-status"><span class="busy">${({ import: 'Profiling dataset', open: 'Opening version', page: 'Reading rows', correlation: 'Calculating correlations', preview: 'Preparing preview', save: 'Saving version', diff: 'Comparing versions', connect: 'Reading the source', refresh: 'Reading the source' })[d.busy]}…</span>
     <button class="link" data-action="studio-cancel">Cancel</button></div>` : '';
   const error = d.error ? `<p class="error studio-error" role="alert">${esc(d.error)}</p>` : '';
   return `<div class="studio">${status}${error}<div ${d.busy ? 'inert' : ''}>${head}${m ? studioDocument(d) : studioLibrary(d)}</div></div>`;
+}
+
+const studioSources = { postgres: ['PostgreSQL', 'postgresql://user:password@host:5432/database'], mysql: ['MySQL', 'host=localhost user=me password=… database=shop'],
+  sqlite: ['SQLite file', '/path/to/data.sqlite'], duckdb: ['DuckDB file', '/path/to/data.duckdb'], s3: ['S3 object', 's3://bucket/folder/table.parquet'] };
+function studioConnect(d) {
+  const c = d.connect || {}, kind = c.kind || 'postgres', field = (name, label, extra = '') =>
+    `<label>${label}<input name="${name}" value="${esc(c[name] ?? '')}" autocomplete="off" spellcheck="false" ${extra}></label>`;
+  return `<details class="studio-connect" ${d.connect ? 'open' : ''}><summary>Connect a database or bucket</summary>
+    <form id="studio-connect"><label>Source<select name="kind" data-studio="connect-kind">${studioOptions(Object.entries(studioSources).map(([k,[label]]) => [k,label]), kind)}</select></label>
+    ${field('target', kind === 's3' ? 'Address' : ['sqlite','duckdb'].includes(kind) ? 'File' : 'Connection', `required placeholder="${esc(studioSources[kind][1])}" ${['postgres','mysql'].includes(kind) ? 'type="password"' : ''}`)}
+    ${kind === 's3' ? field('key', 'Access key ID', 'placeholder="Leave empty for a public object"') + field('secret', 'Secret access key', 'type="password"') + field('region', 'Region', 'placeholder="us-east-1"') : ''}
+    <label>Query<textarea name="sql" rows="3" spellcheck="false" ${kind === 's3' ? '' : 'required'} placeholder="${kind === 's3' ? 'Optional. Defaults to every row of the object.' : 'SELECT * FROM orders'}">${esc(c.sql ?? '')}</textarea></label>
+    ${field('name', 'Dataset name', 'maxlength="80" placeholder="Optional"')}
+    <button class="btn primary">Import query result</button>
+    <p class="studio-note">Reads up to 1,000,000 rows through a read-only DuckDB connection. The first use of a source downloads its DuckDB extension. The connection and keys are used once and never saved. The query is saved with the snapshot.</p></form></details>`;
+}
+
+function studioDiff(d) {
+  const c = d.diff, moved = c.changes.filter(x => x.shift >= .005 || Math.abs(x.missing - x.prior) >= .005).slice(0, 20);
+  return `<article class="version-entry"><strong>From ${esc(studioName(d.library.find(m => m.id === c.other)))} to ${esc(studioName(d.meta))}</strong>
+    <p>Rows ${c.rows[0].toLocaleString()} → ${c.rows[1].toLocaleString()}${c.added.length ? ' · Added ' + esc(c.added.join(', ')) : ''}${c.removed.length ? ' · Removed ' + esc(c.removed.join(', ')) : ''}
+    ${c.retyped.length ? ' · Retyped ' + esc(c.retyped.map(r => r.name + ' ' + r.before + ' → ' + r.after).join(', ')) : ''}</p>
+    ${moved.length ? `<div class="prod-drift"><div><b>Column</b><b>Shift</b><b>Missing · before → now</b></div>${moved.map(x =>
+      `<div><span>${esc(x.name)}</span><span><meter min="0" max="1" value="${x.shift}"></meter> ${prodPct(x.shift)}</span><span>${prodPct(x.prior)} → ${prodPct(x.missing)}</span></div>`).join('')}</div>
+      <p class="studio-note">Shift is the share of rows that moved between the earlier version’s bins, missing values included.</p>`
+      : '<p class="dim">No shared column changed its distribution.</p>'}</article>`;
 }
 
 function studioLibrary(d) {
@@ -106,6 +133,7 @@ function studioLibrary(d) {
       <span>${esc(m.name)}<small>Version ${m.version}</small></span><span>${plural(m.rows, 'row')}<small>${plural(m.columns.length, 'column')}</small></span>
       <span>${esc(when(m.created))}<small>Open →</small></span></button>`).join('') || '<p class="dim">Imported files and saved transformations will appear here.</p>'}
     ${recent.length ? '<h2>Import from project runs</h2>' + recent.map(p => `<button class="btn source-file" title="${esc(p)}" data-action="studio-import" data-source="${esc(p)}">${icon('table')}${esc(basename(p))}</button>`).join('') : ''}
+    ${studioConnect(d)}
     <p class="studio-note">Studio explores the full table before training. Keep independent test data separate. Fit learned transformations inside training folds.</p>`;
 }
 
@@ -203,14 +231,16 @@ function studioHistory(d) {
   const history = d.library.filter(m => m.family === d.meta.family);
   const source = history.find(m => !m.parent)?.recipe.source;
   return `<div class="studio-tools"><h2>Version history</h2>
-    ${source && !source.startsWith('demo:') && !source.startsWith('kaggle:') ? '<button class="btn" data-action="studio-refresh">Snapshot source again</button>' : ''}</div><p class="studio-note">Open any version to train on it or branch from it. Changes below are relative to each parent.</p>
+    ${source && !/^(demo|kaggle|db):/.test(source) ? '<button class="btn" data-action="studio-refresh">Snapshot source again</button>' : ''}</div><p class="studio-note">Open any version to train on it or branch from it. Changes below are relative to each parent. Compare shows what moved between any version and the open one.</p>
+    ${d.diff ? studioDiff(d) : ''}
     ${history.map(m => {
       const parent = history.find(r => r.id === m.parent);
       const t = m.recipe;
       const added = m.columns.filter(c => !parent?.columns.includes(c));
       const dropped = parent?.columns.filter(c => !m.columns.includes(c)) || [];
       return `<article class="version-entry"><div class="studio-tools"><strong>v${m.version}${parent ? ' from v' + parent.version : ''} · ${esc(operations[t.op] || (t.op === 'sql' ? 'SQL query' : 'Import'))}</strong>
-        <span class="dim">${esc(when(m.created))}</span><button class="btn" data-action="studio-open" data-id="${esc(m.id)}" ${m.id === d.meta.id ? 'disabled' : ''}>${m.id === d.meta.id ? 'Current' : 'Open'}</button></div>
+        <span class="dim">${esc(when(m.created))}</span><button class="btn" data-action="studio-open" data-id="${esc(m.id)}" ${m.id === d.meta.id ? 'disabled' : ''}>${m.id === d.meta.id ? 'Current' : 'Open'}</button>
+        ${m.id === d.meta.id ? '' : `<button class="btn" data-action="studio-diff" data-id="${esc(m.id)}">Compare</button>`}</div>
         <p>${plural(m.rows,'row')} · ${plural(m.columns.length,'column')}${parent ? ' · Δ rows ' + (m.rows-parent.rows) : ''}</p>
         ${parent && added.length ? '<p>Added ' + esc(added.join(', ')) + '</p>' : ''}${dropped.length ? '<p>Removed ' + esc(dropped.join(', ')) + '</p>' : ''}
         <pre>${esc(t.sql || t.source || [t.column, t.value].filter(Boolean).join(' → '))}${t.other ? '\nJoined with ' + esc(studioName(d.library.find(r => r.id === t.other))) : ''}</pre></article>`;
@@ -265,6 +295,7 @@ function bindStudio() {
     },
     'studio-matrix': () => studioRequest({action:'correlation', columns:studioState().corrNames}),
     'studio-refresh': () => studioRequest({ action: 'refresh' }),
+    'studio-diff': el => studioRequest({ action: 'diff', other: el.dataset.id }),
     'studio-save': () => studioRequest({action:'save', token:studioState().preview.token}),
     'studio-page': el => changePage({ offset: Number(el.dataset.offset) }),
     'studio-clear': () => studioRequest({ action: 'page' }),
@@ -290,6 +321,8 @@ function bindStudio() {
     const d = studioState();
     if (e.target.id === 'studio-sql') { d.sql = e.target.value; invalidate(d); }
     if (e.target.name === 'value') { d.recipe.value = e.target.value; invalidate(d); }
+    // Kept in memory only, so a failed attempt does not lose what was typed.
+    if (e.target.form?.id === 'studio-connect') (d.connect ??= {})[e.target.name] = e.target.value;
   });
   main.addEventListener('change', e => {
     const key = e.target.dataset.studio;
@@ -298,6 +331,7 @@ function bindStudio() {
     if (key === 'sample' && !value) return;
     d.preview = null;
     if (key === 'sample') return importStudio('demo:' + value);
+    if (key === 'connect-kind') return render();
     if (key === 'version') return studioRequest({action:'open', id:value});
     if (key === 'correlate') {
       d.matrix = null;
@@ -316,6 +350,7 @@ function bindStudio() {
     e.preventDefault();
     const d = studioState();
     if (e.target.id === 'studio-search') return changePage({ search: e.target.elements.search.value });
+    if (e.target.id === 'studio-connect') return studioRequest({ action: 'connect', kind: 'postgres', ...d.connect });
     if (e.target.id === 'studio-transform') {
       const recipe = d.section === 'SQL' ? { op:'sql', sql:d.sql, other:d.other } :
         { ...d.recipe, column: d.recipe.op === 'deduplicate' ? null : d.recipe.column || null };

@@ -98,3 +98,25 @@ def test_predictions_come_from_the_estimator_for_that_fold(tmp_path):
         assert set(part.row) == set(test + 1)
         assert np.allclose(part.pred, y.iloc[train].mean())
         assert not np.isclose(part.pred.iloc[0], y.mean())
+
+
+def test_intervals_explanations_slices_learning_and_calibration(binary):
+    for entry in binary.run["experiments"]:
+        low, high = entry["interval"]
+        assert low < high and low - .1 <= entry["score"] <= high + .1
+    held = binary.run["holdout"]
+    assert held["interval"][0] <= held["score"] <= held["interval"][1]
+    row = int(binary.source.x.idxmax()) + 1
+    why = binary.explain(dict(row=row))
+    assert why["effects"][0]["name"] == "x" and why["of"] == "P(yes)"
+    typed = binary.explain(dict(values=binary.source.iloc[row-1][["x", "z"]].astype(str).to_dict()))
+    assert typed["output"] == pytest.approx(why["output"])
+    found = binary.slices(dict(id=1))
+    worst = found["slices"][0]
+    assert worst["where"][0][0] == "x" and worst["error"] > found["overall"] and worst["rows"] >= found["least"]
+    assert binary.inspect(dict(id=1, where=worst["where"]))["count"] == worst["rows"]
+    curve = binary.learning(dict(id=1))
+    assert len(curve["sizes"]) == len(curve["validation"]) >= 2 and curve["verdict"]
+    plain, fixed = binary.inspect(dict(id=1)), binary.inspect(dict(id=1, calibrate=True))
+    assert 0 < fixed["auc"]["Brier score"] < plain["auc"]["Brier score"] + .02
+    json.dumps([why, found, curve, fixed], default=tools._jsonable, allow_nan=False)

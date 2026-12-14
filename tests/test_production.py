@@ -158,3 +158,38 @@ def test_numeric_onnx_export(registry, tmp_path):
     r.request(dict(action="onnx", id=key, output=str(path)))
     model = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     assert json.loads(model.get_modelmeta().custom_metadata_map["feature_names"]) == ["a", "b"]
+
+
+def test_checks_gate_promotion_and_decisions_stick(registry, training, tmp_path):
+    r = registry
+    first = r.versions()[0]
+    assert first["checks"] == [] and len(first["facts"]["folds"]) == 2
+    strict = [dict(kind="cv", limit=2), dict(kind="slice", column="a", limit=0), dict(kind="slice", column="nope", limit=0),
+              dict(kind="regression"), dict(kind="schema"), dict(kind="latency", limit=1e9), dict(kind="size", limit=1e9)]
+    shown = r.request(dict(action="rules", id=first["id"], rules=strict))
+    assert [c["status"] for c in shown["versions"][0]["checks"]] == ["fail", "pass", "skip", "skip", "skip", "pass", "pass"]
+    assert [c["status"] for c in r.assess(training / "run")] == ["fail", "pass", "skip", "skip", "skip", "pass", "pass"]
+    r.transition(first["id"], "approve", "")
+    with pytest.raises(ValueError, match="Checks failed: Validation"):
+        r.transition(first["id"], "promote", "")
+    assert r.versions()[0]["stage"] == "approved"
+    with pytest.raises(ValueError, match="Unknown check"):
+        r.request(dict(action="rules", rules=[dict(kind="shell", limit=1)]))
+    r.request(dict(action="rules", rules=[dict(kind="cv", limit=.5), dict(kind="regression"), dict(kind="schema")]))
+    assert "checks" not in r.versions()[0]
+    r.transition(first["id"], "promote", "")
+
+    shutil.copytree(training / "run", tmp_path / "second")
+    key = r.register(tmp_path / "second", "Example", "", decision=dict(threshold=.99, calibrate=True))
+    second = r.find(r.versions(), key)
+    assert [c["status"] for c in second["checks"]] == ["pass", "pass", "pass"]
+    assert second["decision"] == dict(threshold=.99, calibrate=True)
+    frame = pd.read_parquet(training / "train.parquet").drop(columns="target")
+    plain, _, _ = r.runtime(r.find(r.versions(), first["id"])).score(frame)
+    moved, _, _ = r.runtime(second).score(frame)
+    assert 0 < moved.prediction.sum() < plain.prediction.sum()
+    # Confidence follows the predicted class, also where the threshold overrules the larger probability.
+    assert moved.confidence.between(0, 1).all() and (moved.confidence[moved.prediction == 1] >= .99).all()
+    r.transition(key, "approve", "")
+    with pytest.raises(ValueError, match="threshold"):
+        r.request(dict(action="onnx", id=key, output=str(tmp_path / "model.onnx")))

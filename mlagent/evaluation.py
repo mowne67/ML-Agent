@@ -1,5 +1,6 @@
 """Local evaluation of saved validation predictions and packaged winners."""
 from functools import cached_property
+from itertools import combinations
 import json
 from pathlib import Path
 import sys
@@ -26,6 +27,22 @@ def stats(df, classify):
         return {"Accuracy": (df.actual == df.pred).mean(), "Errors": int((df.actual != df.pred).sum())}
     delta = df.pred.astype(float) - df.actual.astype(float)
     return {"MAE": delta.abs().mean(), "RMSE": np.sqrt((delta ** 2).mean()), "Mean bias": delta.mean()}
+
+
+def bucket(values):
+    """Quartiles for wide numeric columns, the eight most common values otherwise."""
+    if pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values) and values.nunique() > 10:
+        out = pd.qcut(values, 4, duplicates="drop").astype("string")
+    else:
+        out = values.astype("string")
+        out = out.where(out.isin(out.value_counts().index[:8]) | out.isna(), "(other)")
+    return out.fillna("(missing)").to_numpy()
+
+
+def isotonic(p, positive):
+    """Map scores to observed rates. Fitted on out-of-fold scores only."""
+    from sklearn.isotonic import IsotonicRegression
+    return IsotonicRegression(y_min=0, y_max=1, out_of_bounds="clip").fit(p, positive)
 
 
 class Evaluation:
@@ -61,9 +78,150 @@ class Evaluation:
             self.cache[key] = pd.read_parquet(self.root / f"oof-{key}.parquet")
         return self.cache[key], entry["oof"]["labels"]
 
+    def inputs(self, rows, names=None):
+        """Source columns for saved validation rows, in the same order."""
+        names = names or [c["name"] for c in self.schema["columns"]]
+        return self.source.iloc[np.asarray(rows) - 1][names]
+
+    def rebuilt(self, key):
+        """Development rows, folds and the unfitted pipeline behind one candidate."""
+        from .developer import attach, component_source, load_component, reference
+        entry = next(e for e in self.run["experiments"] if e["id"] == int(key))
+        X, y, folds, pipe = reference(self.run["config"], self.run["dataset_id"], entry["plan"])
+        if entry.get("component"):
+            part = component_source(self.run, entry["component"]["version"])
+            attach(pipe, load_component(part["name"], part["source"])[0])
+        return X, y, folds, pipe
+
+    def entered(self, values):
+        """One typed row from the text a person entered."""
+        frame = pd.DataFrame([values]).replace("", np.nan)
+        for spec in self.schema["columns"]:
+            name = spec["name"]
+            if spec["dtype"] == "numeric" and name in frame:
+                frame[name] = pd.to_numeric(frame[name], errors="raise").astype(float)
+            elif spec.get("categories") and name in frame:
+                lookup = {str(v): v for v in spec["categories"]}
+                frame[name] = frame[name].map(lambda v: lookup.get(str(v), v))
+        return frame
+
+    def explain(self, opts):
+        """Why the packaged model scored one row the way it did."""
+        names = [c["name"] for c in self.schema["columns"]]
+        if opts.get("row"):
+            index = int(opts["row"])
+            if not 1 <= index <= len(self.source):
+                raise ValueError("Choose a row of the training table.")
+            row = self.source.iloc[[index - 1]][names]
+        else:
+            row = self.entered(opts["values"])
+            tools.validate_X(row, self.schema)
+            row = row[names]
+        model = self.predictor
+        prediction = model.predict(row)[0]
+        if hasattr(model, "predict_proba"):
+            k = list(model.classes_).index(prediction)
+            score, of = (lambda X: model.predict_proba(X)[:, k]), f"P({prediction})"
+        elif self.classify:
+            score, of = (lambda X: (model.predict(X) == prediction).astype(float)), f"share predicted {prediction}"
+        else:
+            score, of = (lambda X: np.asarray(model.predict(X), dtype=float)), "prediction"
+        # ponytail: one input at a time is swapped for values from 100 other rows, so
+        # effects ignore interactions and do not add up to the prediction. Use exact
+        # TreeSHAP per model family if additive attributions are needed.
+        back = self.source[names].sample(min(100, len(self.source)), random_state=0)
+        cols = names[:60]
+        base = pd.concat([row] * len(back), ignore_index=True)
+        parts = []
+        for name in cols:
+            part = base.copy()
+            part[name] = back[name].to_numpy()
+            parts.append(part)
+        output = float(score(row)[0])
+        effects = output - score(pd.concat(parts, ignore_index=True)).reshape(len(cols), len(back)).mean(axis=1)
+        shown = json.loads(row.to_json(orient="records", double_precision=15))[0]
+        return {"prediction": prediction, "of": of, "output": output, "typical": float(score(back).mean()),
+                "effects": [{"name": cols[i], "value": shown[cols[i]], "effect": float(effects[i])}
+                            for i in np.argsort(-np.abs(effects))[:12] if effects[i]],
+                "skipped": len(names) - len(cols)}
+
+    def slices(self, opts):
+        """Groups of validation rows where the candidate is most wrong."""
+        raw, _ = self.candidate(opts["id"])
+        df = raw if len(raw) <= 50_000 else raw.sample(50_000, random_state=0)
+        error = ((df.pred != df.actual) if self.classify else
+                 (df.actual.astype(float) - df.pred.astype(float)).abs()).to_numpy(dtype=float)
+        names = [c["name"] for c in self.schema["columns"]][:40]
+        inputs = self.inputs(df.row)
+        table = pd.DataFrame({name: bucket(inputs[name]) for name in names}).assign(**{"@error": error})
+        overall, least = error.mean(), max(20, int(len(df) * .02))
+        # ponytail: a group must sit two standard errors above the overall error, with
+        # no correction for how many groups were searched. Confirm a finding on new rows.
+        excess = lambda n, mean: (mean - overall) * n ** .5 / (error.std() or 1)
+
+        def groups(keys):
+            stat = table.groupby(keys)["@error"].agg(["size", "mean"])
+            return [(key if isinstance(key, tuple) else (key,), n, mean)
+                    for key, n, mean in stat.itertuples() if n >= least and excess(n, mean) >= 2]
+
+        single = {(name, value): (n, mean) for name in names for (value,), n, mean in groups([name])}
+        rank = lambda item: -excess(*item[1])
+        found = {(key,): stat for key, stat in single.items()}
+        # ponytail: pairs are searched only among the eight columns with the worst
+        # single groups, so a pure interaction between two flat columns is missed.
+        worst = list(dict.fromkeys(name for (name, _), _ in sorted(single.items(), key=rank)))[:8]
+        for a, b in combinations(worst, 2):
+            for (x, y), n, mean in groups([a, b]):
+                parents = max(single.get((a, x), (0, overall))[1], single.get((b, y), (0, overall))[1])
+                if mean >= parents * 1.1:
+                    found[((a, x), (b, y))] = (n, mean)
+        return {"metric": "Error rate" if self.classify else "Mean absolute error", "overall": overall,
+                "rows": len(df), "least": least,
+                "slices": [{"where": [list(part) for part in where], "rows": int(n), "error": mean,
+                            "lift": mean / overall} for where, (n, mean) in sorted(found.items(), key=rank)[:12]]}
+
+    def learning(self, opts):
+        """Refit one candidate on growing shares of its training folds."""
+        from sklearn.model_selection import learning_curve
+        cfg = self.run["config"]
+        metric = cfg["metric"]
+        X, y, folds, pipe = self.rebuilt(opts["id"])
+        sizes, train, valid = learning_curve(pipe, X, y, cv=folds[:3], scoring=metric, error_score=np.nan,
+                                             train_sizes=[.1, .25, .5, .75, 1.0], shuffle=not cfg.get("time_col"),
+                                             random_state=cfg["seed"])
+        keep = ~np.isnan(valid).all(axis=1)
+        if keep.sum() < 2:
+            raise ValueError("Too few rows to fit this candidate on smaller samples.")
+        sizes, train, valid = sizes[keep], train[keep], valid[keep]
+        mean, fit = np.nanmean(valid, axis=1), np.nanmean(train, axis=1)
+        gain, noise, gap = mean[-1] - mean[-2], float(np.nanstd(valid[-1])), fit[-1] - mean[-1]
+        step = f"the last step from {sizes[-2]} to {sizes[-1]} rows"
+        verdict = (f"Still improving: {step} gained {gain:.4g}, more than the fold spread ({noise:.4g}). "
+                   "More rows are likely to help." if gain > noise else
+                   f"Levelled off: {step} gained {gain:.4g} against a fold spread of {noise:.4g}. "
+                   "More rows of the same kind are unlikely to help.")
+        if gap > 3 * noise and gap > 0:
+            verdict += f" Training is {gap:.4g} ahead of validation, so the model fits noise: regularise or simplify."
+        sign = -1 if metric.startswith("neg_") else 1
+        return {"metric": metric.removeprefix("neg_"), "sizes": sizes.tolist(), "train": (fit * sign).tolist(),
+                "validation": (mean * sign).tolist(), "spread": np.nanstd(valid, axis=1).tolist(),
+                "folds": len(folds[:3]), "verdict": verdict}
+
     def inspect(self, opts):
         raw, labels = self.candidate(opts["id"])
         df = raw.copy(deep=False)
+        if opts.get("calibrate"):
+            if not (self.classify and len(labels) == 2 and "p1" in df and df.fold.nunique() > 1):
+                raise ValueError("Calibration needs saved probabilities for two classes.")
+            # Each fold is mapped by a curve fitted on the other folds.
+            positive, scores = (df.actual == labels[1]).to_numpy(), df.p1.to_numpy()
+            fixed = scores.copy()
+            for fold in df.fold.unique():
+                inside = (df.fold == fold).to_numpy()
+                fixed[inside] = isotonic(scores[~inside], positive[~inside]).predict(scores[inside])
+            df["p1"], df["p0"] = fixed, 1 - fixed
+        for name, value in opts.get("where") or []:
+            df = df[bucket(self.inputs(raw.row, [name])[name])[raw.row.isin(df.row)] == value]
         compare = opts.get("compare")
         if compare:
             other, _ = self.candidate(compare)
@@ -85,8 +243,8 @@ class Evaluation:
                     positive = df.actual == labels[1]
                     p = probs[:, 1]
                     df["positive"] = p
-                    if opts.get("threshold") is not None:
-                        choose = p >= float(opts["threshold"])
+                    if opts.get("threshold") is not None or opts.get("calibrate"):
+                        choose = p >= float(.5 if opts.get("threshold") is None else opts["threshold"])
                         df["pred"] = np.where(choose, labels[1], labels[0])
                         df["confidence"] = np.where(choose, p, 1 - p)
                     if positive.nunique() == 2:
@@ -96,7 +254,8 @@ class Evaluation:
                         info["curves"] = {"ROC": points(x, y), "Precision–recall": points(recall, precision),
                                           "Calibration": points(expected, observed)}
                         info["auc"] = {"ROC AUC": roc_auc_score(positive, p),
-                                       "Avg precision": average_precision_score(positive, p)}
+                                       "Avg precision": average_precision_score(positive, p),
+                                       "Brier score": float(((p - positive) ** 2).mean())}
             if len(labels) <= 60:
                 info["matrix"] = confusion_matrix(df.actual, df.pred, labels=labels).tolist()
             df["error"] = (df.pred != df.actual).astype(int)
@@ -139,19 +298,11 @@ class Evaluation:
 
     def predict(self, opts):
         batch = opts.get("input")
-        cols = self.schema["columns"]
         if batch:
             frame = tools.load_data(batch).drop(columns=[self.schema["target"], *self.schema.get("split_columns", [])],
                                                  errors="ignore")
         else:
-            frame = pd.DataFrame([opts["values"]]).replace("", np.nan)
-            for spec in cols:
-                name = spec["name"]
-                if spec["dtype"] == "numeric" and name in frame:
-                    frame[name] = pd.to_numeric(frame[name], errors="raise").astype(float)
-                elif spec.get("categories") and name in frame:
-                    lookup = {str(v): v for v in spec["categories"]}
-                    frame[name] = frame[name].map(lambda v: lookup.get(str(v), v))
+            frame = self.entered(opts["values"])
         warnings = tools.validate_X(frame, self.schema)
         out = pd.DataFrame({"prediction": self.predictor.predict(frame)})
         if hasattr(self.predictor, "predict_proba"):
@@ -189,6 +340,8 @@ class Evaluation:
                               .to_json(orient="records", double_precision=15))[0]
         if action == "predict":
             return self.predict(opts)
+        if action in ("explain", "slices", "learning"):
+            return getattr(self, action)(opts)
         raise ValueError("Unknown evaluation action.")
 
 

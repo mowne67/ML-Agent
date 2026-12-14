@@ -9,7 +9,10 @@ function agentLab({ root, projects, python, runs, start }) {
   const file = id => path.join(runs, '.workspace', projects.project(id).id + '.agent.json');
   const read = id => {
     const src = file(id);
-    return fs.existsSync(src) ? JSON.parse(fs.readFileSync(src, 'utf8')) : { memory:{}, history:[], pending:null };
+    const state = fs.existsSync(src) ? JSON.parse(fs.readFileSync(src, 'utf8')) : { memory:{}, history:[] };
+    // One open proposal per research thread. Earlier files held a single one.
+    if (!state.pending || state.pending.id) state.pending = state.pending ? {main:state.pending} : {};
+    return state;
   };
   function save(id, state) {
     const dst = file(id);
@@ -56,8 +59,30 @@ function agentLab({ root, projects, python, runs, start }) {
       proc.stdin.end(JSON.stringify(payload));
     });
   }
+  // Proposals an assistant left through its tools. Each becomes the open proposal of its thread.
+  function collect(id) {
+    const inbox = path.join(runs, '.workspace', projects.project(id).id + '.proposals');
+    const state = read(id), added = [];
+    for (const name of fs.existsSync(inbox) ? fs.readdirSync(inbox).filter(n=>n.endsWith('.json')).sort() : []) {
+      const src = path.join(inbox,name);
+      try {
+        const {thread,...plan} = JSON.parse(fs.readFileSync(src,'utf8'));
+        parent(id,plan.dir);
+        if (/^(main|[a-f0-9-]{36})$/.test(thread) && typeof plan.id==='string' && Array.isArray(plan.plans)
+            && typeof plan.objective==='string' && !state.pending[thread]) {
+          state.pending[thread]=plan;
+          added.push({thread,plan});
+        }
+      } catch { /* an unreadable or stale proposal is dropped */ }
+      fs.rmSync(src,{force:true});
+    }
+    if (added.length) save(id,state);
+    return {state,added};
+  }
   async function request(id, o) {
     const state = read(id);
+    const thread = o.thread ?? 'main';
+    if (!/^(main|[a-f0-9-]{36})$/.test(thread)) throw new Error('Unknown thread.');
     if (o.action==='cancel') { jobs.get(id)?.('Planning cancelled.'); return; }
     if (jobs.has(id)) throw new Error('Planning is already in progress.');
     if (o.action==='memory') {
@@ -69,7 +94,7 @@ function agentLab({ root, projects, python, runs, start }) {
       return {state:save(id,state)};
     }
     if (o.action==='plan') {
-      if (state.pending) throw new Error('Review the pending plan first.');
+      if (state.pending[thread]) throw new Error('Review the pending plan first.');
       const original = parent(id,o.dir);
       if (!['offline','codex','claude','opencode','llm'].includes(o.provider) ||
           !['explore','refine','speed'].includes(o.focus) || typeof o.objective!=='string' ||
@@ -89,11 +114,12 @@ function agentLab({ root, projects, python, runs, start }) {
       const result = await generate(id,{files,spec:{...spec,declined}});
       if (parent(id,o.dir).dataset_id!==original.dataset_id) throw new Error('Parent data changed.');
       const {memory,decisions,...settings} = spec;
-      state.pending={...result,...settings,id:randomUUID(),dir:o.dir,created:Date.now()};
+      state.pending[thread]={...result,...settings,id:randomUUID(),dir:o.dir,created:Date.now()};
       return {state:save(id,state)};
     }
-    const plan = state.pending;
-    if (!plan || o.id!==plan.id) throw new Error('This plan is no longer pending.');
+    const owner = Object.keys(state.pending).find(key=>state.pending[key].id===o.id);
+    const plan = state.pending[owner];
+    if (!plan) throw new Error('This plan is no longer pending.');
     if (!['approve','reject'].includes(o.action)) throw new Error('Unknown plan decision.');
     const entry = {...plan,decision:o.action,reason:String(o.reason||'').slice(0,500),decided:Date.now()};
     let launch;
@@ -110,10 +136,10 @@ function agentLab({ root, projects, python, runs, start }) {
       entry.run=dir;
       launch={dir,queue,target:r.config.target,data:r.config.data};
     }
-    state.pending=null;
+    delete state.pending[owner];
     state.history.unshift(entry);
     return {state:save(id,state),launch};
   }
-  return {read,request,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
+  return {read,request,collect,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
 }
 module.exports={agentLab};

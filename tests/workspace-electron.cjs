@@ -279,7 +279,7 @@ app.whenReady().then(async () => {
   await exec("$('lab-plan').elements.limit.value='2'; $('lab-plan').elements.score_target.value='0.01'; $('lab-plan').requestSubmit()");
   await until("!labState().busy");
   assert.equal(await exec("labState().error"),'');
-  assert.equal(await exec("labState().saved.pending.plans.length"),2);
+  assert.equal(await exec("labPending().plans.length"),2);
   const planReload = loaded();
   win.reload();
   await planReload;

@@ -28,3 +28,11 @@
 .ev-plots figcaption { font-size: 11px; color: var(--dim); }
 .ev-output { background: var(--band); padding: 16px; border-radius: 10px; overflow-wrap: anywhere; }
 .ev-output strong { font-size: 18px; color: var(--signal); }
+.ev-controls label.ev-check { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; height: 30px; }
+.ev-controls label.ev-check input { width: auto; }
+.ev-why { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 6px; font: 12px var(--mono); }
+.ev-why li { display: grid; grid-template-columns: minmax(0,1fr) 60% 70px; gap: 10px; align-items: center; }
+.ev-why span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-why i { height: 10px; border-radius: 3px; background: var(--signal); }
+.ev-why i.down { background: var(--slate); }
+.ev-why b { text-align: right; font-weight: 500; }

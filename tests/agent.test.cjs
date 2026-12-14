@@ -21,8 +21,27 @@ function fixture(t) {
   const plan={id:'review',dir:'base',dataset_id:'test',baseline_id:1,baseline:{model:'rf'},
     plans:[{model:'ridge'},{model:'logreg'}],budget:60,score_target:.9};
   fs.writeFileSync(path.join(runs,'.workspace',id+'.agent.json'),JSON.stringify({memory:{},history:[],pending:plan}));
-  return {lab,launches,id,projects};
+  return {lab,launches,id,projects,runs};
 }
+
+test('each thread holds its own proposal, and an assistant\'s arrive through the inbox',async t=>{
+  const {lab,id,runs}=fixture(t);
+  const inbox=path.join(runs,'.workspace',id+'.proposals'), thread='11111111-1111-4111-8111-111111111111';
+  const plan={id:'second',dir:'base',dataset_id:'test',baseline_id:1,baseline:{model:'rf'},plans:[{model:'ridge'}],
+    budget:60,score_target:null,objective:'Try a linear model'};
+  fs.mkdirSync(inbox);
+  fs.writeFileSync(path.join(inbox,'a.json'),JSON.stringify({...plan,thread}));
+  fs.writeFileSync(path.join(inbox,'b.json'),JSON.stringify({...plan,id:'third',thread:'main'}));
+  fs.writeFileSync(path.join(inbox,'c.json'),JSON.stringify({...plan,id:'fourth',dir:'../elsewhere',thread}));
+  fs.writeFileSync(path.join(inbox,'d.json'),'{');
+  assert.deepEqual(lab.collect(id).added.map(a=>a.plan.id),['second']);
+  assert.deepEqual(fs.readdirSync(inbox),[]);
+  assert.deepEqual(Object.keys(lab.read(id).pending).sort(),[thread,'main']);
+  await assert.rejects(lab.request(id,{action:'plan',thread}),/Review the pending plan/);
+  await lab.request(id,{action:'reject',id:'second'});
+  assert.deepEqual(Object.keys(lab.read(id).pending),['main']);
+  assert.equal(lab.read(id).pending.main.id,'review');
+});
 
 test('approval uses the stored proposal once, with the selected plans in order',async t=>{
   const {lab,id,launches}=fixture(t);

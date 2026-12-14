@@ -136,7 +136,9 @@ class Runtime:
             predictions = self.model.predict(clean)
             out = pd.DataFrame({"prediction": predictions})
             if hasattr(self.model, "predict_proba"):
-                out["confidence"] = self.model.predict_proba(clean).max(axis=1)
+                # Of the predicted class, which a reviewed threshold can move off the largest.
+                p = self.model.predict_proba(clean)
+                out["confidence"] = p[np.arange(len(p)), np.searchsorted(self.model.classes_, predictions)]
         return out, warnings, observe(clean, predictions, self.schema, self.reference)
 
 

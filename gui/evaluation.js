@@ -40,6 +40,34 @@ function evaluationCharts(r) {
     <div class="ev-matrix">${evTable(['Actual ↓ / Predicted →', ...r.labels,'Precision','Recall'],rows)}</div>${curves}`;
 }
 
+const evWhere = where => where.map(([c,v]) => c+' = '+v).join(' and ');
+
+function evaluationSlices(s, classes) {
+  const shown = v => classes ? percentage(v) : evNumber(v);
+  if (!s.slices.length) return `<p class="dim">No group of ${s.least} or more rows stands clearly above the overall ${esc(s.metric.toLowerCase())} of ${shown(s.overall)}.</p>`;
+  return `<h2>Weak groups</h2><p class="dim">${esc(s.metric)} is ${shown(s.overall)} across ${s.rows} validation rows. These groups were found by looking at the errors, so confirm one on new rows before acting on it.</p>
+    ${evTable(['Group','Rows',s.metric,'Against overall',''],s.slices.map((g,i) => [esc(evWhere(g.where)),g.rows,shown(g.error),g.lift.toFixed(2)+'×',
+      `<button class="link" data-action="ev-slice" data-i="${i}">Show rows</button>`]))}`;
+}
+
+function evaluationLearning(c) {
+  const all = [...c.train,...c.validation], lo = Math.min(...all), hi = Math.max(...all), top = Math.max(...c.sizes);
+  const line = (ys,color) => `<polyline points="${ys.map((y,i) => [8+184*c.sizes[i]/top, 192-184*(y-lo)/(hi-lo||1)]).join(' ')}" fill="none" stroke="var(--${color})" stroke-width="2.5"/>`;
+  return `<h2>Learning curve</h2><p>${esc(c.verdict)}</p><div class="ev-plots"><figure><svg viewBox="0 0 200 200" role="img" aria-label="Learning curve">
+    <path d="M8 8 V192 H192" stroke="var(--rule)" fill="none"/>${line(c.train,'slate')}${line(c.validation,'signal')}</svg>
+    <figcaption>Training rows → · ${esc(metricName(c.metric))} ${studioNum(lo)}–${studioNum(hi)} ↑ · grey training, colour validation</figcaption></figure>
+    ${evTable(['Rows','Training','Validation','Fold spread'],c.sizes.map((n,i) => [n,evNumber(c.train[i]),evNumber(c.validation[i]),'±'+studioNum(c.spread[i])]))}</div>
+    <p class="dim">Refitted on the first ${c.folds} folds at each size.</p>`;
+}
+
+function evaluationWhy(w) {
+  const max = Math.max(...w.effects.map(e => Math.abs(e.effect)),1e-12);
+  return `<div class="ev-output"><strong>Why ${esc(w.of)} is ${evNumber(w.output)}</strong><p>The same model scores ${evNumber(w.typical)} on average over 100 other rows.</p>
+    <ul class="ev-why">${w.effects.map(e => `<li><span>${esc(e.name)} = ${e.value == null ? 'missing' : evNumber(e.value)}</span>
+      <i class="${e.effect < 0 ? 'down' : ''}" style="width:${(100*Math.abs(e.effect)/max).toFixed(1)}%"></i><b>${e.effect > 0 ? '+' : ''}${studioNum(e.effect)}</b></li>`).join('') || '<li>No single input moves this prediction.</li>'}</ul>
+    <p class="dim">Each bar is how far the output moves when that input alone takes the values of the other rows. Inputs are varied one at a time, so bars do not add up to the output and interactions are missed. The packaged model was fitted on every training row.${w.skipped ? ' '+w.skipped+' inputs past the first 60 were not tested.' : ''}</p></div>`;
+}
+
 function evaluationRows(d) {
   const r = d.result, q = d.query;
   const names = {row:'Source row',fold:'Fold',actual:'Actual',pred:'Prediction',other:'Comparison',confidence:'Confidence',positive:'P('+r.labels[1]+')',residual:'Residual'};
@@ -68,13 +96,20 @@ function evaluationDebugger(run,d) {
   const score = (k,v) => k === 'Accuracy' ? percentage(v) : evNumber(v);
   const metrics = {...r.metrics,...r.auc};
   return `${controls}<p class="dim">${r.count} of ${r.total} out-of-fold predictions · ${run.validation.holdout_rows} holdout rows excluded · pooled metrics</p>
-    ${r.binary ? `<div class="ev-controls"><label>Positive class ${esc(r.labels[1])} · threshold ${q.threshold ?? '(model default)'}
+    ${r.binary ? `<div class="ev-controls"><label>Positive class ${esc(r.labels[1])} · threshold ${q.threshold ?? (q.calibrate ? 0.5 : '(model default)')}
       <input type="range" min="0" max="1" step=".01" data-eval="threshold" value="${q.threshold ?? 0.5}"></label>
-      <button class="btn" data-action="ev-reset">Reset</button><span class="dim">Preview only · packaged model stays unchanged</span></div>` : ''}
+      <label class="ev-check"><input type="checkbox" data-eval="calibrate" ${q.calibrate ? 'checked' : ''}> Calibrate probabilities</label>
+      <button class="btn" data-action="ev-reset">Reset</button>
+      ${q.id == run.winnerId && (q.threshold != null || q.calibrate) ? '<button class="btn" data-action="ev-register">Register with this operating point</button>' : ''}
+      <span class="dim">A preview on validation rows${q.calibrate ? ', each fold calibrated by an isotonic curve fitted on the others' : ''}. The run’s packaged model stays unchanged. Registering the winner keeps the choice in that model version.</span></div>` : ''}
     <div class="ev-metrics">${Object.entries(metrics).map(([k,v])=>`<div><span>${k}</span><strong>${score(k,v)}</strong>
       ${r.alternative?.[k] != null ? `<small>vs #${q.compare} · ${score(k,r.alternative[k])}</small>` : ''}</div>`).join('')}
       ${r.alternative ? `<div><span>${r.labels.length ? 'Disagreement' : 'Mean absolute gap'}</span><strong>${r.labels.length ? percentage(r.difference) : evNumber(r.difference)}</strong></div>` : ''}</div>
     ${r.groups ? '<h2>Largest groups</h2>'+evTable(['Group','Rows',r.labels.length ? 'Accuracy':'MAE'],r.groups.map(([k,n,v])=>[esc(k),n,r.labels.length ? percentage(v):evNumber(v)])) : ''}
+    <div class="ev-controls"><button class="btn" data-action="ev-slices">Find weak groups</button>
+      <button class="btn" data-action="ev-learning" title="Refits this candidate fifteen times">Learning curve</button>
+      ${q.where ? `<button class="btn" data-action="ev-unslice">Only ${esc(evWhere(q.where))} · Show all rows</button>` : ''}</div>
+    ${d.slices ? evaluationSlices(d.slices,r.labels.length) : ''}${d.learning ? evaluationLearning(d.learning) : ''}
     ${evaluationCharts(r)}${evaluationRows(d)}`;
 }
 
@@ -90,7 +125,9 @@ function evaluationPlayground(run,d) {
       ${d.original.query.compare ? `<div><span>Validation · #${d.original.query.compare}</span><strong>${evNumber(d.original.other)}</strong></div>` : ''}</div>` : ''}
     ${result ? `<div class="ev-output"><strong>${result.output ? plural(result.rows,'prediction')+' saved to '+esc(result.output) : 'Prediction · '+evNumber(result.preview[0].prediction)}</strong>
       ${result.warnings.map(w=>`<p>${esc(w)}</p>`).join('')}${result.preview.length ? evTable(Object.keys(result.preview[0]),result.preview.map(row=>Object.values(row).map(evNumber))) : ''}</div>` : ''}
+    ${d.why ? evaluationWhy(d.why) : ''}
     ${d.schema ? `<form id="ev-predict"><div class="ev-controls"><button class="btn primary">Predict row</button>
+      <button class="btn" type="button" data-action="ev-explain">Explain prediction</button>
       <span class="dim">${d.row ? 'Based on source row #'+d.row : 'Blank fields are treated as missing'}</span></div>
       <div class="ev-fields">${d.schema.columns.map((c,i) => {
         const v = Object.hasOwn(d.values,c.name) ? d.values[c.name] ?? '' : '';
@@ -131,9 +168,13 @@ function bindEvaluation() {
           d.values = await ask({action,id:q.id,row:q.row});
           d.original = {...d.result.rows.find(r => r.row === Number(q.row)), query:d.query};
           d.row = q.row;
-          d.prediction = null;
+          d.prediction = d.why = null;
         }
         d.play = true;
+      } else if (action === 'slices' || action === 'learning') {
+        d[action] = await ask({action,id:q.id});
+      } else if (action === 'explain') {
+        d.why = await ask({action, values:d.values});
       } else {
         d.prediction = await ask({action, values:d.values});
       }
@@ -143,7 +184,7 @@ function bindEvaluation() {
       if (state.run === run && run.evaluation === d) {
         render();
         if (scroll && !d.error) $('ev-rows')?.scrollIntoView();
-        else main.scrollTop = 0;
+        else if (!['slices','learning'].includes(action)) main.scrollTop = 0;
       }
     }
   }
@@ -158,19 +199,30 @@ function bindEvaluation() {
     'ev-close'() { delete state.run.evaluation; render(); main.scrollTop=0; },
     'ev-play': () => request('schema'),
     'ev-debug'() { if (!current().busy) { current().play = false; render(); } },
-    'ev-reset': () => request('inspect',{threshold:null}),
+    'ev-reset': () => request('inspect',{threshold:null,calibrate:false}),
     'ev-cell': el => request('inspect',{filter:'cell',actual:el.dataset.i,pred:el.dataset.j,row:''},true),
     'ev-prev': () => request('inspect',{offset:current().query.offset-30},true),
     'ev-next': () => request('inspect',{offset:current().query.offset+30},true),
     'ev-row': el => request('row',{row:el.dataset.row}),
-    'ev-clear'() { Object.assign(current(),{values:Object.create(null),row:null,original:null,prediction:null,error:''}); render(); },
+    'ev-clear'() { Object.assign(current(),{values:Object.create(null),row:null,original:null,prediction:null,why:null,error:''}); render(); },
+    'ev-slices': () => request('slices'),
+    'ev-learning': () => request('learning'),
+    'ev-slice': el => request('inspect',{where:current().slices.slices[el.dataset.i].where,filter:'',row:''},true),
+    'ev-unslice': () => request('inspect',{where:null}),
+    'ev-explain'() { fillValues(); request('explain'); },
+    'ev-register'() {
+      const run = state.run, q = current().query;
+      Object.assign(prodState(),{add:true,dir:run.dir,note:'',name:'',error:'',notice:'',
+        decision:{dir:run.dir,threshold:Number(q.threshold ?? .5),calibrate:!!q.calibrate}});
+      return openTab('production');
+    },
     'ev-batch': () => request('batch'),
   });
   main.addEventListener('change', e => {
     const key = e.target.dataset.eval;
     if (!key) return;
-    const change = {[key]:e.target.value};
-    if (key === 'id') Object.assign(change,{compare:'',threshold:null});
+    const change = {[key]:e.target.type === 'checkbox' ? e.target.checked : e.target.value};
+    if (key === 'id') { Object.assign(change,{compare:'',threshold:null,calibrate:false,where:null}); current().slices = current().learning = null; }
     if (key !== 'filter') Object.assign(change,{filter:'',row:''});
     request('inspect',change,key === 'filter');
   });
@@ -178,16 +230,20 @@ function bindEvaluation() {
     if (e.target.dataset.feature == null) return;
     const d = current();
     d.values[d.schema.columns[e.target.dataset.feature].name] = e.target.value;
-    d.prediction = null;
-    main.querySelector('.ev-output')?.remove();
+    d.prediction = d.why = null;
+    for (const shown of main.querySelectorAll('.ev-output')) shown.remove();
   });
+  // Every schema column is sent, blank when untouched.
+  const fillValues = () => {
+    const d = current();
+    d.values = Object.fromEntries(d.schema.columns.map(c => [c.name,Object.hasOwn(d.values,c.name) ? d.values[c.name] : '']));
+  };
   main.addEventListener('submit', e => {
     if (!['ev-predict','ev-search'].includes(e.target.id)) return;
     e.preventDefault();
     if (e.target.id === 'ev-search') request('inspect',{row:e.target.elements.row.value},true);
     else {
-      const d = current();
-      d.values = Object.fromEntries(d.schema.columns.map(c => [c.name,Object.hasOwn(d.values,c.name) ? d.values[c.name] : '']));
+      fillValues();
       request('predict');
     }
   });

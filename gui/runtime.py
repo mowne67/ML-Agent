@@ -105,8 +105,48 @@ def notebook():
     shell = Kernel.instance(colors="nocolor", history_load_length=0)
     shell.history_manager.enabled = False
     sys.stdout, sys.stderr = Stream(False), Stream(True)
+    shell.Completer.use_jedi = False   # completes from the live namespace, with no parser to wait on
+
+    def answer(ask):
+        """Editor questions about the live session. They arrive between cells only."""
+        import reprlib
+        from types import FunctionType, ModuleType
+        if ask["ask"] == "complete":
+            text, matches = shell.Completer.complete(line_buffer=ask["line"], cursor_pos=len(ask["line"]))
+            return {"text": text, "matches": matches[:200]}
+        if ask["ask"] == "variables":
+            rows = []
+            for name, value in list(shell.user_ns.items()):
+                if name.startswith("_") or name in shell.user_ns_hidden or isinstance(value, (ModuleType, FunctionType, type)):
+                    continue
+                kind = type(value)
+                try:
+                    shape = getattr(value, "shape", None)
+                    size = " × ".join(map(str, shape)) if isinstance(shape, tuple) else str(len(value)) if hasattr(value, "__len__") else ""
+                    preview = reprlib.repr(value)[:200]
+                except Exception:   # a user object may fail to describe itself
+                    size, preview = "", ""
+                rows.append({"name": name, "type": kind.__name__, "size": size, "preview": preview,
+                             "frame": kind.__module__.split(".")[0] == "pandas" and kind.__name__ in ("DataFrame", "Series")})
+            return rows[:300]
+        import pandas as pd
+        value = shell.user_ns[ask["name"]]
+        frame = value.to_frame() if isinstance(value, pd.Series) else value
+        if not isinstance(frame, pd.DataFrame):
+            raise ValueError("Choose a DataFrame.")
+        if not isinstance(frame.index, pd.RangeIndex):
+            frame = frame.reset_index()   # keep group keys and labels as columns
+        frame.to_parquet(ask["path"], index=False)
+        return len(frame)
+
     for line in channel:
         cell = json.loads(line)
+        if "ask" in cell:
+            try:
+                send({"reply": cell["id"], "result": answer(cell)})
+            except BaseException as exc:
+                send({"reply": cell["id"], "error": str(exc)[:500] or type(exc).__name__})
+            continue
         failed = True
         try:
             result = shell.run_cell(cell["source"], store_history=True)

@@ -73,11 +73,12 @@ function pythonExperiments(d) {
     const signed=v=>fmt(r.reference==null?v:show(v,r.metric));
     return [esc(r.module)+'<small>'+esc(r.version.slice(0,10))+'</small>',esc(r.components.join(', ')),
       esc(r.metric),signed(r.score),r.reference==null?'—':signed(r.reference),r.fold_scores.map(signed).join(' · '),
-      xpButton('component-files','Files',false,r.key)];
+      xpButton('component-files','Files',false,r.key)+xpButton('component-package','Package as run',!r.components.some(k=>k!=='scorer')||!!state.live?.running,r.key)];
   });
   return `<section class="xp-local"><header><h2>Local Python experiments</h2>
     ${xpButton('template','New component in Code',d.testing)}</header>
-    <p class="dim">Choose a saved .py file defining an estimator, transformer or sklearn scorer. The experiment uses the original development folds. Custom scores stay separate from the managed leaderboard.</p>
+    <p class="dim">Choose a saved .py file defining an estimator, transformer or sklearn scorer. The experiment uses the original development folds. Custom scores stay separate from the managed leaderboard.
+    Package as run trains the saved file as a branch of this run, scored on the run’s own metric, so it can be compared, reproduced, registered and served. It runs that one file in MLAgent’s environment.</p>
     <div class="actions"><select id="xp-module" aria-label="Python component">${studioOptions(files.map(f=>[f.name,f.name]),d.module)}</select>
     ${xpButton('test-module',d.testing?'Evaluating…':'Evaluate Python',!files.length||d.testing)}
     ${d.testing?xpButton('stop-module','Stop'):''}</div>
@@ -142,7 +143,8 @@ function bindExperiments() {
   Object.assign(actions, {
     async experiments() {
       const run = state.run;
-      const initial = run.queue || {candidates:[xpItem(run.dir,leaderOf(run))],workers:1};
+      // Local Python enters a queue only through Package as run, so the editor starts from managed plans.
+      const initial = run.queue && !run.queue.candidates.some(c=>c.component) ? run.queue : {candidates:[xpItem(run.dir,leaderOf(run))],workers:1};
       const d = run.studio = {queue:structuredClone(initial), index:0, budget:Math.max(10,Math.ceil(run.config.budget_s)),
         ...remembered(xpKey(run),{}),loading:true,search:'',history:[]};
       delete run.evaluation;
@@ -195,6 +197,19 @@ function bindExperiments() {
     },
     'xp-component-files':el=>api.developer(project.id,{action:'component-folder',dir:state.run.dir,key:el.dataset.index}),
     'xp-stop-module':()=>api.developer(project.id,{action:'stop-component'}),
+    async 'xp-component-package'(el) {
+      const run=state.run, d=current(), owner=project.id;
+      if(!confirm('Train this saved Python file as a new run with your local permissions? Only package code you trust.')) return;
+      d.localError='';
+      try {
+        const {dir,queue}=await api.experimentPackage(owner,run.dir,el.dataset.index);
+        recordWork('run',dir,'Packaged local Python · '+queue.candidates[0].source,threadOwner(owner));
+        state.live={dir,threadOwner:threadOwner(owner),project:owner,running:true,planner:'manual',queue,target:run.target,data:run.data,
+          profile:null,status:'Checking the parent dataset',experiments:[]};
+        if(state.run===run) await openTab(runKey(dir));
+        else renderRuns();
+      } catch(err) { d.localError=errText(err); if(state.run===run) render(); }
+    },
     async 'xp-test-module'() {
       const run=state.run,d=current(),id=project.id;
       const file=d.components.files.find(f=>f.name===$('xp-module').value);

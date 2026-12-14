@@ -139,7 +139,7 @@ function pinnedTab(k) {
   const d = desk(), focus = researchFocus();
   const version = studioState().library.find(m => m.id === focus.data);
   const source = version ? studioName(version) : state.form.data && basename(state.form.data);
-  const pending = labState().saved.pending;
+  const pending = labPending();
   const label = k === 'new' ? (state.form.sourceRun ? 'Fork run' : state.form.data ? runTasks[state.form.task].title + ' · ' + basename(state.form.data) : 'New run') : projectTools[k].name;
   const title = { studio: source && 'Data Studio · ' + source, features: state.form.features && 'Features · ' + state.form.features.name,
     lab: pending && 'Agent Lab · Review plan', code: focus.file && 'Code · ' + focus.file }[k] || label;
@@ -217,7 +217,7 @@ function overview() {
       <button class="btn" data-action="edit-project">${icon('edit')} Edit project</button>
     </header>
     ${live ? `<button class="project-alert" data-action="open-live">${icon('run')}${live.running ? 'Training' : 'Review run'} · ${esc(tableName(live))}${icon('next')}</button>` : ''}
-    ${labState().saved.pending ? `<button class="project-alert" data-action="lab">${icon('lab')} Review pending experiment plan ${icon('next')}</button>` : ''}
+    ${labPending() ? `<button class="project-alert" data-action="lab">${icon('lab')} Review pending experiment plan ${icon('next')}</button>` : ''}
     ${taskChoices()}
     ${workflowPanel()}
     <div class="project-content">

@@ -120,7 +120,7 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
       env:{...process.env,TERM:'xterm-256color',VIRTUAL_ENV:path.dirname(path.dirname(interpreter)),PATH:path.dirname(interpreter)+path.delimiter+process.env.PATH,
         PYTHONPATH:[root,process.env.PYTHONPATH].filter(Boolean).join(path.delimiter)},
       stdio:['pipe','pipe','pipe',['notebook','console'].includes(kind)?'pipe':'ignore']});
-    const job={proc,kind,token,name,busy:false,count:0};
+    const job={proc,kind,token,name,busy:false,count:0,asks:new Map(),next:0};
     jobs.set(key,job);
     const emit = event => { if (jobs.get(key)===job) send({id,kind,token,...event}); };
     // Coalesce noisy training loops before they reach the renderer. The terminal
@@ -151,6 +151,7 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
       createInterface({input:channel}).on('line',line=>{
         let result;
         try { result=JSON.parse(line); } catch { proc.kill(); return; }
+        if (result.reply!=null) { job.asks.get(result.reply)?.(result); return; }
         if (result.rich) { flush(); emit({rich:result.rich}); return; }
         if (typeof result.data==='string') output(result.data,!!result.stderr);
         else {
@@ -162,11 +163,26 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
     } else if (kind==='script') proc.stdin.end();
     proc.on('error',err=>emit({data:err.message,stderr:true}));
     proc.on('close',(code,signal)=>{
+      for(const settle of job.asks.values()) settle({result:null});
       flush();
       emit({exit:true,code,signal});
       if (jobs.get(key)===job) jobs.delete(key);
     });
     return job;
+  }
+  // A question for an idle IPython session. It answers between cells, so a busy one is not asked.
+  function ask(job,message) {
+    if(!job || job.busy || !['notebook','console'].includes(job.kind)) return null;
+    return new Promise((resolve,reject)=>{
+      const n=++job.next;
+      const timer=setTimeout(()=>job.asks.get(n)?.({result:null}),5000);
+      job.asks.set(n,r=>{
+        clearTimeout(timer);
+        job.asks.delete(n);
+        if(r.error) reject(Error(r.error)); else resolve(r.result);
+      });
+      job.proc.stdio[3].write(JSON.stringify({...message,id:n})+'\n');
+    });
   }
   function folder(id) {
     projects.project(id);
@@ -193,6 +209,18 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
       return;
     }
     if(action==='stop-component') return stop(id+':custom');
+    if(['complete','variables','frame'].includes(action)) {
+      let job=jobs.get(o.console?id+':console':key);
+      if(job?.token!==token) job=null;
+      if(action==='complete') return typeof o.line==='string' && o.line.length<=2000 ? ask(job,{ask:'complete',line:o.line}) : null;
+      if(action==='variables') return ask(job,{ask:'variables'});
+      if(typeof o.variable!=='string' || !/^[A-Za-z_]\w{0,80}$/.test(o.variable)) throw Error('Choose a variable.');
+      // One file per variable name, so Data Studio's refresh picks up a later export.
+      const file=path.join(cwd,'.frames',o.variable+'.parquet');
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      if(await ask(job,{ask:'export',name:o.variable,path:file})==null) throw Error('Wait for the Python session to finish.');
+      return file;
+    }
     if(action==='console-stop') return stop(id+':console');
     if(action==='console') {
       const job=jobs.get(id+':console') || launch(id,'console',cwd,null,token);
@@ -322,6 +350,15 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
     }
     throw Error('Unknown developer action.');
   }
-  return {request,close(){for(const key of jobs.keys()) stop(key);}};
+  // The saved text of a local experiment, a file the user already chose to run on this reference.
+  function component(id,dir,key) {
+    if(!dir || path.basename(dir)!==dir || dir.startsWith('.') || projects.read().assignments[dir]!==id ||
+       !/^[0-9]+-[a-f0-9-]+$/.test(key)) throw Error('Choose a local experiment of this project.');
+    const saved=path.join(folder(id),'.experiments',dir,key);
+    const result=JSON.parse(read(path.join(saved,'result.json')));
+    if(!result.components.some(k=>k!=='scorer')) throw Error('Only an estimator or transformer can be packaged.');
+    return {name:result.module,source:read(path.join(saved,'source.py'))};
+  }
+  return {request,component,close(){for(const key of jobs.keys()) stop(key);}};
 }
 module.exports={developer,pipelineScript};

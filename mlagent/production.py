@@ -18,7 +18,7 @@ import joblib
 import pandas as pd
 import uvicorn
 
-from . import reproduce, serving, tools
+from . import checks, reproduce, serving, tools
 from .cli import load_frame
 from .persistence import dataset_id, run_lease, write_json
 from .serving import Runtime, compare, digest, now, prepare, verify
@@ -55,6 +55,41 @@ def training_reference(record, schema, folder):
     features, _ = prepare(frame[[c["name"] for c in schema["columns"]]], schema)
     predictions = joblib.load(folder / "predictor.joblib").predict(features)
     return serving.baseline(features, predictions, schema), ""
+
+
+def facts(run):
+    """What the project checks read from one completed run."""
+    run = Path(run)
+    record, schema = read(run / "run.json"), read(run / "schema.json")
+    if record.get("status") != "completed" or not record.get("winner"):
+        raise ValueError("Choose a completed run with a packaged winner.")
+    entry = next(e for e in record["experiments"] if e["id"] == record["winner"]["id"])
+    return dict(metric=record["config"]["metric"], task=schema["task"], score=entry["score"],
+                folds=entry["fold_scores"], partitions=(record.get("partitions") or {}).get("validation"),
+                latency=entry["predict_ms_per_1k_rows"], size=(run / "predictor.joblib").stat().st_size,
+                columns={c["name"]: c["dtype"] for c in schema["columns"]
+                         if c["name"] not in entry["plan"]["drop_columns"]},
+                folder=str(run.resolve()), winner=entry["id"])
+
+
+def decided(run, folder, record, schema, decision):
+    """Wrap the registered copy in the reviewed threshold and calibration."""
+    from .evaluation import isotonic
+    from .models import Decided
+
+    threshold, calibrate = float(decision.get("threshold", .5)), bool(decision.get("calibrate"))
+    model = joblib.load(folder / "predictor.joblib")
+    if schema["task"] != "classification" or len(model.classes_) != 2 or not hasattr(model, "predict_proba"):
+        raise ValueError("A threshold needs a two-class model with probabilities.")
+    if not 0 <= threshold <= 1:
+        raise ValueError("Choose a threshold between 0 and 1.")
+    curve = None
+    if calibrate:
+        # Only predictions the model made for rows it had not seen.
+        saved = pd.read_parquet(run / f"oof-{record['winner']['id']}.parquet")
+        curve = isotonic(saved.p1.to_numpy(), (saved.actual == model.classes_[1]).to_numpy())
+    tools.dump(Decided(model, threshold, curve), folder / "predictor.joblib", by_value=schema.get("model") == "custom")
+    return {"threshold": threshold, "calibrate": calibrate}
 
 
 def report(reference, stats):
@@ -114,7 +149,33 @@ class Registry:
                 return v
         raise ValueError("Choose a registered version in this project.")
 
-    def register(self, run, name, note):
+    def rules(self):
+        return read(self.root / "checks.json", [])
+
+    def verdict(self, about, versions, name, key=None):
+        """Judge one model against the project's checks and the production version of its name."""
+        rules = self.rules()
+        if not about:
+            return [{"rule": "Project checks", "status": "skip",
+                     "detail": "Registered before checks existed. Register the run again to check it."}] if rules else []
+        current = next((v for v in versions if v["stage"] == "production" and v["id"] != key and v.get("facts")
+                        and v["name"].casefold() == (name or "").casefold()), None)
+        opened = []
+
+        def groups(column):
+            from .evaluation import Evaluation
+            opened[:] = opened or [Evaluation(about["folder"])]
+            return opened[0].inspect({"id": about["winner"], "group": ":" + column})["groups"]
+
+        return checks.run(rules, about, current and current["facts"], groups)
+
+    def assess(self, run, name=None):
+        """The checks for a run that is not registered yet."""
+        versions = self.versions()
+        names = {v["name"] for v in versions}
+        return self.verdict(facts(run), versions, name or (names.pop() if len(names) == 1 else None))
+
+    def register(self, run, name, note, decision=None):
         run = Path(run)
         name = name.strip()
         if not name or len(name) > 80:
@@ -156,6 +217,7 @@ class Registry:
                     if proof and digest(folder / filename) != proof["files"][filename]:
                         raise ValueError(f"File changed during registration: {filename}")
                 write_json(folder / "schema.json", schema)
+                choice = decided(run, folder, record, schema, decision) if decision else None
                 baseline, reason = training_reference(record, schema, folder)
                 write_json(folder / "baseline.json", baseline)
                 env = read(run / "recipe.json", {}).get("environment", {})
@@ -167,6 +229,10 @@ class Registry:
                              size=(folder / "predictor.joblib").stat().st_size, baselineNote=reason,
                              created=now(), history=[dict(at=now(), action="register", note=note)],
                              hashes={p.name: digest(p) for p in folder.iterdir()})
+                entry["facts"] = {**facts(run), "size": entry["size"]}
+                if choice:
+                    entry["decision"] = choice
+                entry["checks"] = self.verdict(entry["facts"], versions, name, key)
                 write_json(self.index, [entry, *versions])
             except BaseException:
                 shutil.rmtree(folder)
@@ -191,6 +257,14 @@ class Registry:
                 raise ValueError("This change requires an eligible version. Restore and approve archived versions first.")
             if action not in ("archive", "retire"):
                 verify(self.root / v["id"], v["hashes"])
+            if action == "promote":
+                # Judged again here: the rules or the production version may have changed.
+                v["checks"] = self.verdict(v.get("facts"), versions, v["name"], v["id"])
+                failed = [c["rule"] for c in v["checks"] if c["status"] == "fail"]
+                if failed:
+                    write_json(self.index, versions)
+                    raise ValueError("Checks failed: " + "; ".join(failed)
+                                     + ". Train a model that passes, or change the project checks.")
             if current and (stage == "production" or action == "retire"):
                 if self.live and self.live["id"] == current["id"]:
                     self.stop()
@@ -200,8 +274,26 @@ class Registry:
                     v["previous"] = current["id"]
             v["stage"] = stage
             v["history"].append(dict(at=now(), action=action, note=note))
+            if stage == "production" or action == "retire":
+                # Results that compared against the old production version are stale.
+                for row in group:
+                    if row is not v:
+                        row.pop("checks", None)
             write_json(self.index, versions)
             return v["id"]
+
+    def recheck(self, key=None, rules=None):
+        """Store fresh results for one version. New rules clear every stored result."""
+        with run_lease(self.root):
+            versions = self.versions()
+            if rules is not None:
+                write_json(self.root / "checks.json", checks.validate(rules))
+                for v in versions:
+                    v.pop("checks", None)
+            if key:
+                v = self.find(versions, key)
+                v["checks"] = self.verdict(v.get("facts"), versions, v["name"], key)
+            write_json(self.index, versions)
 
     def runtime(self, v):
         return Runtime(self.root / v["id"], v["hashes"])
@@ -303,9 +395,13 @@ class Registry:
         if self.live and not self.live["thread"].is_alive():
             self.live = None
         if action == "register":
-            key = self.register(opts["run"], opts["name"], note)
+            key = self.register(opts["run"], opts["name"], note, opts.get("decision"))
         elif action == "stop":
             self.stop()
+        elif action == "assess":
+            result = self.assess(opts["run"], opts.get("name"))
+        elif action in ("rules", "check"):
+            self.recheck(key, opts["rules"] if action == "rules" else None)
         elif action != "list":
             v = self.find(self.versions(), key)
             if action == "start":
@@ -325,7 +421,7 @@ class Registry:
             else:
                 key = self.transition(key, action, note)
         versions = self.versions()
-        data = dict(versions=versions, live=None, result=result)
+        data = dict(versions=versions, live=None, result=result, rules=self.rules())
         if self.live:
             data["live"] = {k: self.live[k] for k in ("id", "url", "token")}
         if versions:
