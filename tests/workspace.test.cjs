@@ -77,3 +77,17 @@ test('feature versions branch without changing saved inputs or crossing projects
   assert.equal(sets[1].version, 2);
   assert.throws(() => store.saveFeatures('local', recipe, first.id), /Unknown parent/);
 });
+
+test('research threads have project-bound paths and validated branch parents', t => {
+  const store = workspace(fixture(t));
+  const p = store.save(brief);
+  const first = store.createThread(p.id,'Trial','main');
+  const branch = store.createThread(p.id,'Trial B',first.id);
+  assert.equal(store.project(p.id).threads[1].parent,first.id);
+  const key = 'research:'+p.id+':'+first.id;
+  assert.notEqual(store.chatFile(key),store.chatFile('project:'+p.id));
+  assert.throws(()=>store.createThread(p.id,' trial '));
+  assert.throws(()=>store.createThread('local','Wrong project',branch.id));
+  assert.throws(()=>store.chatFile('research:local:'+first.id));
+  assert.throws(()=>store.chatFile(key+'/../file'));
+});

@@ -1,7 +1,10 @@
 // Forecasting and unsupervised analyses have their own metrics and output files.
 function analysisSetup(f) {
   const forecast = f.task === 'forecast';
-  const a = f.analysis ??= { time:f.timeCol, target:f.target, horizon:5, period:0, folds:3,
+  if (f.step === 2) return `${analysisResult(f.result)}
+    <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="1">Edit settings</button>
+      <button class="btn primary" data-action="overview">Project overview</button></div>`;
+  const a = f.analysis ??= { time:f.timeCol || f.target, target:f.target, horizon:5, period:0, folds:3,
     algorithm:'kmeans', k:0, columns:f.columns.filter(c => !/^(id|target|label|index)$/i.test(c)) };
   const number = (key,label,min,max) => `<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" value="${esc(a[key])}" required></label>`;
   const select = (key,label,options) => `<label>${label}<select name="${key}">${studioOptions(options,a[key])}</select></label>`;
@@ -16,9 +19,35 @@ function analysisSetup(f) {
       ${number('k','Clusters · 0 for auto',0,30)}</div>
       <p class="dim">Auto compares 2–8 groups by silhouette. Numeric inputs are standardized and categories are one-hot encoded. Leave out identifiers and known labels.</p>
       <h3>Inputs</h3><div class="xp-columns">${f.columns.map(c=>`<label><input type="checkbox" name="columns" value="${esc(c)}" ${a.columns.includes(c)?'checked':''}>${esc(c)}</label>`).join('')}</div>`}
-    <button class="btn primary">${f.busy?'Computing…':forecast?'Backtest and forecast':'Fit clusters'}</button></fieldset></form>
-    ${f.error?`<p class="error" role="alert">${esc(f.error)}</p>`:''}
-    ${f.result?analysisResult(f.result):''}</section>`;
+    <p class="analysis-feedback" role="status"></p>
+    <div class="setup-actions"><button class="btn" type="button" data-action="setup-step" data-step="0">Back</button>
+      <button class="btn primary" type="submit">${f.busy?'Computing…':f.result?'View results':forecast?'Backtest and forecast':'Fit clusters'}</button></div>
+    </fieldset></form></section>`;
+}
+
+function validateAnalysis(form) {
+  const f = state.form;
+  const { time, target, horizon, folds, period, columns, k } = f.analysis;
+  const forecast = f.task === 'forecast';
+  const training = f.nRows - horizon * folds;
+  const minTraining = Math.max(6, 2 * period);
+  let error = '';
+  if (forecast) {
+    if (time === target) error = 'Choose different columns for time and value.';
+    else if (period === 1) error = 'Use 0 for no seasonality or a season length of at least 2.';
+    else if (training < minTraining) error = `These settings need ${plural(minTraining + horizon * folds,'row')}. You have ${f.nRows}. Reduce the horizon, backtests or season length.`;
+  } else if (!columns.length) error = 'Select at least one input to fit clusters.';
+  else if (k === 1) error = 'Use 0 for automatic selection or choose 2 to 30 clusters.';
+  else if (f.nRows < Math.max(4, k + 1)) error = 'Use at least four rows and fewer clusters than rows.';
+  const feedback = form.querySelector('.analysis-feedback');
+  const invalid = form.querySelector('input:invalid');
+  feedback.classList.toggle('error', !!(error || invalid));
+  feedback.textContent = invalid ? invalid.validationMessage : error || (forecast
+    ? `${plural(training, 'row')} for initial training · ${plural(horizon * folds, 'row')} for backtesting`
+    : `${columns.length} of ${f.columns.length} inputs selected`);
+  const submit = form.querySelector('[type=submit]');
+  submit.disabled = !!(invalid || error || f.busy);
+  return !submit.disabled;
 }
 
 function trendChart(r) {
@@ -58,7 +87,7 @@ function analysisResult(r) {
 function analysisHistory() {
   if (!project.analyses?.length) return '';
   return `<section class="xp"><h2>Forecasts and clusters</h2>${project.analyses.map(r=>
-    `<details><summary>${r.task==='forecast'?'Forecast':'Clusters'} · ${esc(basename(r.data))} · ${esc(when(r.created))}</summary>${analysisResult(r)}</details>`).join('')}</section>`;
+    `<details id="analysis-${esc(r.id)}"><summary>${r.task==='forecast'?'Forecast':'Clusters'} · ${esc(basename(r.data))} · ${esc(when(r.created))}</summary>${analysisResult(r)}</details>`).join('')}</section>`;
 }
 
 function bindAnalysis() {
@@ -67,13 +96,26 @@ function bindAnalysis() {
     if (e.target.form?.id!=='analysis-form') return;
     const el=e.target, a=state.form.analysis;
     if (el.name==='columns') a.columns=new FormData(el.form).getAll('columns');
-    else a[el.name]=el.type==='number'?Number(el.value):el.value;
+    else a[el.name]=el.value;
+    if (el.type === 'number' && el.value !== '') a[el.name] = el.valueAsNumber;
+    const f = state.form;
+    if (f.result) {
+      f.result = null;
+      main.querySelector('.setup-progress').outerHTML = setupProgress(f);
+      el.form.querySelector('[type=submit]').textContent = f.task === 'forecast' ? 'Backtest and forecast' : 'Fit clusters';
+    }
+    if (f.error) {
+      f.error = null;
+      main.querySelector('.setup-page [role=alert]')?.remove();
+    }
+    validateAnalysis(el.form);
   });
   main.addEventListener('submit',async e=>{
     if(e.target.id!=='analysis-form') return;
     e.preventDefault();
     const f=state.form, p=project;
-    if(f.busy) return;
+    if (!validateAnalysis(e.target)) return;
+    if (f.result) return showSetupStep(2);
     const {time,target,horizon,folds,period,k,columns,algorithm}=f.analysis;
     const options=f.task==='forecast'?{time,target,horizon,folds,period}:{k,columns,algorithm};
     f.busy='analysis'; f.error=null; f.result=null; render();
@@ -81,10 +123,14 @@ function bindAnalysis() {
       const result=await api.analyze(p.id,f.data,f.task,options);
       (p.analyses??=[]).unshift(result);
       f.result=result;
+      recordWork('analysis',result.id,runTasks[f.task].title+' · '+basename(f.data),threadOwner(p.id));
     } catch(err) { f.error=errText(err); }
     finally { f.busy=false; }
     if (state.form!==f) return;
-    render();
-    main.querySelector('.analysis-result,.analysis .error')?.scrollIntoView({block:'start'});
+    if (f.result) showSetupStep(2);
+    else {
+      render();
+      main.querySelector('.setup-page [role=alert]')?.scrollIntoView({block:'nearest'});
+    }
   });
 }

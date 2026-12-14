@@ -117,3 +117,14 @@ test('project Python, package operations and editor selection are scoped to a pr
   assert.equal((await request('environment',{op:'select'})).python,info.python);
   await assert.rejects(request('editor',{editor:'anything'}),/Cursor/);
 });
+
+test('older code revisions reopen without overwriting a newer file',async t=>{
+  const {request,second}=fixture(t);
+  const name='pipeline.py';
+  const version=await request('save',{name,text:'print(1)'});
+  await request('save',{name,text:'print(2)',version});
+  assert.deepEqual(await request('revision',{name,version}),{current:false,text:'print(1)'});
+  assert.equal((await request('read',{name})).text,'print(2)');
+  await assert.rejects(request('revision',{name,version},second));
+  await assert.rejects(request('revision',{name,version:'../invalid'}));
+});

@@ -70,6 +70,13 @@ app.whenReady().then(async()=>{
   assert.match(custom,/ExtraTreesClassifier/);
   assert.match(custom,/Process exited · 0/);
   assert.equal(fs.readFileSync(path.join(root,'runs/.workspace/code/local/pipeline.py'),'utf8'),modified);
+  await click('candidate');
+  await until("state.run?.studio?.queue.candidates.length===2 && $('xp-form')");
+  assert.equal(await exec("state.run.studio.queue.candidates[1].source"),'pipeline.py');
+  await exec("actions['xp-python']()");
+  await until("document.querySelector('.dev-edit input')?.value==='pipeline-2.py'");
+  await click('save');
+  await until("document.querySelector('.dev-status').textContent==='Saved'");
   await exec("openTab('run:base')");
   await exec("actions.experiments()");
   await until("document.querySelector('.xp-local')");

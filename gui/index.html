@@ -18,50 +18,59 @@
 </head>
 <body>
   <aside class="side">
-    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent</span></div>
+    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent</span><button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button></div>
     <div class="project-switch">
       <select id="project-picker" aria-label="Switch project"></select>
       <button class="btn icon" data-action="create-project" title="New project" aria-label="New project">+</button>
     </div>
-    <button class="btn primary wide new-run" data-action="new"><span aria-hidden="true">+</span> New run</button>
-    <button class="btn studio-link" data-action="studio"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/></svg>Data Studio</button>
-    <button class="btn studio-link fe-link" data-action="features"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/><circle cx="7" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>Features</button>
-    <button class="btn studio-link lab-link" data-action="lab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg>Agent Lab<span id="lab-badge"></span></button>
-    <button class="btn studio-link code-link" data-action="code"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18"/></svg>Code</button>
-    <button class="btn studio-link production-link" data-action="production"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></svg>Production<span id="prod-badge"></span></button>
+    <div class="thread-picker">
+      <h2 class="side-title">Threads</h2>
+      <button data-action="thread-create" title="New thread" aria-label="New thread">+</button>
+      <button data-action="thread-branch" title="Branch this thread" aria-label="Branch this thread"></button>
+      <nav id="thread-list" aria-label="Research threads"></nav>
+    </div>
+    <details class="run-drawer">
+      <summary class="side-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>Project runs<span id="run-count" class="run-count">0</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
     <label class="run-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="run-search" type="search" placeholder="Search runs" aria-label="Search runs"></label>
-    <div class="side-label"><h2 class="side-title">Project runs</h2><span id="run-count" class="run-count">0</span></div>
     <ul id="runs" class="projects" aria-label="Runs, grouped by data and target"></ul>
-    <button class="side-foot" data-action="palette" aria-keyshortcuts="Meta+k Control+k"><span aria-hidden="true">⌘</span> Command palette <kbd id="shortcut">⌘ K</kbd></button>
+    </details>
+    <div id="run-notice" role="status" aria-live="polite"></div>
+    <button class="side-foot" data-action="palette" aria-keyshortcuts="Meta+k Control+k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12a3 3 0 1 0-3-3v14a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V5a3 3 0 1 0-3 3Z"/></svg>Command palette <kbd id="shortcut">⌘ K</kbd></button>
   </aside>
   <header class="workspace-bar">
-    <button class="btn icon quiet navigation-toggle" data-action="navigation-toggle" aria-label="Toggle run navigation" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-    <div class="breadcrumb"><button class="link" data-action="overview" id="project-name">Workspace</button><span aria-hidden="true">/</span><strong id="page-location">New run</strong></div>
+    <button class="btn icon quiet navigation-toggle" data-action="navigation-toggle" aria-label="Toggle navigation" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <button class="btn quiet tool-picker" popovertarget="project-nav" title="All tools" aria-label="All tools">
+      <svg viewBox="0 0 24 24" aria-hidden="true" style="fill:currentColor;stroke:none"><circle cx="5" cy="5" r="1.8"/><circle cx="12" cy="5" r="1.8"/><circle cx="19" cy="5" r="1.8"/><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/><circle cx="5" cy="19" r="1.8"/><circle cx="12" cy="19" r="1.8"/><circle cx="19" cy="19" r="1.8"/></svg>Tools
+    </button>
+    <nav id="project-nav" popover aria-label="Project tools"></nav>
+    <nav id="tabs" aria-label="Open tabs"></nav>
     <div class="toolbar-actions">
-      <button class="btn quiet assistant-toggle" data-action="chat-toggle" aria-controls="assistant-panel" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 4 2.5 6.5L19 13l-6.5 2.5L10 22l-2.5-6.5L1 13l6.5-2.5Z M19 2v6m-3-3h6"/></svg>Assistant</button>
-      <button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button>
+      <button class="btn quiet assistant-toggle" title="Assistant" aria-label="Assistant" data-action="chat-toggle" aria-controls="assistant-panel" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 4 2.5 6.5L19 13l-6.5 2.5L10 22l-2.5-6.5L1 13l6.5-2.5Z M19 2v6m-3-3h6"/></svg>Assistant</button>
     </div>
   </header>
-  <nav id="tabs" aria-label="Open tabs"></nav>
   <main id="main" tabindex="-1"></main>
   <aside id="assistant-panel" class="chat" aria-label="Chat with a coding agent">
-    <div class="assistant-title"><span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span><h2 id="assistant-title">Project assistant</h2><button class="btn icon quiet" data-action="chat-toggle" aria-label="Hide chat" title="Hide assistant">&#x2715;</button></div>
+    <div class="assistant-title"><span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span><h2 id="assistant-title">Project assistant</h2><button class="btn icon quiet" data-action="thread-history" aria-label="Earlier chats" title="Earlier chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg></button><button class="btn icon quiet" data-action="chat-toggle" aria-label="Hide chat" title="Hide assistant">&#x2715;</button></div>
     <header class="chat-head">
       <select id="chat-agent" aria-label="Agent">
         <option value="claude">Claude Code</option>
         <option value="codex">Codex</option>
         <option value="opencode">OpenCode</option>
       </select>
-      <button class="btn quiet" data-action="chat-new" title="Clear this conversation">Clear chat</button>
+      <select id="chat-access" aria-label="Permissions" title="Permissions">
+        <option value="auto">Auto</option>
+        <option value="ask">Ask first</option>
+      </select>
+      <button class="btn quiet icon" popovertarget="agent-options" aria-label="Assistant settings" title="Assistant settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button>
     </header>
-    <div class="chat-opts">
+    <div id="agent-options" popover>
+      <h3>Assistant settings</h3>
+      <div class="chat-opts">
       <label><span>Model</span><select id="chat-model"></select></label>
       <label><span>Reasoning</span><select id="chat-effort" aria-label="Reasoning effort"></select></label>
       <label><span>Assistant mode</span><select id="chat-mode"></select></label>
-      <label class="access-picker"><span>Permissions</span><select id="chat-access">
-        <option value="auto">Auto</option>
-        <option value="ask">Ask first</option>
-      </select></label>
+      </div>
+      <button class="btn quiet" data-action="chat-new">Clear conversation</button>
     </div>
     <p class="chat-scope" id="chat-scope"></p>
     <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
@@ -71,12 +80,24 @@
                 placeholder="Ask about your data or this run…"></textarea>
       <div class="composer-row">
         <button class="btn icon" type="button" data-action="chat-attach" aria-label="Attach files" title="Attach files">+</button>
+        <button class="link" type="button" id="chat-goal" data-action="chat-goal" title="Copy this message into an Agent Lab proposal without sending it" hidden>Use as goal</button>
         <button class="btn" type="button" id="chat-stop" data-action="chat-stop" hidden>Stop</button>
         <button class="btn primary" id="chat-send" type="submit">Send</button>
       </div>
       <p id="chat-note"></p>
     </form>
   </aside>
+  <dialog id="thread-dialog" aria-labelledby="thread-heading"><form id="thread-form">
+    <h2 id="thread-heading"></h2><p class="dim"></p>
+    <label>Thread name<input name="title" maxlength="80" required autofocus placeholder="Investigate false positives"></label>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button class="btn" type="button" data-action="cancel">Cancel</button>
+      <button class="btn primary">Create thread</button></div>
+  </form></dialog>
+  <dialog id="history-dialog"><h2>Earlier conversations</h2>
+    <select aria-label="Earlier conversation" id="history-choice"></select>
+    <ol class="chat-log"></ol><button class="btn" data-action="cancel">Close</button>
+  </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="project-form">
       <h2 id="editor-title">New project</h2>
@@ -91,7 +112,7 @@
   <dialog id="move" aria-labelledby="move-title"><form id="move-form">
     <h2 id="move-title">Move run</h2>
     <label>Destination project<select name="destination"></select></label>
-    <p class="dim">The conversation moves with this run. Its files stay in place.</p>
+    <p class="dim">Project threads stay in this project. The run and its earlier run chat move together.</p>
     <p class="error" role="alert"></p>
     <div class="actions"><button class="btn" type="button" data-action="cancel">Cancel</button><button class="btn primary">Move run</button></div>
   </form></dialog>
@@ -106,6 +127,7 @@
   <script src="analysis.js"></script>
   <script src="features.js"></script>
   <script src="studio.js"></script>
+  <script src="research.js"></script>
   <script src="workspace.js"></script>
   <script src="production.js"></script>
   <script src="replay.js"></script>

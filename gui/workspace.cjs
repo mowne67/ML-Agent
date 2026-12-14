@@ -87,13 +87,33 @@ function workspace(root) {
     if (changed) write({ ...data, assignments: Object.fromEntries(ids) });
     return rows;
   }
+  function createThread(id, name, parent) {
+    const data = read();
+    const p = project(id, data);
+    const list = p.threads ??= [];
+    if (typeof name !== 'string' || !name.trim() || name.length > 80) throw Error('Enter a thread name.');
+    name = name.trim();
+    if (['Main', ...list.map(t => t.name)].some(n => n.toLowerCase() === name.toLowerCase()))
+      throw Error('Choose a different thread name.');
+    if (parent && parent !== 'main' && !list.some(t => t.id === parent)) throw Error('Unknown parent thread.');
+    const item = { id: randomUUID(), name, parent: parent || null };
+    list.push(item);
+    write(data);
+    return item;
+  }
   function chatFile(key) {
+    if (key.startsWith('research:')) {
+      const [, owner, thread] = /^research:([^:]+):([a-f0-9-]{36})$/.exec(key) || [];
+      if (!thread || !project(owner).threads?.some(t => t.id === thread)) throw Error('Unknown thread.');
+      fs.mkdirSync(folder, { recursive: true });
+      return path.join(folder, owner + '.' + thread + '.chat.json');
+    }
     const id = key.slice(key.indexOf(':') + 1);
     project(id);
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, id + (key.startsWith('draft:') ? '.draft.json' : '.chat.json'));
   }
-  return { read, project, save, saveFeatures, assign, group, chatFile };
+  return { read, project, save, saveFeatures, assign, group, createThread, chatFile };
 }
 
 module.exports = { workspace };

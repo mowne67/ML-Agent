@@ -30,7 +30,6 @@
 .fe #fe-step h3 { margin:0; }
 .fe #fe-preview { margin-top:24px; }
 .fe .xp-list h2 { margin-bottom:12px; }
-.fe-link svg circle { fill:var(--ink); }
 .fe #fe-step > label { display:flex; align-items:center; margin:0 0 14px; line-height:1.45; }
 .analysis fieldset { border:0; padding:0; min-width:0; }
 .analysis .xp-columns { margin:12px 0 20px; }

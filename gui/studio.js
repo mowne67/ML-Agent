@@ -39,6 +39,7 @@ function adoptSnapshot(d, result) {
 async function studioRequest(options) {
   const d = studioState(), owner = project.id;
   if (d.busy) return;
+  const target = threadOwner();
   d.busy = options.action;
   d.error = '';
   const active = () => project.id === owner && state.view === 'studio';
@@ -55,7 +56,10 @@ async function studioRequest(options) {
         break;
       case 'correlation': d.matrix = result; break;
       case 'preview': d.preview = result; break;
-      default: adoptSnapshot(d, result);
+      default:
+        adoptSnapshot(d, result);
+        updateFocus({data:d.meta.id},target);
+        if (['import','save'].includes(options.action)) recordWork('data', d.meta.id, studioName(d.meta)+' · '+plural(d.stats.rows,'row'),target);
     }
   } catch (err) {
     d.error = errText(err);
@@ -273,8 +277,6 @@ function bindStudio() {
       if (state.form.busy) return alert('Wait for the current setup to finish.');
       const path = studioState().meta.path;
       if (state.form.data && state.form.data !== path && !confirm('Replace your current run setup with this version?')) return;
-      if (state.form.data === path) return openTab('new');
-      state.form = desk().form = newForm();
       openTab('new');
       await setData(path);
     },

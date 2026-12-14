@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('mlagent', {
   openReport: (dir) => ipcRenderer.invoke('open-report', dir),
   reveal: (dir) => ipcRenderer.invoke('reveal', dir),
   onRunEvent: (fn) => ipcRenderer.on('run-event', (_e, ev) => fn(ev)),
+  createThread: (owner, name, parent) => ipcRenderer.invoke('create-thread', owner, name, parent),
+  threadArtifact: (owner, id, item) => ipcRenderer.invoke('thread-artifact', owner, id, item),
   chatLoad: (thread) => ipcRenderer.invoke('chat-load', thread),
   chatNew: (thread) => ipcRenderer.invoke('chat-new', thread),
   chatSend: (msg) => ipcRenderer.invoke('chat-send', msg),

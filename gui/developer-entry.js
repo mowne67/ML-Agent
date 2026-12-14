@@ -39,15 +39,20 @@ function workbench(id) {
     <div class="dev-bar">
       <select aria-label="Project files" class="dev-files"></select>
       <button data-do="reload" title="Reload saved file">Reload</button>
-      <button data-do="new">+ Script</button><button data-do="book">+ Notebook</button>
-      <button data-do="import">Import</button><button data-do="folder">Show folder</button>
+      <div class="dev-group" role="group" aria-label="Create a file">
+        <button data-do="new">+ Script</button><button data-do="book">+ Notebook</button>
+        <button data-do="import">Import</button>
+      </div>
       <button data-do="packages">Environment</button>
-      <button data-do="vscode">VS Code</button><button data-do="cursor">Cursor</button>
+      <div class="dev-group" role="group" aria-label="Open project in">
+        <button data-do="folder">Finder</button><button data-do="vscode">VS Code</button><button data-do="cursor">Cursor</button>
+      </div>
       <select class="dev-runs" aria-label="Open a winning pipeline"></select>
     </div>
     <div class="dev-bar dev-edit">
       <input aria-label="Filename" spellcheck="false">
       <button data-do="graph">Pipeline graph</button>
+      <button data-do="candidate" title="Copy only the JSON plan into Experiment Studio. Python overrides stay in this file.">Queue plan</button>
       <button data-do="save" title="Save (⌘/Ctrl S)">Save</button>
       <button data-do="export">Export</button>
       <span class="dev-status" role="status"></span>
@@ -90,6 +95,8 @@ function workbench(id) {
   const tools=panels(root,call,error,list);
   function refresh() {
     button('graph').hidden=!!book;
+    button('candidate').hidden=!!book || !cells[0]?.source.startsWith('# MLAgent reference ');
+    button('candidate').disabled=busy || locked;
     input.disabled=busy || locked;
     file.disabled=runs.disabled=busy || locked;
     for(const action of ['new','book','import','save','export','run']) button(action).disabled=busy || locked;
@@ -203,9 +210,12 @@ function workbench(id) {
     const target=input.value.trim();
     if(!target.endsWith(book?'.ipynb':'.py')) throw Error('Keep the current file extension.');
     const text=book?JSON.stringify(book,null,2)+'\n':cells[0].source;
+    const owner=threadOwner(id);
     const next=await call('save',{name:target,text,version:target===name?version:null});
     if(name!==target && token) await reset();
+    if (version!==next || name!==target) recordWork('code',target+'/'+next,target+' · '+next.slice(0,8),owner);
     name=input.value=target;
+    updateFocus({file:target},owner);
     version=next;
     dirty=false;
     remember(session,name);
@@ -225,6 +235,12 @@ function workbench(id) {
   async function open(action,value) {
     if (dirty && !confirm('Discard unsaved changes to '+name+'?')) return;
     let next;
+    if(action==='revision') {
+      const saved=await call('revision',value);
+      const pos=value.name.lastIndexOf('.');
+      next=saved.current ? {...value,text:saved.text} :
+        {name:unique(value.name.slice(0,pos)+'_'+value.version.slice(0,8),value.name.slice(pos)),text:saved.text};
+    }
     if(action==='read') next={name:value,...await call('read',{name:value})};
     if(action==='import') {
       next=await call('import');
@@ -232,7 +248,12 @@ function workbench(id) {
       const split=next.name.lastIndexOf('.');
       next.name=unique(next.name.slice(0,split),next.name.slice(split));
     }
-    if(action==='pipeline') next={name:unique('pipeline','.py'),text:await call('pipeline',{dir:value})};
+    if(action==='pipeline') {
+      const dir=typeof value==='string'?value:value.dir;
+      const template=await call('pipeline',{dir});
+      const text=value.plan?template.replace(/^plan = \{[\s\S]*?\}\nconfig = /m,()=> 'plan = '+JSON.stringify(value.plan,null,4)+'\nconfig = '):template;
+      next={name:unique('pipeline','.py'),text};
+    }
     if(action==='template') {
       const estimator=value==='classification'?'ExtraTreesClassifier':'ExtraTreesRegressor';
       next={name:unique('component','.py'),text:`# Save, then choose this file in Experiment Studio → Local Python experiments.
@@ -253,7 +274,10 @@ estimator = ${estimator}(n_estimators=80, random_state=42)
     if(action==='book') next={name:unique('notebook','.ipynb'),text:JSON.stringify(starter())};
     if(token) await reset();
     setDoc(next.name,next.text,next.version);
-    if(action==='pipeline') await graph.toggle();
+    if(action==='pipeline') {
+      if (project.id===id) selectReference(projectRuns().find(r=>r.dir===(value.dir || value)));
+      await graph.toggle();
+    }
     if(action==='book') dirty=false;
     show('output');
   }
@@ -379,6 +403,10 @@ estimator = ${estimator}(n_estimators=80, random_state=42)
       return;
     }
     if(action==='graph') return graph.toggle();
+    if(action==='candidate') {
+      const {dir,plan}=graph.candidate();
+      return actions['xp-from-code'](dir,plan,name);
+    }
     if(action==='python') return show('python');
     if(['packages','vscode','cursor','submit','python-reset'].includes(action)||(action==='clear'&&tab==='python')) return tools.action(action);
     if(action==='terminal') return shell();
@@ -392,7 +420,7 @@ estimator = ${estimator}(n_estimators=80, random_state=42)
     refresh();
     try {
       if(action==='reload') {await open('read',name);await list();}
-      if(['new','book','read','import','pipeline','template'].includes(action)) await open(action,value);
+      if(['new','book','read','revision','import','pipeline','template'].includes(action)) await open(action,value);
       if(action==='save' || action==='export') {
         await save();
         if(action==='export') await call('export',{name});

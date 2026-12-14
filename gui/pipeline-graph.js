@@ -83,6 +83,13 @@ export function pipelineGraph(box, getView, options) {
     getView().dispatch({changes:{from,to,insert:JSON.stringify(plan,null,4)}});
   };
   return {
+    candidate() {
+      const text = getView()?.state.doc.toString() || '';
+      const source = /^# MLAgent reference (.+)$/m.exec(text);
+      const data = parse();
+      if (!source || !data) throw Error('Open a generated pipeline with its reference and JSON plan intact.');
+      return {dir:JSON.parse(source[1]),plan:data.plan};
+    },
     async toggle() {box.hidden=!box.hidden; if(!box.hidden) {bounds??=await options();render();}},
     changed() {stage=-1;outcome='';render();},
     start() {stage=0;outcome='';running=true;progress();},

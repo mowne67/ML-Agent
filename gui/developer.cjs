@@ -252,7 +252,7 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
       const record=JSON.parse(fs.readFileSync(path.join(base,'run.json'),'utf8'));
       if (record.status!=='completed' || !record.winner || !record.config.data || !record.dataset_id)
         throw Error('Choose a completed run with saved data.');
-      return pipelineScript(record,root);
+      return '# MLAgent reference ' + JSON.stringify(dir) + '\n' + pipelineScript(record,root);
     }
     if (action==='stop') return stop(key);
     if (action==='end') return stop(term);
@@ -275,6 +275,12 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
       const text=read(file);
       return {text,version:digest(text)};
     }
+    if (action==='revision') {
+      if (!/^[0-9a-f]{64}$/.test(o.version)) throw Error('Invalid revision.');
+      const text = read(path.join(cwd,'.revisions',o.version));
+      if (digest(text)!==o.version) throw Error('Revision contents changed.');
+      return {text,current:fs.existsSync(file) && digest(read(file))===o.version};
+    }
     if (action==='save') {
       if (typeof o.text!=='string' || Buffer.byteLength(o.text)>maxBytes) throw Error('File exceeds 8 MB.');
       if (o.version==null) {
@@ -290,7 +296,12 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
         fs.writeFileSync(tmp,o.text,{flag:'wx',mode:0o600});
         fs.renameSync(tmp,file);
       }
-      return digest(o.text);
+      const version = digest(o.text);
+      const revisions = path.join(cwd,'.revisions');
+      fs.mkdirSync(revisions,{recursive:true});
+      const snapshot = path.join(revisions,version);
+      if (!fs.existsSync(snapshot)) fs.writeFileSync(snapshot,o.text,{flag:'wx',mode:0o600});
+      return version;
     }
     if (action==='export') {
       const result=await dialog.showSaveDialog({defaultPath:name});
