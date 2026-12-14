@@ -23,17 +23,11 @@
       <select id="project-picker" aria-label="Switch project"></select>
       <button class="btn icon" data-action="create-project" title="New project" aria-label="New project">+</button>
     </div>
-    <div class="thread-picker">
-      <h2 class="side-title">Threads</h2>
-      <button data-action="thread-create" title="New thread" aria-label="New thread">+</button>
-      <button data-action="thread-branch" title="Branch this thread" aria-label="Branch this thread"></button>
-      <nav id="thread-list" aria-label="Research threads"></nav>
-    </div>
-    <details class="run-drawer">
-      <summary class="side-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>Project runs<span id="run-count" class="run-count">0</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+    <div class="run-drawer">
+      <h2 class="side-label side-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>Runs<span id="run-count" class="run-count">0</span></h2>
     <label class="run-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="run-search" type="search" placeholder="Search runs" aria-label="Search runs"></label>
     <ul id="runs" class="projects" aria-label="Runs, grouped by data and target"></ul>
-    </details>
+    </div>
     <div id="run-notice" role="status" aria-live="polite"></div>
     <button class="side-foot" data-action="palette" aria-keyshortcuts="Meta+k Control+k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12a3 3 0 1 0-3-3v14a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V5a3 3 0 1 0-3 3Z"/></svg>Command palette <kbd id="shortcut">⌘ K</kbd></button>
   </aside>
@@ -50,7 +44,13 @@
   </header>
   <main id="main" tabindex="-1"></main>
   <aside id="assistant-panel" class="chat" aria-label="Chat with a coding agent">
-    <div class="assistant-title"><span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span><h2 id="assistant-title">Project assistant</h2><button class="btn icon quiet" data-action="thread-history" aria-label="Earlier chats" title="Earlier chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg></button><button class="btn icon quiet" data-action="chat-toggle" aria-label="Hide chat" title="Hide assistant">&#x2715;</button></div>
+    <div class="assistant-title"><span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span><h2><button class="thread-switch" popovertarget="thread-picker" title="Switch thread"><span id="assistant-title">Main</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2>
+    <div id="thread-picker" class="thread-picker" popover>
+      <h3 class="side-title">Threads</h3>
+      <button data-action="thread-create" title="New thread" aria-label="New thread">+</button>
+      <button data-action="thread-branch" title="Branch this thread" aria-label="Branch this thread"></button>
+      <nav id="thread-list" aria-label="Research threads"></nav>
+    </div><button class="btn icon quiet" data-action="thread-history" aria-label="Earlier chats" title="Earlier chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg></button><button class="btn icon quiet" data-action="chat-toggle" aria-label="Hide chat" title="Hide assistant">&#x2715;</button></div>
     <header class="chat-head">
       <select id="chat-agent" aria-label="Agent">
         <option value="claude">Claude Code</option>

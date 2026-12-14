@@ -69,7 +69,7 @@ input[type="number"] { width: 88px; }
 select { text-overflow: ellipsis; }
 /* Navigation holds the history; the central canvas holds the current task. */
 .side { grid-row: 1 / -1; display: flex; flex-direction: column; min-height: 0; padding: 0 14px; background: var(--ink); color: var(--ink-fg); border-right: 1px solid var(--ink-rule); overflow-y: auto; }
-.side > :not(.projects) { flex-shrink: 0; }
+.side > :not(.projects, .run-drawer) { flex-shrink: 0; }
 .brand { height: 58px; display: flex; align-items: center; gap: 7px; padding: 0 5px; font-size: 20px; font-weight: 670; letter-spacing: -.04em; }
 .brand img { width: 37px; height: 37px; margin-left: -3px; }
 .project-switch { display: flex; align-items: center; gap: 6px; margin: 10px 0 16px; }
@@ -78,13 +78,9 @@ select { text-overflow: ellipsis; }
 #project-nav:popover-open { display:grid; gap:2px; }
 .tool-picker { anchor-name:--tools; font-size:13px; }
 #project-nav:has(#lab-badge:not(:empty),#prod-badge:not(:empty)) button span:not(:empty) { margin-left:auto; }
-.run-drawer { border-top:1px solid var(--ink-rule); flex:none; }
-.run-drawer summary { cursor:pointer; font-size:13px; font-weight:560; padding:12px 8px; }
-.run-drawer summary:hover { color:var(--signal); }
-.run-drawer summary svg { width:16px; color:var(--ink-dim); }
-.run-drawer summary svg:last-child { margin-left:auto; }
-.run-drawer[open] summary svg:last-child { transform:rotate(180deg); }
-.run-drawer .projects { max-height:30dvh; min-height:0; padding-bottom:10px; }
+.run-drawer { border-top:1px solid var(--ink-rule); flex:1; min-height:0; display:flex; flex-direction:column; }
+.run-drawer h2 { padding:14px 8px 12px; }
+.run-drawer h2 svg { width:16px; color:var(--ink-dim); }
 #project-nav button { display: flex; align-items: center; gap: 11px; padding: 8px 11px; color: inherit; background: transparent; border: 0; border-radius: 7px; font-size: 13.5px; font-weight: 510; cursor: pointer; }
 #project-nav button:hover { background: var(--surface-hover); }
 #project-nav button[aria-current] { color: var(--signal); background: color-mix(in srgb, var(--signal) 10%, transparent); font-weight: 630; }
@@ -691,13 +687,22 @@ dialog .error:empty { display: none; }
 #theme-toggle { margin-left:auto; color:var(--dim); }
 .project-switch { margin:6px 0 10px; }
 .project-switch .btn { background:transparent; border-color:transparent; color:var(--dim); width:28px; }
-.thread-picker { display:grid; grid-template-columns:minmax(0,1fr) 28px 28px; align-items:center; grid-template-rows:32px minmax(0,1fr); flex:1; min-height:110px; gap:6px 3px; margin:6px 0 12px; }
-.thread-picker h2 { padding-left:8px; }
-.thread-picker button { background:none; color:var(--ink-dim); border:0; border-radius:6px; cursor:pointer; font-size:18px; display:grid; place-items:center; height:28px; }
-.thread-picker button:hover, .project-switch .btn:hover { background:var(--band); color:var(--signal); }
+/* Threads are conversations, so they switch from the assistant header. */
+.thread-switch { display:flex; align-items:center; gap:6px; max-width:100%; padding:5px 8px; margin-left:-8px; background:none; border:0; border-radius:7px; color:inherit; font:inherit; cursor:pointer; anchor-name:--threads; }
+.thread-switch span { overflow:hidden; text-overflow:ellipsis; }
+.thread-switch svg { width:15px; flex:none; color:var(--dim); }
+.thread-switch:hover { background:var(--surface-hover); }
+.thread-picker:popover-open { display:grid; }
+.thread-picker { position:fixed; position-anchor:--threads; position-area:bottom span-right; position-try-fallbacks:flip-inline; inset:auto; margin:6px 0; padding:6px;
+  width:min(280px,93vw); max-height:60dvh; background:var(--surface); color:var(--fg); border:1px solid var(--rule); border-radius:12px; box-shadow:0 8px 34px #10153026;
+  grid-template-columns:minmax(0,1fr) 28px 28px; grid-template-rows:32px minmax(0,1fr); align-items:center; gap:6px 3px; }
+.thread-picker h3 { padding-left:8px; }
+.thread-picker button { background:none; color:var(--dim); border:0; border-radius:6px; cursor:pointer; font-size:18px; display:grid; place-items:center; height:28px; }
+.thread-picker button:hover { background:var(--surface-hover); color:var(--signal); }
+.project-switch .btn:hover { background:var(--band); color:var(--signal); }
 #thread-list { position:relative; grid-column:1/-1; overflow:auto; align-self:stretch; }
 #thread-list button { display:flex; gap:9px; padding:0 9px 0 calc(11px + var(--depth) * 15px); width:100%; height:36px; font-size:13.5px; color:inherit; text-align:left; }
-#thread-list button[aria-current] { background:var(--band); color:var(--signal); font-weight:610; }
+#thread-list button[aria-current] { background:color-mix(in srgb, var(--signal) 10%, transparent); color:var(--signal); font-weight:610; }
 #thread-list span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 #thread-list svg, .thread-picker svg { width:16px; flex:none; }
 .chat-head [popovertarget] { anchor-name:--options; }

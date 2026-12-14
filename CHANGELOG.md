@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.1
+
+- The sidebar lists runs only. Switch threads from the thread name at the top of
+  the assistant.
+
 ## 0.18.0
 
 - Keep Overview, Data Studio, Features, New run, Agent Lab and Code as fixed tabs in
