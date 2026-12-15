@@ -52,7 +52,7 @@ const STOPS = {
 function newForm() {
   return {
     step: 0, task: 'supervised', data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
-    holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 8,
+    holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 14, ensemble: true,
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
   };
@@ -178,9 +178,9 @@ function fromRecord(r, dir) {
     metric: r.config.metric, planner: r.planner,
     validation: { cv: v.cv, folds: v.folds, holdout_rows: v.holdout_rows ?? 0 },
     limits: { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments, max_tokens: r.planner_tokens ? r.config.max_tokens : 0 },
-    budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected').length, tokens: r.planner_tokens || 0 },
+    budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected' && e.stage !== 'ensemble').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: ['searching','finalizing'].includes(r.status) ? null : r.winner?.id ?? null, stopReason: r.stop_reason,
-    selectedFeatures:r.selected_features, holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
+    selectedFeatures:r.selected_features, ensemble: r.ensemble, holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
     split: r.split, rows: r.rows, features: r.features, config: r.config,
   };
 }
@@ -373,6 +373,8 @@ function renderNew() {
       <label class="field"><span>Time limit in seconds</span><input type="number" data-field="budget" min="10" max="86400" step="any" required value="${esc(f.budget)}"></label>
       <label class="field"><span>Experiment limit</span><input type="number" data-field="maxExperiments" min="1" max="200" required value="${esc(f.maxExperiments)}"></label>
       </div>
+      <label class="check"><input type="checkbox" data-field="ensemble" ${f.ensemble === false ? '' : 'checked'}>
+        <span>Try an ensemble of the leaders<small>Averages the best candidates. It is used only if weights learned on the other folds beat the best single model.</small></span></label>
       <p id="setup-limits" class="error" aria-live="polite"></p>
       <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="1">Back</button>
         <button class="btn primary" data-action="start" ${state.live?.running ? 'disabled' : ''}>${f.busy === 'start' ? 'Starting…' : 'Start run'}</button></div>
@@ -461,7 +463,7 @@ function renderRun(run) {
     ${schedule ? `<p class="note">Next scheduled run ${esc(when(schedule.next))}.
       ${esc(schedule.last?.text || '')}
       ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>` : ''}
-    ${!run.running && run.winnerId != null ? renderVerdict(run) : ''}
+    ${!run.running && run.winnerId != null ? renderVerdict(run) + renderMix(run) : ''}
     ${run.paused ? '<p class="note">Queue paused. Resume to continue from the last completed batch.</p>' : ''}
     ${run.queue ? experimentProgress(run) : ''}
     ${featureSummary(run)}
@@ -492,7 +494,7 @@ function renderLedger(run) {
 
   const rows = run.experiments.map((e) => {
     const isLead = lead && e.id === lead.id;
-    const tag = e.stage === 'baseline' ? '<span class="tag">baseline</span>' : '';
+    const tag = e.stage === 'baseline' ? '<span class="tag">baseline</span>' : e.stage === 'ensemble' ? '<span class="tag">ensemble</span>' : '';
     let what;
     let track = `<div class="track">${grid}${band}</div>`;
     let score;
@@ -586,10 +588,31 @@ function renderVerdict(run) {
         <span>Cross-validated ${esc(metricName(m))}. ${run.replay?'Offline replay · '+esc(run.replay.status)+'. The holdout was not scored.':'No rows were held out, so this run has no unbiased score.'}</span></div>`;
 
   return `<section class="verdict" aria-label="Winning model">${quote}<div class="verdict-description">
-    <p><code>${esc(w.label)}</code> won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>${w.interval ? ` (95% interval ${span(w.interval, m)})` : ''}.</p>
+    <p>${w.stage === 'ensemble' && w.members ? `An ensemble of ${w.members.length} models` : `<code>${esc(w.label)}</code>`} won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>${w.interval ? ` (95% interval ${span(w.interval, m)})` : ''}.</p>
     <p class="note">${esc(run.selection || tie)}</p>
+    ${ensembleNote(run, w)}
     ${run.packageBytes ? `<p class="note">Packaged predictor · ${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb*1e6 ? ' · exceeds the size goal after refitting' : ''}</p>` : ''}
     ${reuse > 1 ? `<p class="note">${reuse} runs share a holdout partition or matching split settings. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</div></section>`;
+}
+
+// What the ensemble step found, whether or not it changed the winner.
+function ensembleNote(run, w) {
+  const n = run.ensemble;
+  if (!n || w.stage === 'ensemble') return '';
+  if (n.status === 'skipped') return `<p class="note">No ensemble of the leaders was measured. ${esc(n.reason)}</p>`;
+  if (n.status === 'measured') return '<p class="note">An ensemble of the leaders was measured and did not win.</p>';
+  return `<p class="note">An ensemble of the leaders was checked and not measured. Weights learned on the other folds scored ${fmt(n.cross_fitted)}, against ${fmt(n.best_single)} for the best single model.</p>`;
+}
+
+function renderMix(run) {
+  const w = run.experiments.find((e) => e.id === run.winnerId);
+  if (w?.stage !== 'ensemble' || !w.members) return '';
+  const n = run.ensemble;
+  return `<section class="imp mix"><h2>What the winner averages</h2><ul>
+    ${w.members.map((m) => `<li><code title="${esc(m.label)}">#${m.id} ${esc(m.label)}</code><i style="width:${(100 * m.weight).toFixed(1)}%"></i><span>${+(100 * m.weight).toFixed(1)}%</span></li>`).join('')}
+    </ul><p class="note">${run.profile.task === 'classification' ? 'Class probabilities' : 'Predictions'} are averaged with these weights.
+    ${n?.cross_fitted != null ? `Weights learned on the other folds scored ${fmt(n.cross_fitted)} on the folds they never saw, against ${fmt(n.best_single)} for the best single model.` : ''}
+    The weights were chosen on the validation rows that also score the ensemble, so its cross-validated score leans optimistic. The holdout score does not.</p></section>`;
 }
 
 function renderKeptOut(prof) {
@@ -617,7 +640,7 @@ function renderImportances(run) {
 // Runs from before the data file was recorded are told apart by the table's size instead.
 const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
 const PLANNER_SHORT = { optuna:'Optuna', manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
-const MODEL_NAMES = { xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge regression', linear_svc: 'Linear SVM' };
+const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge regression', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
 const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0]] ?? label;
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -837,7 +860,7 @@ async function setData(data, { fresh = false } = {}) {
   const other = columns.find(c => c !== target) ?? '';
   const next = { ...newForm(), data, columns, nRows: n_rows, target, groupCol: other, timeCol: other, step: 1 };
   if (!fresh) {
-    for (const field of ['task','pendingSet','planner','model','budget','maxExperiments','sourceRun','seed','folds']) {
+    for (const field of ['task','pendingSet','planner','model','budget','maxExperiments','ensemble','sourceRun','seed','folds']) {
       next[field] = f[field];
     }
   }
@@ -941,7 +964,7 @@ const actions = {
       f.busy = 'start';
       render();
       const { dir } = await api.startRun({
-        project: project.id, ...runOptions(), metric:f.metric||f.review.profile.metric, features:f.features || null, planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, allow: [...f.allow],
+        project: project.id, ...runOptions(), metric:f.metric||f.review.profile.metric, features:f.features || null, planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, ensemble: f.ensemble !== false, allow: [...f.allow],
       });
       state.live = { dir, project: project.id, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
       state.live.threadOwner = threadOwner();
@@ -968,7 +991,7 @@ const actions = {
       timeCol: c.time_col || state.form.columns.find(col => col !== c.target), seed: c.seed, folds: c.folds,
       planner: run.planner==='manual' ? 'fake' : plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
       model: plannerParts(run.planner).model,
-      budget: c.budget_s, maxExperiments: c.max_experiments });
+      budget: c.budget_s, maxExperiments: c.max_experiments, ensemble: c.ensemble !== false });
     render();
     if (forFeatures) {
       await actions.review();
@@ -1076,6 +1099,7 @@ main.addEventListener('change', (e) => {
   const field = el.dataset.field;
   if (!field) return;
   if (field === 'task') return chooseTask(el.value);
+  if (field === 'ensemble') { f.ensemble = el.checked; return; }
   f[field] = el.value;
   if (field === 'metric' || field === 'planner') {
     if (field === 'planner') f.model = '';

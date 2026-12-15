@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.20.0
+
+- Try an ensemble of the leaders at the end of every search. Weights come from
+  the validation predictions already saved. The ensemble is measured only when
+  weights learned on the other folds beat the best single model, and it wins
+  only on its own cross-validated score. The run page shows what the winner
+  averages. Turn it off on the review step or with `--no-ensemble`.
+- Run the offline sequence to the experiment and time limits instead of stopping
+  after three experiments without improvement, as Optuna already did. The
+  default limit is now 14 experiments, which covers the whole sequence.
+- Fix Reproduce reporting "different" for random forest regression winners.
+  Forest predictions are now summed in tree order, so they no longer change in
+  the last digit between calls.
+- Fix training that slowed by an order of magnitude on a busy machine. OpenMP
+  threads no longer spin while idle and default to four at most. Set
+  `OMP_NUM_THREADS` or `KMP_BLOCKTIME` to override.
+
 ## 0.19.0
 
 - Give the chat assistant the app's own tools through a local MCP server: runs,

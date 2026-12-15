@@ -144,7 +144,10 @@ ipcMain.handle('experiment-package', (_e, project, dir, key) => {
   const part = developer.component(project, dir, key);
   const record = JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'run.json'), 'utf8'));
   if (!record.winner) throw new Error('Select a completed project run.');
-  const shown = { plan: record.experiments.find((e) => e.id === record.winner.id).plan, source: `Local Python · ${part.name}`, tags: 'Custom' };
+  // A component builds on one pipeline: the heaviest member when the winner is an ensemble (developer.single).
+  const won = record.experiments.find((e) => e.id === record.winner.id).plan;
+  const plan = won.members ? won.members.reduce((a, b) => (b.weight > a.weight ? b : a)).plan : won;
+  const shown = { plan, source: `Local Python · ${part.name}`, tags: 'Custom' };
   const started = startExperiments(project, dir, { workers: 1, candidates: [{ ...shown, component: part }] }, 86400);
   return { ...started, queue: { workers: 1, candidates: [shown] } };
 });
@@ -266,6 +269,7 @@ ipcMain.handle('start-run', (_e, o) => {
     ...(o.model && o.planner !== 'fake' ? [`--model=${model(o.model)}`] : []),
     `--budget=${num(o.budget, 'time budget', 10, 86400)}`,
     `--max-experiments=${num(o.maxExperiments, 'experiment limit', 1, 200)}`,
+    o.ensemble === false ? '--no-ensemble' : '--ensemble',
     '--allow', ...allow,
     '--', str(o.data, 'data'),
   ];

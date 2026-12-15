@@ -49,6 +49,16 @@ export function pipelineGraph(box, getView, options) {
     });
     nodes[0].append('Development rows · '+p.drop_columns.length+' excluded');
     nodes[0].title=p.drop_columns.join(', ');
+    if(Array.isArray(p.members)) {
+      nodes[1].append('Each model keeps its own');
+      nodes[2].append('Weighted average · '+p.members.map(m=>Math.round(100*m.weight)+'% '+m.plan.model).join(' + '));
+      nodes[3].append('Original folds · no holdout');
+      const note=document.createElement('span');
+      note.textContent='Edit the members and weights in the plan dictionary. Weights must sum to 1.';
+      box.append(note);
+      progress();
+      return;
+    }
     input(nodes[1],'Impute','impute_numeric',['median','mean'],p.impute_numeric);
     input(nodes[1],'Encode','encode_categorical',['onehot','ordinal'],p.encode_categorical);
     input(nodes[1],'Scale','scale',['none','standard'],p.scale);

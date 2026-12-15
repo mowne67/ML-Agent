@@ -19,13 +19,15 @@ flowchart LR
     E --> F[Cross-validate]
     F --> G[Leaderboard]
     G -- budget left --> D
-    G -- done --> H[Best CV score wins]
+    G -- done --> K[Average the leaders<br/>if that scores better]
+    K --> H[Best CV score wins]
     B --> I[Score winner<br/>on holdout once]
     H --> I
     I --> J[Refit on all rows<br/>package predictor]
 ```
 
 - **The planner only proposes.** It sees column names, summary stats and earlier scores, never your rows.
+- **The leaders are averaged when it helps.** An ensemble is measured only if weights learned on the other folds beat the best single model, and it wins only on its own cross-validated score.
 - **The holdout is touched once,** so the score in the report is an honest estimate.
 - **Every run is reproducible.** The recipe, data fingerprint and library versions are saved with it.
 
@@ -45,7 +47,7 @@ On macOS, if loading `libomp.dylib` fails, run `brew install libomp`.
 
 | `--planner` | Needs | Notes |
 |---|---|---|
-| `fake` | nothing | Fixed offline sequence. Good for checking the pipeline. |
+| `fake` | nothing | Fixed offline sequence of 13 candidates. No account, and a strong default. |
 | `optuna` | nothing | Offline Bayesian search over five tree families. |
 | `claude` | `claude auth login --claudeai` | Tools disabled. Runs in an empty temp dir. |
 | `codex` | `codex login` | Read-only sandbox. |

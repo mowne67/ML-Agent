@@ -79,12 +79,15 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--features", type=json.loads, help="feature set as JSON")
     r.add_argument("--metric", default=None, help="sklearn scorer name; defaults from the task")
     r.add_argument("--budget", type=float, default=300.0, help="wall-clock seconds")
-    r.add_argument("--max-experiments", type=int, default=8)
-    r.add_argument("--patience", type=int, default=3)
+    r.add_argument("--max-experiments", type=int, default=14)
+    r.add_argument("--patience", type=int, default=3,
+                   help="experiments in a row without improvement before an LLM planner stops")
     r.add_argument("--folds", type=int, default=5)
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--holdout", type=float, default=0.2,
                    help="fraction of rows the search never sees, scored once at the end (0 disables)")
+    r.add_argument("--ensemble", action=argparse.BooleanOptionalAction, default=True,
+                   help="average the leaders when weights learned on the other folds beat the best single model")
     r.add_argument("--manual-stdin", action="store_true", help="read an experiment queue as JSON from stdin")
     r.add_argument("--planner", choices=("manual", "llm", "codex", "claude", "opencode", "fake", "optuna"), default="llm",
                    help="use the OpenAI API, a logged-in agent CLI, or the offline sequence")
@@ -280,7 +283,7 @@ def _run(args) -> int:
         max_experiments=args.max_experiments, patience=args.patience,
         folds=args.folds, seed=args.seed, holdout=args.holdout,
         group_col=args.group_col or None, time_col=args.time_col or None, allow=tuple(args.allow),
-        max_tokens=args.max_tokens, data=args.data, features=args.features,
+        max_tokens=args.max_tokens, data=args.data, features=args.features, ensemble=args.ensemble,
     )
     planner = make_planner(args)
     return _execute(df, cfg, planner, out_dir, args.events)

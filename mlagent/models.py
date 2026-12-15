@@ -1,13 +1,41 @@
 """Additional estimators. Imported by exported predictors as well as training."""
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
-from sklearn.ensemble import (ExtraTreesClassifier, ExtraTreesRegressor, StackingClassifier,
-                              StackingRegressor, VotingClassifier, VotingRegressor)
+from sklearn.ensemble import (ExtraTreesClassifier, ExtraTreesRegressor, RandomForestClassifier,
+                              RandomForestRegressor, StackingClassifier, StackingRegressor,
+                              VotingClassifier, VotingRegressor)
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import train_test_split
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.utils import check_array
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.utils.metaestimators import available_if
+
+
+class _Ordered:
+    """scikit-learn adds a forest's trees up in whichever order its threads finish,
+    which moves the last bit of a prediction from one call to the next. That is enough
+    to fail a replay. The trees still run in parallel here; they are summed in order."""
+    def _mean(self, method, X):
+        from joblib import Parallel, delayed
+        X = check_array(X, dtype=np.float32, accept_sparse="csr")
+        parts = Parallel(n_jobs=self.n_jobs, prefer="threads", return_as="generator")(
+            delayed(getattr(tree, method))(X, check_input=False) for tree in self.estimators_)
+        return sum(parts) / len(self.estimators_)
+
+
+class OrderedForestClassifier(_Ordered, RandomForestClassifier):
+    plain = RandomForestClassifier   # what a converter that matches exact types should see
+
+    def predict_proba(self, X):
+        return self._mean("predict_proba", X)
+
+
+class OrderedForestRegressor(_Ordered, RandomForestRegressor):
+    plain = RandomForestRegressor
+
+    def predict(self, X):
+        return self._mean("predict", X)
 
 
 class ManagedClassifier(ClassifierMixin, BaseEstimator):

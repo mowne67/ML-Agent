@@ -57,6 +57,15 @@ Before profiling, 20% of rows are set aside (`--holdout`, `0` disables). The sea
 never sees them; the winner is scored on them once, and that score is the honest
 estimate in the report. The packaged predictor is then refit on every row.
 
+A run stops at 14 experiments (`--max-experiments`) or five minutes (`--budget`),
+whichever comes first. Planners that react to results also stop after three
+experiments without improvement (`--patience`). The offline and Optuna planners
+follow a fixed list or a sampler, so they run to the limits instead.
+
+When the search ends, the run checks whether an average of the leaders scores
+better (`--no-ensemble` skips this). See
+[Ensemble of the leaders](#ensemble-of-the-leaders).
+
 Each run writes a predictor, schema, leaderboard, run record, and Markdown report to
 `runs/<timestamp>/` by default.
 
@@ -301,6 +310,35 @@ three ensembles alongside the original five families.
   median pruner can stop weak candidates between folds. Only complete scores
   rank. This planner uses the time and experiment limits instead of patience.
   Replay rebuilds the winning plan without rerunning search.
+
+### Ensemble of the leaders
+
+After the search, a classification or regression run tries one more candidate: a
+weighted average of the best models it measured. **Try an ensemble of the
+leaders** on the review step turns this off, as does `--no-ensemble`.
+
+- Up to eight of the best candidates take part. Voting, stacking and blending
+  stay out because they already average other models. For classification, so do
+  models without class probabilities.
+- Weights come from the validation predictions each candidate saved, so choosing
+  them trains nothing. Greedy selection starts from the best candidate and adds
+  whichever one raises the score most, up to ten picks.
+- The ensemble is measured only if weights learned on the other folds beat the
+  best single model on the folds they never saw. Otherwise the run page and the
+  report record both scores and the single model stays the winner.
+- A measured ensemble is cross-validated like any other candidate, refitting
+  every member in every fold. It wins only if that score is the best on the
+  leaderboard. Its weights were chosen on the same validation rows, so its
+  cross-validated score leans optimistic. The holdout score does not.
+- The step is skipped when measuring would not fit in the remaining time limit,
+  and in Experiment Studio sessions.
+
+The run page lists the members and their weights under **What the winner
+averages**. An ensemble winner reproduces, registers, serves and exports as a
+FastAPI bundle like any other model. It is larger and slower to predict than one
+model. Experiment Studio shows it read-only: queue one of its members to change
+it. ONNX export is unavailable. A component or custom experiment built on
+an ensemble run starts from the heaviest member's pipeline.
 
 **Time-series forecast** takes one numeric series and a unique, regular time
 axis. Set a horizon, 2–10 expanding-window backtests and an optional period
@@ -585,7 +623,7 @@ Checksums detect changes after registration. Treat exported files as private.
 **Export FastAPI ZIP** includes a standalone Python service, Dockerfile,
 requirements, sample request and instructions. Provide a new `MLAGENT_TOKEN`
 for the exported service. Exported services do not send telemetry to MLAgent.
-For compatible numeric models, **Export ONNX** checks sample predictions
+For compatible numeric models other than ensembles, **Export ONNX** checks sample predictions
 against the original pipeline. Supply a float32 matrix in the order specified
 in the ONNX model’s `feature_names` metadata.
 

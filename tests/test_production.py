@@ -160,6 +160,20 @@ def test_numeric_onnx_export(registry, tmp_path):
     assert json.loads(model.get_modelmeta().custom_metadata_map["feature_names"]) == ["a", "b"]
 
 
+def test_forest_onnx_export(training, tmp_path):
+    import onnxruntime as ort
+    frame = pd.read_parquet(training / "train.parquet")
+    record = run(frame, RunConfig(target="target", data=str(training / "train.parquet"), folds=2, max_experiments=2,
+                                  ensemble=False), FakePlanner(), tmp_path / "run")
+    assert record["winner"]["model"].startswith("rf(")   # the forest that sums its trees in order
+    r = Registry(tmp_path / "registry")
+    r.register(tmp_path / "run", "Example", "Forest")
+    key = r.versions()[0]["id"]
+    r.transition(key, "approve", "")
+    r.request(dict(action="onnx", id=key, output=str(tmp_path / "model.onnx")))
+    ort.InferenceSession(str(tmp_path / "model.onnx"), providers=["CPUExecutionProvider"])
+
+
 def test_checks_gate_promotion_and_decisions_stick(registry, training, tmp_path):
     r = registry
     first = r.versions()[0]

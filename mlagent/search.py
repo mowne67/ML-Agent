@@ -10,6 +10,7 @@ class Pruned(Exception):
 
 class OptunaPlanner:
     name = "optuna"
+    patient = False   # the sampler decides what is worth trying; the limits end the search
 
     def start(self, seed, prof, history):
         import optuna
