@@ -375,6 +375,14 @@ button.row:hover .what code { text-decoration: underline; text-underline-offset:
 .verdict-description > p + p { margin-top: 9px; }
 .verdict .note { font-size: 11px; }
 .lower { gap: 28px; margin-top: 32px; }
+/* An ensemble winner lists its members by weight, in the same bars as feature importance. */
+.mix { margin: -8px 0 30px; }
+.mix ul { list-style: none; margin: 10px 0 0; padding: 0; max-width: 760px; }
+.mix li { grid-template-columns: minmax(0, 300px) 1fr 44px; }
+.mix .note { max-width: 80ch; font-size: 11px; }
+.check { display: flex; gap: 9px; align-items: flex-start; margin-top: 14px; cursor: pointer; }
+.check input { margin-top: 3px; }
+.check small { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
 .lower .dim, .out small { font-size: 12px; }
 .foot { margin-top: 30px; font-size: 10px; }
 /* Assistant controls are quiet; suggested questions lead into a real conversation. */

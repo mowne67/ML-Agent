@@ -19,12 +19,7 @@ import pandas as pd
 from pandas.api.types import is_bool_dtype, is_numeric_dtype
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import (
-    HistGradientBoostingClassifier,
-    HistGradientBoostingRegressor,
-    RandomForestClassifier,
-    RandomForestRegressor,
-)
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import get_scorer
@@ -323,6 +318,14 @@ def build(plan: ExperimentPlan, prof: dict, seed: int = 0) -> Pipeline:
     """A reproducible sklearn pipeline. Preprocessing lives inside it on purpose:
     that is what makes it fit per CV fold, so fit-before-split leakage is structurally
     impossible rather than something the gate has to catch."""
+    if plan.members:
+        # Each member keeps its own preprocessing. Classifiers average class
+        # probabilities, regressors average predictions.
+        from sklearn.ensemble import VotingClassifier, VotingRegressor
+        parts = [(f"m{i}", build(m.plan, prof, seed)) for i, m in enumerate(plan.members, 1)]
+        weights = [m.weight for m in plan.members]
+        return Pipeline([("model", VotingClassifier(parts, voting="soft", weights=weights)
+                          if prof["task"] == "classification" else VotingRegressor(parts, weights=weights))])
     drop = set(plan.drop_columns)
     numeric = [c for c, i in prof["columns"].items() if i["dtype"] == "numeric" and c not in drop]
     categorical = [c for c, i in prof["columns"].items() if i["dtype"] == "categorical" and c not in drop]
@@ -374,7 +377,8 @@ def _estimator(plan: ExperimentPlan, task: str, seed: int):
         cls = HistGradientBoostingClassifier if classify else HistGradientBoostingRegressor
         return cls(random_state=seed, **_ints(hp, "max_depth", "max_iter", "min_samples_leaf"))
     if plan.model == "rf":
-        cls = RandomForestClassifier if classify else RandomForestRegressor
+        from .models import OrderedForestClassifier, OrderedForestRegressor
+        cls = OrderedForestClassifier if classify else OrderedForestRegressor
         return cls(random_state=seed, n_jobs=-1, **_ints(hp, "n_estimators", "max_depth", "min_samples_leaf"))
     if plan.model == "logreg":
         return LogisticRegression(random_state=seed, **_ints(hp, "max_iter"))
@@ -479,8 +483,9 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
 
     try:
         width = len(fold_model[:-1].get_feature_names_out())
-    except AttributeError:
-        # Third-party transformers need not implement feature naming.
+    except (AttributeError, TypeError):
+        # Third-party transformers need not implement feature naming, and an
+        # ensemble has no shared preprocessing to name.
         width = getattr(fold_model[-1], "n_features_in_", None)
     return {
         **diagnostics,

@@ -18,8 +18,16 @@ function experimentProgress(run) {
     }).join('')}</details>`;
 }
 
+const xpSettings = plan => plan.members ? plan.members.map(m=>Math.round(100*m.weight)+'% '+xpModel(m.plan.model)).join(' + ')
+  : Object.entries(plan.hyperparams).map(([k,v])=>k+'='+v).join(', ') || 'Defaults';
+
 function xpEditor(run,d) {
   const item = d.queue.candidates[d.index], p = item.plan;
+  if (p.members) return `<section class="xp-editor">
+    <header><h2>${d.index ? 'Candidate #'+(d.index+1) : 'Baseline'} </h2>
+    <div class="actions">${xpButton('python','Edit in Python')}${xpButton('pin','Pin as baseline',!d.index)}${xpButton('remove','Remove',d.queue.candidates.length===1)}</div></header>
+    <p class="dim">${item.source ? 'Branched from '+esc(item.source) : 'Manual configuration'}</p>
+    <p>An ensemble runs as it was measured: ${esc(xpSettings(p))}. To change one of its models, queue that model from Candidate history and edit it there.</p></section>`;
   const models = Object.keys(experimentBounds).filter(k=> (k !== 'logreg' || run.profile.task === 'classification') &&
     (!run.profile.structured_split || !['stacking','blending'].includes(k)));
   const balancing = ['stacking','blending'].includes(p.model)?['none']:p.model==='knn'?
@@ -98,7 +106,7 @@ function renderExperiments(run) {
       <div class="xp-layout"><section class="xp-list"><header><h2>Queue · ${q.candidates.length}</h2>${xpButton('add','+ New')}</header>
         ${q.candidates.map(({plan,tags},i)=>`<button type="button" class="xp-entry" data-action="xp-edit" data-index="${i}" aria-pressed="${i===d.index}">
           <small>${i ? 'Candidate #'+(i+1) : 'Pinned baseline'}</small><b>${esc(xpModel(plan.model))}</b>
-          <small>${esc(Object.entries(plan.hyperparams).map(([k,v])=>k+'='+v).join(', ') || 'Defaults')}${tags ? ' · '+esc(tags):''}</small></button>`).join('')}
+          <small>${esc(xpSettings(plan))}${tags ? ' · '+esc(tags):''}</small></button>`).join('')}
         <div class="actions">${xpButton('up','Move up',d.index<2)}${xpButton('down','Move down',!d.index || d.index===q.candidates.length-1)}</div>
       </section>${xpEditor(run,d)}</div>
       <h2>Run settings</h2><div class="xp-fields">
@@ -177,7 +185,7 @@ function bindExperiments() {
       const row=projectRuns().find(r=>r.dir===dir && r.winner && r.status==='completed');
       if (!row) throw Error('The pipeline reference is unavailable in this project.');
       experimentBounds ??= await api.experimentOptions();
-      if (typeof plan.model!=='string' || !Object.hasOwn(experimentBounds,plan.model) ||
+      if (typeof plan.model!=='string' || !(Object.hasOwn(experimentBounds,plan.model) || Array.isArray(plan.members)) ||
           !plan.hyperparams || typeof plan.hyperparams!=='object' || Array.isArray(plan.hyperparams) ||
           !Object.values(plan.hyperparams).every(Number.isFinite) ||
           !Array.isArray(plan.drop_columns) || !plan.drop_columns.every(c=>typeof c==='string')) throw Error('Check the JSON model, hyperparameters and exclusions.');
@@ -295,7 +303,7 @@ function bindExperiments() {
     }
     persist(d);
     const label = main.querySelector('.xp-entry[aria-pressed=true] small:last-child');
-    label.textContent = (Object.entries(p.hyperparams).map(([k,val])=>k+'='+val).join(', ') || 'Defaults') + (item.tags?' · '+item.tags:'');
+    label.textContent = xpSettings(p) + (item.tags?' · '+item.tags:'');
   });
   main.addEventListener('submit', async e => {
     if (e.target.id!=='xp-form') return;

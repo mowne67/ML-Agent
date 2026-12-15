@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
 Model = Literal["hist_gbdt", "logreg", "ridge", "rf", "linear_svc", "xgboost", "lightgbm", "catboost",
                 "extra_trees", "knn", "voting", "stacking", "blending"]
@@ -49,10 +49,19 @@ for family in ("extra_trees", "voting", "stacking", "blending"):
     HYPERPARAM_BOUNDS[family] = HYPERPARAM_BOUNDS["rf"].copy()
 
 
+class Member(BaseModel):
+    """One pipeline of an ensemble and its share of the average."""
+
+    plan: ExperimentPlan
+    weight: float = Field(gt=0, le=1)
+
+
 class ExperimentPlan(BaseModel):
     """One experiment. Everything the worker needs; nothing it can execute."""
 
-    model: Model
+    # The search planners cannot name an ensemble: their wire format has no members.
+    # The controller builds one from candidates it has already measured.
+    model: Model | Literal["ensemble"]
     hyperparams: dict[str, float] = Field(default_factory=dict)
     impute_numeric: Literal["median", "mean"] = "median"
     encode_categorical: Literal["onehot", "ordinal"] = "onehot"
@@ -60,6 +69,15 @@ class ExperimentPlan(BaseModel):
     drop_columns: list[str] = Field(default_factory=list)
     balance: Literal["none", "weighted", "oversample", "undersample"] = "none"
     rationale: str = ""
+    members: list[Member] = Field(default_factory=list, max_length=10)
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler):
+        # Absent on every other plan, so their saved form, hash and replay fingerprint stay as they were.
+        data = handler(self)
+        if not self.members:
+            data.pop("members", None)
+        return data
 
     def hash(self) -> str:
         """Stable identity, used as the last deterministic tie-breaker."""
@@ -68,6 +86,8 @@ class ExperimentPlan(BaseModel):
         return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
 
     def label(self) -> str:
+        if self.members:
+            return "ensemble(" + " + ".join(f"{m.weight:.2g} {m.plan.model}" for m in self.members) + ")"
         hp = ",".join(f"{k}={v:g}" for k, v in sorted(self.hyperparams.items()))
         label = f"{self.model}({hp})" if hp else self.model
         return label if self.balance == "none" else f"{label} · {self.balance}"
@@ -91,6 +111,9 @@ class FakePlanner:
     """
 
     name = "fake"
+    # Every plan is a different family, so one that loses says nothing about the
+    # next. The time and experiment limits end this search, not patience.
+    patient = False
 
     def __init__(self) -> None:
         self._i = 0

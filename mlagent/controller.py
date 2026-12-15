@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import policy, tools, reproduce, features
+from . import ensemble, policy, tools, reproduce, features
 from .persistence import dataset_id, environment, run_lease, write_json
 from .experiments import ManualPlanner
 from .search import OptunaPlanner, Pruned
@@ -29,9 +29,9 @@ class RunConfig:
     target: str
     metric: str | None = None          # None resolves from the task at profile time
     budget_s: float = 300.0
-    max_experiments: int = 8
+    max_experiments: int = 14          # the baseline and the whole offline sequence
     max_tokens: int = 200_000    # planner token cap; only the LLM planner spends these
-    patience: int = 3                  # consecutive non-improvements before stopping
+    patience: int = 3                  # consecutive non-improvements before an LLM planner stops
     folds: int = 5
     seed: int = 0
     holdout: float = 0.2               # fraction set aside before profiling; 0 disables
@@ -41,6 +41,7 @@ class RunConfig:
     data: str | None = None            # where the rows came from; recorded, never read
     parent_run: str | None = None
     features: dict | None = None
+    ensemble: bool = True              # average the leaders when cross-fitted weights beat the best one
 
 
 @dataclass
@@ -152,7 +153,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     uses_tokens = hasattr(planner, "tokens")
     budget = Budget(cfg.budget_s, cfg.max_experiments, cfg.max_tokens if uses_tokens else 0)
     budget.started -= saved.get("elapsed_s", 0)
-    budget.experiments = sum(e["status"] != "rejected" for e in saved.get("experiments", []))
+    budget.experiments = sum(e["status"] != "rejected" and e["stage"] != "ensemble"
+                             for e in saved.get("experiments", []))
     if uses_tokens:
         planner.tokens = saved.get("planner_tokens", 0)
         planner.calls = saved.get("planner_calls", [])
@@ -171,6 +173,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     since_improvement = checkpoint.get("since_improvement", 0)
     rejections_in_a_row = checkpoint.get("rejections_in_a_row", 0)
     fingerprints: dict[str, int] = checkpoint.get("fingerprints", {})
+    combined = saved.get("ensemble")   # what the ensemble step found, once it has run
     if hasattr(planner, "_i"):
         planner._i = sum(e["stage"] == "iterate" for e in experiments)
 
@@ -189,6 +192,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                 "since_improvement": since_improvement, "rejections_in_a_row": rejections_in_a_row,
                 "fingerprints": fingerprints},
         }
+        if combined:
+            record["ensemble"] = combined
         if manual:
             record["queue"] = recipe["planner"]["queue"]
             record["selection"] = planner.summary([e for e in experiments if e["status"] == "ok"]) if board else ""
@@ -224,6 +229,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
         pipe = tools.build(plan, prof, seed=cfg.seed)
         if component is None:
             return pipe, None
+        if plan.members:
+            raise ValueError("A component builds on one pipeline, not an ensemble.")
         from .developer import attach, load_component
         module, version = load_component(component.name, component.source)
         if not attach(pipe, module):
@@ -347,7 +354,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
             if reason:
                 stop_reason = reason
                 break
-            if not sweep and since_improvement >= cfg.patience:
+            if getattr(planner, "patient", True) and since_improvement >= cfg.patience:
                 stop_reason = "no_improvement"
                 break
 
@@ -393,6 +400,28 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     if manual:
         (out_dir / ".stop").unlink(missing_ok=True)
         (out_dir / ".pause").unlink(missing_ok=True)
+
+    # 3b. Average the leaders. The planner has no say here: saved validation
+    # predictions decide whether an ensemble is worth measuring at all.
+    if (cfg.ensemble and not manual and not combined and stop_reason != "stopped_by_user"
+            and saved.get("status") != "finalizing"):
+        try:
+            emit({"event": "status", "text": "Checking whether an ensemble of the leaders scores better"})
+            plan, combined = ensemble.propose(experiments, out_dir, metric, prof, cfg.seed)
+            needed = plan and cfg.folds * sum(e["fit_time_s"] for e in experiments
+                                              if e["id"] in {m["id"] for m in combined["members"]})
+            if plan and needed > budget.budget_s - budget.elapsed:
+                # ponytail: the members are refitted to measure it. Their saved predictions
+                # could answer for free if this pass ever costs more than it is worth.
+                combined |= {"status": "skipped", "reason": f"Measuring it needs about {needed:.0f} s "
+                                                             "and the time limit leaves less than that."}
+            elif plan:
+                record = attempt(plan, "ensemble")
+                record["members"] = combined["members"]
+                record_and_emit(record)
+        except KeyboardInterrupt:
+            stop_reason = "stopped_by_user"
+            combined = {"status": "skipped", "reason": "Stopped before an ensemble was measured."}
 
     # 4. Stop and package
     emit({"event": "status", "text": "Refitting the winner" if replay else "Refitting the winner and scoring the holdout"})
@@ -531,6 +560,23 @@ def _between(interval) -> str:
     return f", 95% bootstrap interval {interval[0]:.4g} to {interval[1]:.4g}" if interval else ""
 
 
+def _ensemble_note(run_record: dict) -> list[str]:
+    """What the ensemble step found, whether or not it changed the winner."""
+    note = run_record.get("ensemble")
+    if not note:
+        return []
+    if note["status"] == "skipped":
+        return [f"No ensemble of the leaders was measured. {note['reason']}", ""]
+    mix = ", ".join(f"{m['weight']:.2g} × `{m['label']}`" for m in note["members"])
+    scores = (f"Weights learned on the other folds scored {note['cross_fitted']:.4f} on the folds they never saw, "
+              f"against {note['best_single']:.4f} for the best single model.")
+    if run_record["winner"]["stage"] == "ensemble":
+        return [f"The winner averages {len(note['members'])} measured candidates: {mix}. {scores}", ""]
+    if note["status"] == "measured":
+        return ["An ensemble of the leaders was measured and did not win.", ""]
+    return [f"An ensemble of the leaders was checked and not measured. {scores}", ""]
+
+
 def _holdout_note(run_record: dict) -> list[str]:
     h = run_record.get("holdout")
     if run_record.get("replay"):
@@ -569,6 +615,7 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
         run_record.get("selection") or _noise_note(leaderboard),
         f"Packaged predictor: {run_record['package_bytes']:,} bytes.",
         "",
+        *_ensemble_note(run_record),
         *([f"CV target: {run_record['queue']['score_target']} (checked after each batch).", ""]
           if run_record.get("queue", {}).get("score_target") is not None else []),
         *_holdout_note(run_record),
@@ -611,6 +658,9 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
                  if "replay" in run_record else "There is no untouched holdout set (--holdout 0)."),
               "- Bootstrap intervals resample rows of the validation predictions. They leave out the "
               "variation from refitting, and are too narrow for grouped or time-ordered rows.",
+              *(["- The ensemble's weights were chosen on the validation rows that also score it, so its "
+                 "leaderboard score leans optimistic. The cross-fitted score in the Winner section does not."]
+                if winner["stage"] == "ensemble" else []),
               "- Feature importance is permutation-based on a single 25% split and is unstable for correlated columns.",
               "- Leakage detection is a single-column screen; it cannot see leaks that require two columns together.",
               f"- Only {len(leaderboard)} candidate(s) produced a valid score out of "

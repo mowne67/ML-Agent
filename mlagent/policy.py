@@ -12,10 +12,17 @@ from .planner import HYPERPARAM_BOUNDS, ExperimentPlan
 # choice. Ordinal encoding or dropping the column are both fine.
 MAX_ONEHOT_CARDINALITY = 1000
 
+# Classifiers that only return a label. `ridge` is RidgeClassifier on a classification task.
+NO_PROBABILITIES = ("linear_svc", "ridge")
+
 
 def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list[str]:
     """Return a list of rejection reasons. Empty list means the plan may run."""
+    if plan.model == "ensemble":
+        return _check_ensemble(plan, prof, allow)
     reasons: list[str] = []
+    if plan.members:
+        reasons.append("only an ensemble has members")
     cols: dict[str, dict] = prof["columns"]
     dropped = set(plan.drop_columns)
     allowed = set(allow)
@@ -72,6 +79,25 @@ def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list
                 f"(use ordinal, or drop them)"
             )
 
+    return reasons
+
+
+def _check_ensemble(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...]) -> list[str]:
+    """An ensemble is only as valid as its members, so each one passes the gate itself."""
+    reasons = []
+    if len(plan.members) < 2:
+        reasons.append("an ensemble needs at least two members")
+    if abs(sum(m.weight for m in plan.members) - 1) > 1e-6:
+        reasons.append("ensemble weights must sum to 1")
+    if plan.hyperparams or plan.balance != "none":
+        reasons.append("an ensemble takes its settings from its members")
+    for i, member in enumerate(plan.members, 1):
+        if member.plan.model == "ensemble":
+            reasons.append(f"member {i} is itself an ensemble")
+            continue
+        if prof["task"] == "classification" and member.plan.model in NO_PROBABILITIES:
+            reasons.append(f"member {i} ({member.plan.model}) has no class probabilities to average")
+        reasons += [f"member {i}: {reason}" for reason in check(member.plan, prof, allow)]
     return reasons
 
 

@@ -23,6 +23,13 @@ def reference(config, fingerprint, plan):
     return X, y, folds, tools.build(candidate, profile, cfg.seed)
 
 
+def single(plan):
+    """The one pipeline a component builds on: the plan itself, or the heaviest
+    member when the winner is an ensemble."""
+    members = plan.get("members")
+    return max(members, key=lambda m: m["weight"])["plan"] if members else plan
+
+
 def load_component(name, text):
     """Execute trusted local source once per version. Returns (module, sha256)."""
     import hashlib
@@ -86,7 +93,7 @@ def evaluate_component(record, source, version, dest):
         raise ValueError("The module changed. Reload and review the saved code first.")
     cfg = record["config"]
     winner = next(e for e in record["experiments"] if e["id"] == record["winner"]["id"])
-    X, y, splits, pipe = reference(cfg, record["dataset_id"], winner["plan"])
+    X, y, splits, pipe = reference(cfg, record["dataset_id"], single(winner["plan"]))
     module, _ = load_component(source, text)
     metric = getattr(module, "scorer", None)
     if not attach(pipe, module) and metric is None:

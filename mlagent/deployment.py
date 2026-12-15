@@ -78,14 +78,21 @@ def onnx_model(folder, card, dest):
                          "components. Use the FastAPI bundle for this version.")
     if runtime.schema.get("features"):
         raise ValueError("Export feature sets with FastAPI to preserve preprocessing.")
+    if runtime.schema.get("model") == "ensemble":
+        raise ValueError("ONNX export covers one pipeline. Use the FastAPI bundle for an ensemble.")
     used = [c for c in runtime.schema["columns"] if c["used"]]
     if not used or any(c["dtype"] != "numeric" for c in used):
         raise ValueError("ONNX export supports numeric pipelines only. Use the FastAPI bundle for this model.")
     # Only the fitted numeric transformer is needed. Avoid exporting the empty categorical branch.
     from sklearn.pipeline import Pipeline
     model = runtime.model
-    pipe = Pipeline([("pre", model.named_steps["pre"].named_transformers_["num"]),
-                     ("model", model.named_steps["model"])])
+    estimator = model.named_steps["model"]
+    if hasattr(estimator, "plain"):
+        # The converter looks estimators up by exact type.
+        import copy
+        estimator = copy.copy(estimator)
+        estimator.__class__ = estimator.plain
+    pipe = Pipeline([("pre", model.named_steps["pre"].named_transformers_["num"]), ("model", estimator)])
     sample = np.array([[c[k] for c in used] for k in ("min", "max")], dtype=np.float32)
     sample = np.vstack((sample, sample.mean(axis=0)))
     try:
