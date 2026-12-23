@@ -52,7 +52,7 @@ function workbench(id) {
     <div class="dev-bar dev-edit">
       <input aria-label="Filename" spellcheck="false">
       <button data-do="graph">Pipeline graph</button>
-      <button data-do="candidate" title="Copy only the JSON plan into Experiment Studio. Python overrides stay in this file.">Queue plan</button>
+      <button data-do="candidate" title="Copy only the JSON plan into the run’s Experiments tab. Python overrides stay in this file.">Queue plan</button>
       <button data-do="save" title="Save (⌘/Ctrl S)">Save</button>
       <button data-do="export">Export</button>
       <span class="dev-status" role="status"></span>
@@ -269,7 +269,7 @@ function workbench(id) {
     }
     if(action==='template') {
       const estimator=value==='classification'?'ExtraTreesClassifier':'ExtraTreesRegressor';
-      next={name:unique('component','.py'),text:`# Save, then choose this file in Experiment Studio → Local Python experiments.
+      next={name:unique('component','.py'),text:`# Save, then choose this file in a run’s Experiments tab → Local Python experiments.
 # Keep any subset of these three objects. Training occurs inside each fold.
 from sklearn.ensemble import ${estimator}
 from sklearn.preprocessing import StandardScaler

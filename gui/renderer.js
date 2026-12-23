@@ -48,6 +48,8 @@ const STOPS = {
   consecutive_rejections: 'Stopped after the gate rejected three plans in a row.',
   stopped_by_user: 'You stopped this run. Everything measured before the stop was kept.',
 };
+// Ordinary endings. Any other reason is worth reading before the score is trusted.
+const ROUTINE_STOPS = new Set([undefined, null, 'goal_reached', 'queue_complete', 'max_experiments', 'budget', 'token_budget', 'no_improvement', 'planner_exhausted']);
 
 function newForm() {
   return {
@@ -77,6 +79,16 @@ const lowerIsBetter = (m) => m.startsWith('neg_');
 const show = (raw, m) => (lowerIsBetter(m) ? -raw : raw);   // sklearn negates error metrics
 // A 95% bootstrap interval over validation rows, in the scorer's own sign.
 const span = (pair, m) => (pair ? pair.map((v) => show(v, m)).sort((a, b) => a - b).map(fmt).join(' – ') : '');
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+// Only the digits an error of this size supports: 0.7695 give or take 0.05 reads 0.77.
+const rounded = (v, err, extra = 0) => (err > 0 ? v.toFixed(Math.min(10, Math.max(0, Math.ceil(-Math.log10(err))) + extra)) : fmt(v));
+// One number stands for a run everywhere: the held-out score when there is one, otherwise cross-validation.
+function headline({ holdout: h, winner }) {
+  const score = h ? h.score : winner.score;
+  // A perfect holdout has no spread to measure. By the rule of three it is still only sure to about 3 in its rows.
+  const err = h?.interval ? (h.interval[1] - h.interval[0]) / 2 || 3 / h.rows : winner.score_std;
+  return { score, err, text: rounded(score, err), kind: h ? 'Holdout' : 'CV' };
+}
 const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(4));
 
 // 'kind:model:effort'. OpenCode model ids can hold colons themselves (ollama/qwen3:27b).
@@ -88,7 +100,7 @@ function plannerParts(p) {
 
 function plannerName(p) {
   const { kind, model } = plannerParts(p);
-  if (kind === 'manual') return 'Experiment Studio';
+  if (kind === 'manual') return 'an experiment queue';
   if (kind === 'optuna') return 'Optuna TPE';
   if (kind === 'fake') return 'the offline sequence';
   if (kind === 'claude') return model ? `Claude Code (${model})` : 'Claude Code';
@@ -142,7 +154,7 @@ function niceTicks(lo, hi) {
 function planDiff(lead, plan) {
   const out = [];
   if (lead.model !== plan.model) {
-    out.push(`Uses ${plan.model} where the leader uses ${lead.model}`);
+    out.push(`Uses ${modelName(plan.model)} where the leader uses ${modelName(lead.model)}`);
   } else {
     const keys = new Set([...Object.keys(lead.hyperparams), ...Object.keys(plan.hyperparams)]);
     for (const k of [...keys].sort()) {
@@ -256,7 +268,7 @@ function renderData(f) {
     <div class="data-intake" data-drop>
       <canvas aria-hidden="true"></canvas>
       <span class="upload-symbol">${icon('upload')}</span>
-      <h3>Drop your dataset here</h3><p>CSV or Parquet files</p>
+      <h3>Drop your dataset here</h3><p>CSV, Parquet or Excel (.xlsx)</p>
       <button class="btn primary" data-action="pick">Browse files</button>
     </div>
     <details class="dataset-search" ${f.kaggle.query || f.kaggle.results || f.kaggle.tables || f.busy === 'kaggle' ? 'open' : ''}><summary><b aria-hidden="true">k</b> Search Kaggle datasets</summary>${renderKaggle(f)}</details>
@@ -341,7 +353,7 @@ function renderNew() {
     const { profile: p, dev_rows: dev, holdout_rows: hold } = f.review;
     const flagged = p.excluded;
     const metrics = [...new Set([p.metric, f.metric, ...(p.task==='classification'?
-      ['accuracy','balanced_accuracy','f1_macro','f1_weighted']:['neg_root_mean_squared_error','neg_mean_absolute_error','r2'])].filter(Boolean))];
+      [...(p.classes?.length===2?['average_precision']:[]),'neg_log_loss','accuracy','balanced_accuracy','f1_macro','f1_weighted']:['neg_root_mean_squared_error','neg_mean_absolute_error','r2'])].filter(Boolean))];
     html += `<section class="step">
       <div class="section-heading"><h2>Predict ${esc(f.target)}</h2>
         <button class="link" data-action="setup-step" data-step="1">Edit prediction</button></div>
@@ -386,6 +398,9 @@ function renderNew() {
 
 // ------------------------------------------------------------------ run
 
+const rowOf = (run) => state.runs.find((r) => r.dir === run.dir);
+const editable = (run) => run.hasRecipe && run.config?.data;
+
 function runActions(run, interrupted, scheduledActive) {
   if (run.running) {
     const canPause = run.planner === 'manual' && run.profile && !run.finalizing &&
@@ -395,48 +410,63 @@ function runActions(run, interrupted, scheduledActive) {
       <button class="btn" data-action="stop" ${run.stopping || (run.planner === 'manual' && run.finalizing) ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>
     </div>`;
   }
-  const move = projects.length > 1 && run !== state.live ? '<button class="btn" data-action="move-run">Move run</button>' : '';
-  const fork = run.hasRecipe && run.planner !== 'manual' ? '<button class="btn" data-action="fork">Fork run</button>' : '';
-  if (!run.dir || run.winnerId == null) {
-    return `<div class="actions">${move}${fork}
-      ${interrupted && !scheduledActive ? '<button class="btn primary" data-action="resume">Resume run</button>' : ''}
-    </div>`;
-  }
-  const editable = run.hasRecipe && run.config?.data;
+  const row = rowOf(run);
+  if (!row) return '';
+  const idle = run !== state.live;   // a run that just failed is still held as the live one
+  const won = run.winnerId != null;
+  const item = (action, label) => `<button class="btn" data-action="${action}">${label}</button>`;
   return `<div class="actions run-tools">
-    <button class="btn primary" data-action="evaluation">${icon('bars')} Evaluation Studio</button>
-    ${editable ? `<button class="btn" data-action="experiments">${icon('branch')} Experiment Studio</button>
-      <button class="btn" data-action="code-run">${icon('code')} Open in Python</button>` : ''}
-    <button class="btn" data-action="prod-run">${icon('cube')} Register model</button>
+    ${won ? '<button class="btn primary" data-action="prod-run">Register model</button>'
+      : interrupted && !scheduledActive ? '<button class="btn primary" data-action="resume">Resume run</button>' : ''}
     <button class="btn" popovertarget="run-menu">More actions ${icon('down')}</button>
     <div id="run-menu" popover>
-      ${editable ? '<button class="btn" data-action="lab-run">Plan next experiments</button>' : ''}
-      ${fork}
-      ${run.hasRecipe ? '<button class="btn" data-action="reproduce">Reproduce</button>' : ''}
-      <button class="btn" data-action="second-opinion">Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it</button>
-      <button class="btn" data-action="report">Open report</button>
-      <button class="btn" data-action="reveal">Show files</button>
-      ${move}
-      ${run.config?.data ? `<label>Schedule<select id="schedule" aria-label="Re-run on a schedule">
+      ${item('rename-run', 'Rename')}
+      ${item('star-run', row.star ? 'Remove star' : 'Star')}
+      ${won && editable(run) ? item('lab-run', 'Plan next experiments') : ''}
+      ${run.hasRecipe && run.planner !== 'manual' ? item('fork', 'Fork run') : ''}
+      ${won ? `${run.hasRecipe ? item('reproduce', 'Reproduce') : ''}
+        ${item('second-opinion', `Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it`)}
+        ${item('report', 'Open report')}` : ''}
+      ${item('reveal', 'Show files')}
+      ${idle && projects.length > 1 ? item('move-run', 'Move run') : ''}
+      ${idle ? item('trash-run', 'Move to Trash') : ''}
+      ${won && run.config?.data ? `<label>Schedule<select id="schedule" aria-label="Re-run on a schedule">
         ${studioOptions([['', 'Do not re-run'], ['daily', 'Re-run daily'], ['weekly', 'Re-run weekly']], schedules[projectKey(run)]?.every ?? '')}
       </select></label>` : ''}
     </div>
   </div>`;
 }
 
+// A finished run is one page with tabs. `run.page` names the open one; each tab keeps its own state.
+function runTabs(run, page) {
+  const d = page === 'evaluation' ? run.evaluation : null;
+  const tab = (action, label, open) => `<button data-action="${action}" aria-pressed="${!!open}">${label}</button>`;
+  return `<nav class="studio-sections" aria-label="Run">
+    ${tab('run-results', 'Results', !page)}
+    ${tab('evaluation', 'Diagnose', d && !d.play)}
+    ${tab('ev-play', 'Try it', d?.play)}
+    ${editable(run) ? `${tab('experiments', 'Experiments', page === 'studio')}
+      <button data-action="code-run" title="Open this pipeline as Python">Code ↗</button>` : ''}
+    ${d?.busy ? '<span class="busy" role="status">Working…</span>' : ''}</nav>`;
+}
+
 function renderRun(run) {
-  if (run.studio) return renderExperiments(run);
-  if (run.evaluation) return renderEvaluation(run);
   const prof = run.profile;
+  const won = !run.running && !!run.dir && run.winnerId != null;
+  const page = won ? run.page || '' : '';
+  const row = rowOf(run);
   const schedule = schedules[projectKey(run)];
   const scheduledActive = schedule?.last?.running && schedule.last.dir === run.dir;
   const interrupted = ['searching', 'finalizing'].includes(run.savedStatus);
+  const condition = run.running ? 'Running' : run.paused ? 'Paused' : interrupted ? 'Interrupted' : won ? '' : 'Stopped';
+  const target = `Predicting <code>${esc(run.target)}</code>`;
+  const facts = [row?.name ? target : '', esc(tableName(run)), prof ? `${plural(prof.n_rows, 'row')} searched` : '',
+    run.validation?.holdout_rows ? `${run.validation.holdout_rows.toLocaleString()} held out` : '',
+    run.running && prof ? `planned by ${esc(plannerName(run.planner))}` : ''].filter(Boolean).join(' · ');
   const head = `<header class="head">
     <div>
-      <p class="run-dataset">${icon('table')}${esc(tableName(run))}<span class="run-state ${run.running ? 'active' : ''}">${run.running ? 'Running' : run.paused ? 'Paused' : interrupted ? 'Interrupted' : run.winnerId != null ? 'Completed' : 'Stopped'}</span></p>
-      <h1>Predicting <code>${esc(run.target)}</code></h1>
-      ${prof ? `<p class="dim">${plural(prof.n_rows, 'row')} in the search, ${run.validation.holdout_rows.toLocaleString()} held out.
-        ${esc(run.validation.cv)}, ${run.validation.folds} folds, scored by ${esc(metricName(run.metric))}. Planned by ${esc(plannerName(run.planner))}.</p>` : ''}
+      <h1>${row?.star ? STAR : ''}${row?.name ? esc(row.name) : target}</h1>
+      <p class="run-dataset">${icon('table')}<span>${facts}</span>${condition ? `<span class="run-state ${run.running ? 'active' : ''}">${condition}</span>` : ''}</p>
     </div>
     ${runActions(run, interrupted, scheduledActive)}
   </header>`;
@@ -444,35 +474,44 @@ function renderRun(run) {
   if (!prof) {
     return `<div class="page">${head}<p class="status busy">${esc(run.status)}</p>${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}</div>`;
   }
+  const error = run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : '';
+  const open = page === 'studio' ? renderExperiments(run) : page === 'evaluation' ? renderEvaluation(run) : '';
+  if (open) return `<div class="page">${head}${runTabs(run, page)}${error}${open}</div>`;
 
-  const L = run.limits;
-  const B = run.budget;
-  const meter = (label, val, max, text, key) => `<div class="meter"><span>${label} <b ${key ? `data-meter="${key}"` : ''}>${text}</b></span>
-      <i><b style="width:${Math.min(100, (100 * val) / max).toFixed(1)}%"></b></i></div>`;
-  const meters = `<div class="meters">
-    ${meter('Time', B.elapsed_s, L.budget_s, `${Math.round(B.elapsed_s)} of ${L.budget_s} s`, 'time')}
-    ${meter('Experiments', B.experiments, L.max_experiments, `${B.experiments} of ${L.max_experiments}`)}
-    ${L.max_tokens ? meter('Planner tokens', B.tokens, L.max_tokens, `${B.tokens.toLocaleString()} of ${L.max_tokens.toLocaleString()}`) : ''}
-  </div>`;
-  const status = run.running
-    ? `<p class="status busy">${esc(run.status || 'Working')}</p>`
-    : `<p class="status">${esc(stopSentence(run.stopReason))}</p>`;
-
-  return `<div class="page">${head}${meters}${status}
-    ${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}
+  return `<div class="page">${head}${won ? runTabs(run, page) : renderProgress(run)}${error}
     ${schedule ? `<p class="note">Next scheduled run ${esc(when(schedule.next))}.
       ${esc(schedule.last?.text || '')}
       ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>` : ''}
-    ${!run.running && run.winnerId != null ? renderVerdict(run) + renderMix(run) : ''}
+    ${won ? renderVerdict(run) : ''}
     ${run.paused ? '<p class="note">Queue paused. Resume to continue from the last completed batch.</p>' : ''}
     ${run.queue ? experimentProgress(run) : ''}
-    ${featureSummary(run)}
     ${renderLedger(run)}
+    ${won ? renderMix(run) : ''}
+    ${featureSummary(run)}
     ${renderParent(run)}
     <div class="lower">${renderKeptOut(prof)}${run.running ? '' : renderImportances(run)}</div>
     <p class="foot">Deployment is a human decision. Review the model before using it in production.</p>
   </div>`;
 }
+
+// The budget matters while a run is going, or when it ended without a model.
+function renderProgress(run) {
+  const L = run.limits;
+  const B = run.budget;
+  const meter = (label, val, max, text, key) => `<div class="meter"><span>${label} <b ${key ? `data-meter="${key}"` : ''}>${text}</b></span>
+      <i><b style="width:${Math.min(100, (100 * val) / max).toFixed(1)}%"></b></i></div>`;
+  return `<div class="meters">
+    ${meter('Time', B.elapsed_s, L.budget_s, `${Math.round(B.elapsed_s)} of ${L.budget_s} s`, 'time')}
+    ${meter('Experiments', B.experiments, L.max_experiments, `${B.experiments} of ${L.max_experiments}`)}
+    ${L.max_tokens ? meter('Planner tokens', B.tokens, L.max_tokens, `${B.tokens.toLocaleString()} of ${L.max_tokens.toLocaleString()}`) : ''}
+  </div>
+  <p class="status ${run.running ? 'busy' : ''}">${esc(run.running ? run.status || 'Working' : stopSentence(run.stopReason))}</p>`;
+}
+
+const SORTS = {
+  score: ['Score', (e) => -e.score], speed: ['Speed', (e) => e.predict_ms_per_1k_rows ?? Infinity],
+  size: ['Size', (e) => e.fold_bytes ?? Infinity], id: ['Run order', (e) => e.id],
+};
 
 function renderLedger(run) {
   const ok = run.experiments.filter((e) => e.status === 'ok');
@@ -492,43 +531,63 @@ function renderLedger(run) {
   const grid = x ? ticks.values.map((v) => `<span class="grid" style="left:${x(v).toFixed(2)}%"></span>`).join('') : '';
   const band = x && lead ? `<span class="band" style="left:${x(lead.score - lead.score_std).toFixed(2)}%;width:${(x(lead.score + lead.score_std) - x(lead.score - lead.score_std)).toFixed(2)}%"></span>` : '';
 
-  const rows = run.experiments.map((e) => {
+  const sort = run.sort ?? (run.running ? 'id' : 'score');
+  const by = SORTS[sort][1];
+  const ranked = [...ok].sort((a, b) => (by(a) < by(b) ? -1 : by(a) > by(b) ? 1 : (b === lead) - (a === lead)));
+  const list = sort === 'id' ? run.experiments : [...ranked, ...run.experiments.filter((e) => e.status !== 'ok')];
+  const near = (e) => lead.score - e.score <= lead.score_std;
+  const ties = ok.filter(near).length > 1;
+  const long = !run.running && list.length > 10;
+  const shown = long && !run.all ? list.slice(0, 8) : list;
+  const hidden = list.slice(8);
+  const skipped = hidden.filter((e) => e.status !== 'ok').length;
+
+  let group = '';
+  const rows = shown.map((e, i) => {
     const isLead = lead && e.id === lead.id;
-    const tag = e.stage === 'baseline' ? '<span class="tag">baseline</span>' : e.stage === 'ensemble' ? '<span class="tag">ensemble</span>' : '';
-    let what;
-    let track = `<div class="track">${grid}${band}</div>`;
-    let score;
-    if (e.status === 'ok') {
-      what = `<code>${esc(e.label)}</code>${tag}${isLead ? `<span class="tag win">${run.winnerId == null ? 'leading' : 'winner'}</span>` : ''}
-        <p>${esc(e.plan.rationale)}</p>`;
-      const l = x(e.score - e.score_std);
-      const r = x(e.score + e.score_std);
-      track = `<div class="track">${grid}${band}<i class="w" style="left:${l.toFixed(2)}%;width:${(r - l).toFixed(2)}%;--c:50%"></i></div>`;
-      score = `<div class="score">${fmt(show(e.score, m))}<small>±${fmt(e.score_std)}</small>${e.interval
-        ? `<small title="95% bootstrap interval over the validation rows">${span(e.interval, m)}</small>` : ''}</div>`;
-    } else if (e.status === 'pruned') {
-      what = `<code>${esc(e.label)}</code><span class="tag gate">pruned</span><p>${esc(e.error)}</p>`;
-      score = '<div class="score dim">partial</div>';
-    } else if (e.status === 'rejected') {
-      what = `<code>${esc(e.label)}</code><span class="tag gate">rejected by the gate</span>
-        <p class="why">${esc(e.rejection_reasons[0])}</p>`;
-      score = '<div class="score dim">not run</div>';
-    } else {
-      what = `<code>${esc(e.label)}</code><span class="tag err">failed to fit</span><p class="why">${esc(e.error)}</p>`;
-      score = '<div class="score dim">failed</div>';
+    const name = candidateName(e);
+    const settings = e.component ? '' : xpSettings(e.plan);
+    const n = sort === 'id' ? e.id : i + 1;
+    const next = sort === 'id' ? '' : e.status !== 'ok' ? 'Not scored'
+      : sort !== 'score' ? '' : near(e) ? (ties ? 'Too close to call' : '') : 'Further behind';
+    const cut = next && next !== group ? `<li class="cut">${next}</li>` : '';
+    group = next;
+    const baseline = e.stage === 'baseline' ? '<span class="tag">baseline</span>' : '';
+    if (e.status !== 'ok') {
+      const [tag, why] = e.status === 'pruned' ? ['<span class="tag gate">pruned</span>', e.error]
+        : e.status === 'rejected' ? ['<span class="tag gate">rejected by the gate</span>', e.rejection_reasons[0]]
+          : ['<span class="tag err">failed to fit</span>', e.error];
+      return `${cut}<li><div class="row off"><span class="n">${sort === 'id' ? n : '–'}</span>
+        <span class="what"><b>${esc(name)}</b>${baseline}${tag}<small>${esc(settings)}</small><span class="why">${esc(why)}</span></span></div></li>`;
     }
-    const inner = `<span class="n">${e.id}</span><div class="what">${what}</div>${track}${score}`;
-    const canOpen = e.status === 'ok' && lead && !isLead;
-    const open = canOpen && state.expanded.has(e.id);
-    return `<li class="${isLead ? 'lead' : ''}">
-      ${canOpen ? `<button class="row" data-action="toggle" data-id="${e.id}" aria-expanded="${open}">${inner}</button>` : `<div class="row">${inner}</div>`}
-      ${open ? renderCompare(e, lead, m) : ''}</li>`;
+    const l = x(e.score - e.score_std);
+    const r = x(e.score + e.score_std);
+    const score = rounded(show(e.score, m), lead.score_std, 1);   // one precision for the whole column
+    const ms = e.predict_ms_per_1k_rows == null ? '—' : e.predict_ms_per_1k_rows < 10 ? e.predict_ms_per_1k_rows.toFixed(1) : Math.round(e.predict_ms_per_1k_rows).toLocaleString();
+    const bytes = e.fold_bytes ? size(e.fold_bytes) : '—';
+    const open = state.expanded.has(e.id);
+    const word = isLead ? (run.winnerId == null ? 'leading' : 'winner') : '';
+    const intro = `<p>${esc(e.plan.rationale)}</p>
+      <p class="dim">#${e.id} · ${fmt(show(e.score, m))} ±${fmt(e.score_std)} across ${run.validation.folds} folds${e.interval ? ` · 95% interval over validation rows ${span(e.interval, m)}` : ''}</p>`;
+    return `${cut}<li class="${isLead ? 'lead' : ''}">
+      <button class="row" data-action="toggle" data-id="${e.id}" aria-expanded="${open}"
+        aria-label="${esc([name, settings, word, `${metricName(m)} ${score}`, `${ms} ms per 1,000 rows`, bytes].filter(Boolean).join(', '))}">
+        <span class="n">${n}</span>
+        <span class="what"><b>${esc(name)}</b>${baseline}${word ? `<span class="tag win">${word}</span>` : ''}<small>${esc(settings)}</small></span>
+        <span class="track">${grid}${band}<i class="w" style="left:${l.toFixed(2)}%;width:${(r - l).toFixed(2)}%;--c:50%"></i></span>
+        <span class="score" title="${fmt(show(e.score, m))} ±${fmt(e.score_std)}">${score}</span>
+        <span class="cost">${ms}</span><span class="cost">${bytes}</span></button>
+      ${open ? isLead ? `<div class="detail">${intro}</div>` : renderCompare(e, lead, m, intro) : ''}</li>`;
   }).join('');
 
   const tickLabels = x ? ticks.values.map((v) => `<span style="left:${x(v).toFixed(2)}%">${show(v, m).toFixed(ticks.decimals)}</span>`).join('') : '';
-  return `<div class="ledger-title"><h2>Experiments <span>${run.experiments.length}</span></h2><span class="dim">${esc(metricName(m))}</span></div><div class="ledger-head"><span>Model & rationale</span><div class="ticks" aria-hidden="true">${tickLabels}</div><span class="ledger-score-label">Score</span></div>
+  return `<div class="ledger-title"><h2>${plural(run.experiments.length, 'experiment')}</h2>
+      ${ok.length > 1 ? `<div class="sort" role="group" aria-label="Sort experiments">${Object.entries(SORTS).map(([k, [label]]) =>
+        `<button data-action="sort-ledger" data-key="${k}" aria-pressed="${k === sort}">${label}</button>`).join('')}</div>` : ''}</div>
+    <div class="ledger-head"><span>Model</span><span class="ticks" aria-hidden="true">${tickLabels}</span><span>Score</span><span title="Milliseconds to predict 1,000 rows">ms / 1k</span><span title="One saved fold model">Size</span></div>
     <ol class="ledger">${rows || '<li class="note">The baseline is being measured.</li>'}</ol>
-    ${ok.length ? `<div class="key"><i></i>Within one fold deviation of the ${run.running ? 'leader' : 'winner'}. Better scores are to the right. Select a row to compare it fold by fold.</div>` : ''}`;
+    ${long ? `<button class="btn" data-action="show-all">${run.all ? 'Show fewer' : `Show ${hidden.length} more${skipped ? ` (${skipped} not scored)` : ''}`}</button>` : ''}
+    ${ok.length ? `<div class="key"><i></i>${esc(capital(metricName(m)))}, cross-validated. Better scores are to the right. Each bar spans one deviation either side of the mean across folds; the shaded area is the ${run.running ? 'leader' : 'winner'}’s. Select a row for its reasoning and a fold-by-fold comparison.</div>` : ''}`;
 }
 
 function renderParent(run) {
@@ -546,7 +605,7 @@ function renderParent(run) {
     ${comparable && run.holdout && parent.holdout ? '<p class="note">These runs reuse holdout rows. Selecting between their holdout scores biases the estimate.</p>' : ''}</section>`;
 }
 
-function renderCompare(e, lead, m) {
+function renderCompare(e, lead, m, intro = '') {
   const deltas = e.fold_scores.map((s, i) => s - lead.fold_scores[i]);   // raw: positive means better
   const max = Math.max(...deltas.map(Math.abs), 1e-12);
   const better = deltas.filter((d) => d > 0).length;
@@ -554,8 +613,8 @@ function renderCompare(e, lead, m) {
   const folds = deltas.map((d, i) => `<span class="dim">Fold ${i + 1}</span>
     <span class="fold-bar"><i class="${d >= 0 ? 'up' : 'down'}" style="width:${((50 * Math.abs(d)) / max).toFixed(1)}%"></i></span>
     <span>${d === 0 ? 'same' : `${fmt(Math.abs(d))} ${d > 0 ? 'better' : 'worse'}`}</span>`).join('');
-  return `<div class="detail">
-    <h4>Compared with #${lead.id} <code>${esc(lead.label)}</code> on the same folds</h4>
+  return `<div class="detail">${intro}
+    <h4>Compared with #${lead.id} ${esc(candidateText(lead))} on the same folds</h4>
     <ul>${planDiff(lead.plan, e.plan).map((d) => `<li>${esc(d)}</li>`).join('')}</ul>
     <div class="folds">${folds}</div>
     <p class="note">Better on ${better} of ${deltas.length} folds. On average ${fmt(Math.abs(mean))} ${mean >= 0 ? 'better' : 'worse'} in ${esc(metricName(m))}.</p>
@@ -571,37 +630,45 @@ function holdoutUses(run) {
   }).length;
 }
 
+const COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
+
+// The answer first, in words. Everything it rests on is one click away.
 function renderVerdict(run) {
   const ok = run.experiments.filter((e) => e.status === 'ok');
   const w = ok.find((e) => e.id === run.winnerId);
   const m = run.metric;
-  const tied = ok.filter((e) => e.id !== w.id && w.score - e.score <= w.score_std);
-  const tie = ok.length < 2 ? 'Only one candidate was scored.' : tied.length
-    ? `${tied.length === 1 ? 'One other candidate is' : `${tied.length} other candidates are`} within one fold deviation of it. Small differences may reflect variation between folds.`
-    : 'The runner-up is more than one fold deviation behind.';
-  const reuse = run.holdout ? holdoutUses(run) : 0;
-  const quote = run.holdout
-    ? `<div class="quote"><span class="big">${fmt(run.holdout.score)}</span>
-        <span>${esc(metricName(m))} on the ${plural(run.holdout.rows, 'row')} the search never saw. ${reuse > 1 ? '' : 'This is the final holdout score.'}
-        ${run.holdout.interval ? `95% bootstrap interval ${run.holdout.interval.map(fmt).join(' – ')}.` : ''}</span></div>`
-    : `<div class="quote"><span class="big">${fmt(show(w.score, m))}</span>
-        <span>Cross-validated ${esc(metricName(m))}. ${run.replay?'Offline replay · '+esc(run.replay.status)+'. The holdout was not scored.':'No rows were held out, so this run has no unbiased score.'}</span></div>`;
-
-  return `<section class="verdict" aria-label="Winning model">${quote}<div class="verdict-description">
-    <p>${w.stage === 'ensemble' && w.members ? `An ensemble of ${w.members.length} models` : `<code>${esc(w.label)}</code>`} won with a cross-validated ${esc(metricName(m))} of <b>${fmt(show(w.score, m))}</b>${w.interval ? ` (95% interval ${span(w.interval, m)})` : ''}.</p>
-    <p class="note">${esc(run.selection || tie)}</p>
-    ${ensembleNote(run, w)}
-    ${run.packageBytes ? `<p class="note">Packaged predictor · ${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb*1e6 ? ' · exceeds the size goal after refitting' : ''}</p>` : ''}
-    ${reuse > 1 ? `<p class="note">${reuse} runs share a holdout partition or matching split settings. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}</div></section>`;
+  const name = esc(capital(metricName(m)));
+  const h = run.holdout;
+  const answer = headline({ holdout: h, winner: { score: show(w.score, m), score_std: w.score_std } });
+  const ties = ok.filter((e) => e.id !== w.id && w.score - e.score <= w.score_std).length;
+  const tie = ok.length < 2 ? 'Only one candidate was scored.' : ties === 1 ? 'One other is too close to call.'
+    : ties ? `${COUNTS[ties] ?? ties} others are too close to call.` : 'No other came close.';
+  const reuse = h ? holdoutUses(run) : 0;
+  const scope = h ? `${name} on held-out rows.${!h.interval ? '' : h.interval[0] === h.interval[1] ? ' Too few rows to give a range.' : ` Likely between ${h.interval.map((v) => rounded(v, answer.err)).join(' and ')}.`}`
+    : `Cross-validated ${esc(metricName(m))}. ${run.replay ? `Offline replay · ${esc(run.replay.status)}. The holdout was not scored.` : 'No rows were held out, so this run has no unbiased score.'}`;
+  const proof = [
+    h && ['Held-out score', `${fmt(h.score)} on the ${plural(h.rows, 'row')} the search never saw.${h.interval ? ` 95% bootstrap interval ${h.interval.map(fmt).join(' – ')}.` : ''}`],
+    ['Cross-validation', `${fmt(show(w.score, m))} ±${fmt(w.score_std)} over ${run.validation.folds} folds (${esc(run.validation.cv)}).${w.interval ? ` 95% interval ${span(w.interval, m)}.` : ''}`],
+    ['Search', `${plural(run.budget.experiments, 'experiment')} in ${Math.round(run.budget.elapsed_s)} of ${run.limits.budget_s} s, planned by ${esc(plannerName(run.planner))}. ${esc(stopSentence(run.stopReason))}`],
+    ensembleNote(run, w) && ['Ensemble', ensembleNote(run, w)],
+    run.packageBytes && ['Packaged model', `${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb * 1e6 ? ', which exceeds the size goal after refitting' : ''}.`],
+  ].filter(Boolean);
+  return `<section class="verdict" aria-label="Winning model"><span class="big" title="${fmt(answer.score)}">${answer.text}</span>
+    <div><p><b>${w.stage === 'ensemble' && w.members ? `An ensemble of ${w.members.length} models` : esc(candidateName(w))} won.</b> ${esc(run.selection || tie)}</p>
+    <p class="dim">${scope}</p>
+    ${reuse > 1 ? `<p class="note">${reuse} runs share a holdout partition or matching split settings. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}
+    ${ROUTINE_STOPS.has(run.stopReason) ? '' : `<p class="note">${esc(stopSentence(run.stopReason))}</p>`}
+    <details ${run.how ? 'open' : ''}><summary data-action="how">How this was measured</summary>
+      <dl>${proof.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details></div></section>`;
 }
 
 // What the ensemble step found, whether or not it changed the winner.
 function ensembleNote(run, w) {
   const n = run.ensemble;
   if (!n || w.stage === 'ensemble') return '';
-  if (n.status === 'skipped') return `<p class="note">No ensemble of the leaders was measured. ${esc(n.reason)}</p>`;
-  if (n.status === 'measured') return '<p class="note">An ensemble of the leaders was measured and did not win.</p>';
-  return `<p class="note">An ensemble of the leaders was checked and not measured. Weights learned on the other folds scored ${fmt(n.cross_fitted)}, against ${fmt(n.best_single)} for the best single model.</p>`;
+  if (n.status === 'skipped') return `No ensemble of the leaders was measured. ${esc(n.reason)}`;
+  if (n.status === 'measured') return 'An ensemble of the leaders was measured and did not win.';
+  return `An ensemble of the leaders was checked and not measured. Weights learned on the other folds scored ${fmt(n.cross_fitted)}, against ${fmt(n.best_single)} for the best single model.`;
 }
 
 function renderMix(run) {
@@ -609,7 +676,7 @@ function renderMix(run) {
   if (w?.stage !== 'ensemble' || !w.members) return '';
   const n = run.ensemble;
   return `<section class="imp mix"><h2>What the winner averages</h2><ul>
-    ${w.members.map((m) => `<li><code title="${esc(m.label)}">#${m.id} ${esc(m.label)}</code><i style="width:${(100 * m.weight).toFixed(1)}%"></i><span>${+(100 * m.weight).toFixed(1)}%</span></li>`).join('')}
+    ${w.members.map((m) => `<li><code title="${esc(m.label)}">#${m.id} ${esc(candidateText(run.experiments.find((e) => e.id === m.id) ?? { component: true, label: m.label }))}</code><i style="width:${(100 * m.weight).toFixed(1)}%"></i><span>${+(100 * m.weight).toFixed(1)}%</span></li>`).join('')}
     </ul><p class="note">${run.profile.task === 'classification' ? 'Class probabilities' : 'Predictions'} are averaged with these weights.
     ${n?.cross_fitted != null ? `Weights learned on the other folds scored ${fmt(n.cross_fitted)} on the folds they never saw, against ${fmt(n.best_single)} for the best single model.` : ''}
     The weights were chosen on the validation rows that also score the ensemble, so its cross-validated score leans optimistic. The holdout score does not.</p></section>`;
@@ -640,9 +707,14 @@ function renderImportances(run) {
 // Runs from before the data file was recorded are told apart by the table's size instead.
 const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
 const PLANNER_SHORT = { optuna:'Optuna', manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
-const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge regression', linear_svc: 'Linear SVM' };
+const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
 const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0]] ?? label;
+const candidateName = (e) => (e.component ? e.label : modelName(e.plan.model));
+const candidateText = (e) => candidateName(e) + (e.component ? '' : ` · ${xpSettings(e.plan)}`);
+// The name you gave a run, or else what it found.
+const runName = (r) => r.name || (r.winner ? modelName(r.winner.model) : 'No model');
+const STAR = '<span class="star" role="img" aria-label="Starred">★</span> ';
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 // Short enough for the sidebar: the time for a run from today, the date for an older one.
 const whenShort = (ms) => (new Date(ms).toDateString() === new Date().toDateString()
@@ -670,7 +742,7 @@ function renderRuns() {
   const rows = projectRuns().filter((r) => r.dir !== state.live?.dir);
   if (projectLive()) rows.unshift(state.live);
   const query = $('run-search').value.trim().toLowerCase();
-  const matches = rows.filter(r => !query || [tableName(r), r.target, r.planner,
+  const matches = rows.filter(r => !query || [r.name, tableName(r), r.target, r.planner,
     PLANNER_SHORT[String(r.planner).split(':')[0]], modelName(r.winner?.model), r.status]
     .join(' ').toLowerCase().includes(query));
   const groups = new Map();
@@ -679,7 +751,7 @@ function renderRuns() {
   document.getElementById('run-count').textContent = matches.length;
 
   runList.innerHTML = [...groups.values()].map((runs) => {
-    const items = runs.map((r) => {
+    const items = [...runs].sort((a, b) => (b === state.live) - (a === state.live) || !!b.star - !!a.star).map((r) => {
       const planner = PLANNER_SHORT[String(r.planner ?? '').split(':')[0]] ?? '';
       if (r === state.live) {
         return `<li class="live"><button data-action="open-live" ${onScreen === r ? 'aria-current="true"' : ''}>
@@ -687,17 +759,17 @@ function renderRuns() {
           <span class="s">${esc(['Now', planner].filter(Boolean).join(' · '))}</span>
           <span class="v">${r.running ? r.limits ? `${r.budget.experiments} / ${r.limits.max_experiments}` : 'Starting…' : ''}</span></button></li>`;
       }
-      const score = r.winner ? `${fmt(r.holdout ? r.holdout.score : r.winner.score)}` : 'no model';
+      const score = r.winner ? headline(r) : null;
       const current = onScreen?.dir === r.dir && onScreen !== state.live;
       const scheduled = schedules[projectKey(r)]?.last;
-      let title = r.winner ? modelName(r.winner.model) : 'No model';
-      if (['searching', 'finalizing'].includes(r.status)) title = r.paused ? 'Paused queue' : 'Interrupted run';
-      if (scheduled?.running && scheduled.dir === r.dir) title = 'Scheduled run working';
+      let found = r.winner ? modelName(r.winner.model) : 'No model';
+      if (['searching', 'finalizing'].includes(r.status)) found = r.paused ? 'Paused queue' : 'Interrupted run';
+      if (scheduled?.running && scheduled.dir === r.dir) found = 'Scheduled run working';
       return `<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
-        title="${esc(`${when(r.mtime)}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score` : 'No candidate produced a score'}`)}">
-        <span class="t">${esc(title)}</span>
-        <span class="s">${esc([whenShort(r.mtime), planner].filter(Boolean).join(' · '))}</span>
-        <span class="v">${esc(r.winner ? score : '')}${r.winner ? `<small>${r.holdout ? 'Holdout' : 'CV'}</small>` : ''}</span></button></li>`;
+        title="${esc(`${when(r.mtime)}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score ${fmt(score.score)}` : 'No candidate produced a score'}`)}">
+        <span class="t">${r.star ? STAR : ''}${esc(r.name || found)}</span>
+        <span class="s">${esc([r.name && found, whenShort(r.mtime), planner].filter(Boolean).join(' · '))}</span>
+        <span class="v">${score ? `${score.text}<small>${score.kind}</small>` : ''}</span></button></li>`;
     });
     const p = runs[0];
     const s = schedules[projectKey(p)];
@@ -902,6 +974,9 @@ function chooseTask(task) {
   }
 }
 
+// A render replaces the page, so keyboard users need their place back.
+const refocus = (selector) => main.querySelector(selector)?.focus({ preventScroll: true });
+
 const actions = {
   'navigation-toggle'() {
     const open = document.body.classList.toggle('navigation-open');
@@ -1014,7 +1089,17 @@ const actions = {
     const id = Number(el.dataset.id);
     if (!state.expanded.delete(id)) state.expanded.add(id);
     render();
+    refocus(`[data-action=toggle][data-id="${id}"]`);
   },
+  'run-results'() { state.run.page = ''; render(); main.scrollTop = 0; },
+  'sort-ledger'(el) {
+    const { key } = el.dataset;
+    state.run.sort = key;
+    render();
+    refocus(`[data-action=sort-ledger][data-key=${key}]`);
+  },
+  'show-all'() { state.run.all = !state.run.all; render(); refocus('[data-action=show-all]'); },
+  how() { state.run.how = !state.run.how; },   // the browser opens it; this keeps it open through a render
   'view-outcome'() {
     const {project: id, dir} = state.lastRun;
     return switchProject(projects.find(p => p.id === id), runKey(dir));
@@ -1135,7 +1220,7 @@ api.onRunEvent(async (ev) => {
     live.startedAt = Date.now() - ev.budget.elapsed_s * 1000;
   } else if (ev.event === 'status') {
     if (ev.text.startsWith('Refitting')) live.finalizing = true;
-    if (!live.stopping) live.status = ev.text;
+    if (!live.stopping) live.status = ev.text.replace(/^(Cross-validating )(\w+)(?:\(.*)?$/, (_, verb, key) => verb + modelName(key));
   } else if (ev.event === 'exit') {
     let finished;
     try {
@@ -1150,21 +1235,29 @@ api.onRunEvent(async (ev) => {
       state.live = null;
       if (state.run === live) state.run = finished;
     }
+    const outcome = !finished ? 'Run failed' : finished.paused ? 'Run paused' : finished.stopReason === 'stopped_by_user' ? 'Run stopped' : 'Run finished';
     if (state.run?.dir !== live.dir) {
-      state.lastRun = { dir: live.dir, project: live.project, name: tableName(live), failed: !finished,
-        status: !finished ? 'Run failed' : finished.paused ? 'Run paused' : finished.stopReason === 'stopped_by_user' ? 'Run stopped' : 'Run finished' };
+      state.lastRun = { dir: live.dir, project: live.project, name: tableName(live), failed: !finished, status: outcome };
     }
     await refreshRuns();
     const owner = live.threadOwner || threadOwner(live.project);
     const row = state.runs.find(r => r.dir === live.dir);
     if (finished && row) {
-      const score = row.winner ? ' · '+fmt(row.winner.score)+' '+metricName(row.metric) : '';
+      const score = row.winner ? ' · '+headline(row).text+' '+metricName(row.metric) : '';
       recordWork('run',live.dir,(finished.paused?'Paused':row.winner?modelName(row.winner.model):'Run finished')+score,owner);
       if (!finished.paused && row.winner) {
         updateFocus({run:live.dir},owner);
         const d = desks.get(owner.owner);
         if (researchId(d) === owner.id && d.lab) Object.assign(d.lab.draft,{dir:live.dir,score_target:''});
       }
+    }
+    if (!document.hasFocus()) {
+      const note = new Notification(`${outcome} · ${tableName(live)}`, { body: finished
+        ? row?.winner ? `${runName(row)} · ${headline(row).text} ${metricName(row.metric)}` : `Predicting ${live.target}` : live.error });
+      note.onclick = () => {
+        window.focus();
+        switchProject(projects.find(p => p.id === live.project), runKey(live.dir));
+      };
     }
     // Leave unrelated editors and keyboard focus intact when a background run ends.
     if (state.run?.dir === live.dir || state.view === 'project' || $('lab-decision') || $('xp-form')) return render();
@@ -1615,8 +1708,8 @@ document.addEventListener('drop', (e) => {
     return;
   }
   if (state.form.busy) return;
-  if (paths.length !== 1 || !/\.(csv|parquet|pq)$/i.test(paths[0])) {
-    return fail('Drop one CSV or Parquet file at a time.');
+  if (paths.length !== 1 || !/\.(csv|parquet|pq|xlsx)$/i.test(paths[0])) {
+    return fail('Drop one CSV, Parquet or Excel (.xlsx) file at a time.');
   }
   setData(paths[0]);
 });

@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     analysis.add_argument("--out", required=True)
     sub.add_parser("experiment-options", help="describe available hyperparameters")
     r = sub.add_parser("run", help="profile, search and package a predictor")
-    r.add_argument("data", nargs="?", help="path to CSV/Parquet, kaggle:owner/dataset[/file], or demo:<sklearn dataset>")
+    r.add_argument("data", nargs="?", help="path to CSV, Parquet or XLSX, kaggle:owner/dataset[/file], or demo:<sklearn dataset>")
     r.add_argument("--target")
     r.add_argument("--recipe", help="saved recipe.json whose settings this run inherits")
     r.add_argument("--parent-run", help="run directory this experiment branches from")
@@ -146,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("run_dir")
     p.add_argument("data")
     p.add_argument("--out", default=None, help="write predictions here instead of stdout")
+    p.add_argument("--proba", action="store_true", help="add one probability column per class")
 
     args = parser.parse_args(argv)
     if args.command == "analyze":
@@ -353,6 +354,11 @@ def _predict(args) -> int:
 
     predictor = tools.load_predictor(run_dir)
     out = pd.DataFrame({schema["target"]: predictor.predict(df)})
+    if args.proba:
+        if not hasattr(predictor, "predict_proba"):
+            raise SystemExit("This model returns no class probabilities. Run without --proba.")
+        for label, p in zip(predictor.classes_, predictor.predict_proba(df).T):
+            out[f"P({label})"] = p
     if args.out:
         out.to_csv(args.out, index=False)
         print(f"wrote {len(out)} predictions to {args.out}")

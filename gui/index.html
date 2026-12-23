@@ -116,6 +116,13 @@
     <p class="error" role="alert"></p>
     <div class="actions"><button class="btn" type="button" data-action="cancel">Cancel</button><button class="btn primary">Move run</button></div>
   </form></dialog>
+  <dialog id="rename" aria-labelledby="rename-title"><form id="rename-form">
+    <h2 id="rename-title">Rename run</h2>
+    <label>Name<input name="name" maxlength="80" autofocus></label>
+    <p class="dim">Leave it blank to go back to the name of the winning model.</p>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button class="btn" type="button" data-action="cancel">Cancel</button><button class="btn primary">Save name</button></div>
+  </form></dialog>
   <dialog id="palette" aria-label="Command palette">
     <input type="search" autofocus id="command" placeholder="Find a command, project or run…" aria-label="Find a command, project or run" role="combobox" aria-expanded="true" aria-controls="results" autocomplete="off">
     <div id="results" role="listbox" aria-label="Results"></div>

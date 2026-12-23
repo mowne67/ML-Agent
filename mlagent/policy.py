@@ -56,6 +56,10 @@ def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list
     if plan.model == "logreg" and prof["task"] != "classification":
         reasons.append("logreg requires a classification task")
 
+    if (prof.get("metric") == "neg_log_loss" and prof["task"] == "classification"
+            and plan.model in NO_PROBABILITIES):
+        reasons.append(f"{plan.model} has no class probabilities, which log loss needs")
+
     if plan.balance != "none":
         if prof["task"] != "classification":
             reasons.append("Class balancing requires classification.")

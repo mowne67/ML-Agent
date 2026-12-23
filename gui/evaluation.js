@@ -2,6 +2,8 @@
 const evaluationCandidates = run => run.experiments.filter(e => e.status === 'ok' && e.oof);
 const percentage = n => n == null ? '—' : (n * 100).toFixed(1) + '%';
 const evNumber = v => typeof v === 'number' ? studioNum(v) : esc(v);
+// Tiles summarise a sample, so three digits are plenty. The full value stays in the tooltip.
+const evTile = v => typeof v !== 'number' ? esc(v) : Number.isInteger(v) ? v.toLocaleString() : Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(+v.toPrecision(3));
 const evSelect = (label, key, choices, value) => `<label>${esc(label)}<select data-eval="${key}">${studioOptions(choices.map(([k,v]) => [String(k),v]), String(value ?? ''))}</select></label>`;
 const evTable = (labels, rows) => `<div class="ev-scroll"><table><thead><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(v => `<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
@@ -43,7 +45,7 @@ function evaluationCharts(r) {
 const evWhere = where => where.map(([c,v]) => c+' = '+v).join(' and ');
 
 function evaluationSlices(s, classes) {
-  const shown = v => classes ? percentage(v) : evNumber(v);
+  const shown = v => classes ? percentage(v) : evTile(v);
   if (!s.slices.length) return `<p class="dim">No group of ${s.least} or more rows stands clearly above the overall ${esc(s.metric.toLowerCase())} of ${shown(s.overall)}.</p>`;
   return `<h2>Weak groups</h2><p class="dim">${esc(s.metric)} is ${shown(s.overall)} across ${s.rows} validation rows. These groups were found by looking at the errors, so confirm one on new rows before acting on it.</p>
     ${evTable(['Group','Rows',s.metric,'Against overall',''],s.slices.map((g,i) => [esc(evWhere(g.where)),g.rows,shown(g.error),g.lift.toFixed(2)+'×',
@@ -56,7 +58,7 @@ function evaluationLearning(c) {
   return `<h2>Learning curve</h2><p>${esc(c.verdict)}</p><div class="ev-plots"><figure><svg viewBox="0 0 200 200" role="img" aria-label="Learning curve">
     <path d="M8 8 V192 H192" stroke="var(--rule)" fill="none"/>${line(c.train,'slate')}${line(c.validation,'signal')}</svg>
     <figcaption>Training rows → · ${esc(metricName(c.metric))} ${studioNum(lo)}–${studioNum(hi)} ↑ · grey training, colour validation</figcaption></figure>
-    ${evTable(['Rows','Training','Validation','Fold spread'],c.sizes.map((n,i) => [n,evNumber(c.train[i]),evNumber(c.validation[i]),'±'+studioNum(c.spread[i])]))}</div>
+    ${evTable(['Rows','Training','Validation','Fold spread'],c.sizes.map((n,i) => [n.toLocaleString(),evTile(c.train[i]),evTile(c.validation[i]),'±'+evTile(c.spread[i])]))}</div>
     <p class="dim">Refitted on the first ${c.folds} folds at each size.</p>`;
 }
 
@@ -81,31 +83,71 @@ function evaluationRows(d) {
       ['positive','confidence'].includes(k) ? percentage(row[k]) : evNumber(row[k]))))}
     <div class="ev-controls"><button class="btn" data-action="ev-prev" ${q.offset ? '' : 'disabled'}>Previous</button>
     <span>${r.matched ? q.offset+1 : 0}–${q.offset+r.rows.length} of ${r.matched}</span>
-    <button class="btn" data-action="ev-next" ${q.offset+30 < r.matched ? 'disabled' : ''}>Next</button></div></section>`;
+    <button class="btn" data-action="ev-next" ${q.offset+30 < r.matched ? '' : 'disabled'}>Next</button></div></section>`;
+}
+
+// ---- cut-off: two costs decide where a two-class model draws the line
+const cutCost = ([,,alarms,missed], c) => missed * c.miss + alarms * c.alarm;
+// The cheapest cut-off. Equal costs go to the one nearest the usual 0.50.
+const cheapest = (cutoffs, c) => cutoffs.reduce((a,b) => {
+  const gap = cutCost(b,c) - cutCost(a,c);
+  return gap < 0 || (!gap && Math.abs(b[0]-.5) < Math.abs(a[0]-.5)) ? b : a;
+});
+const evCosts = d => d.costs?.miss > 0 && d.costs?.alarm > 0 ? d.costs : null;
+const costKey = run => sessionKey + '.costs.' + project.id + '.' + projectKey(run);
+
+// Redrawn on its own while the slider moves, so the slider itself is never replaced mid-drag.
+function cutoffView(d, at) {
+  const r = d.result, c = evCosts(d), yes = '“'+esc(r.labels[1])+'”';
+  const [t,caught,alarms,missed,quiet] = r.cutoffs[Math.round(at*100)], rows = caught+alarms+missed+quiet;
+  const money = v => v.toLocaleString(undefined,{maximumFractionDigits:v < 100 ? 2 : 0});
+  let words = `Catches ${caught.toLocaleString()} of ${(caught+missed).toLocaleString()} ${yes} rows, with ${plural(alarms,'false alarm')}.`, chart = '';
+  if (c) {
+    const cost = cutCost(r.cutoffs[Math.round(at*100)],c), usual = cutCost(r.cutoffs[50],c);
+    const saved = usual ? Math.round(100*(1-cost/usual)) : 0;
+    words += ` Costs ${money(cost)} here, ${saved > 0 ? saved+'% less than' : saved < 0 ? -saved+'% more than' : 'the same as'} the usual 0.50 cut-off.`;
+    const per = r.cutoffs.map(row => [row[0],1000*cutCost(row,c)/rows]), top = Math.max(...per.map(p => p[1]));
+    const ticks = niceTicks(0,top), hi = Math.max(top,ticks.values.at(-1)), y = v => 100-100*v/hi, now = per[Math.round(at*100)][1];
+    chart = `<p class="dim">Cost per 1,000 rows at each cut-off</p><div class="cut-chart" role="img" aria-label="Cost per 1,000 rows at each cut-off. ${money(now)} at ${t.toFixed(2)}, ${money(per[50][1])} at 0.50.">
+      ${ticks.values.map(v => `<span class="cut-y" style="top:${y(v).toFixed(1)}%">${v.toLocaleString(undefined,{maximumFractionDigits:ticks.decimals})}</span>`).join('')}
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="usual" d="M50 0V100"/><path d="M${per.map(([x,v]) => (100*x)+' '+y(v).toFixed(2)).join('L')}"/></svg>
+      <i style="left:${100*t}%;top:${y(now).toFixed(1)}%"></i><span class="cut-usual">0.50</span></div>`;
+  }
+  return `<p class="cut-now"><strong>Predict ${yes} at ${t.toFixed(2)} or higher</strong><span>${words}</span></p>${chart}`;
+}
+
+function evaluationCutoff(run,d) {
+  const r = d.result, q = d.query, at = q.threshold ?? .5, c = evCosts(d);
+  const cost = (key,label) => `<label>${label}<input type="number" min="0" step="any" inputmode="decimal" data-cost="${key}" value="${esc(d.costs?.[key] || '')}" placeholder="Optional"></label>`;
+  return `<section class="cutoff" aria-label="Cut-off"><div class="ev-controls">
+      ${cost('miss',`Missing a “${esc(r.labels[1])}” costs`)}${cost('alarm',`A false “${esc(r.labels[1])}” costs`)}
+      <label class="ev-check"><input type="checkbox" data-eval="calibrate" ${q.calibrate ? 'checked' : ''}> Calibrate probabilities</label></div>
+    <div id="cut-view">${cutoffView(d,at)}</div>
+    <input type="range" min="0" max="1" step=".01" data-eval="threshold" value="${at}" aria-label="Cut-off">
+    <div class="cut-x" aria-hidden="true"><span>0</span><span>0.25</span><span>0.50</span><span>0.75</span><span>1</span></div>
+    <div class="ev-controls"><button class="btn" data-action="ev-cheapest" ${c && cheapest(r.cutoffs,c)[0] !== Number(at) ? '' : 'hidden'}>Use cheapest</button>
+      <button class="btn" data-action="ev-reset">Reset</button>
+      ${q.id == run.winnerId && (q.threshold != null || q.calibrate) ? `<button class="btn primary" data-action="ev-register">Register with this cut-off</button>` : ''}</div>
+    <p class="dim">Chosen on validation rows, so expect a little less in practice.${q.calibrate ? ' Each fold is calibrated by an isotonic curve fitted on the others.' : ''} The run’s packaged model stays unchanged; registering keeps the cut-off in that model version.</p></section>`;
 }
 
 function evaluationDebugger(run,d) {
   const r = d.result, q = d.query;
-  const candidates = evaluationCandidates(run).map(e => [e.id, '#'+e.id+' · '+e.label]);
-  if (!candidates.length) return '<p>This run predates validation logging. Fork the run to capture predictions. You can still use the packaged winner in Playground.</p>';
+  const candidates = evaluationCandidates(run).sort((a,b) => (b.id === run.winnerId) - (a.id === run.winnerId) || b.score - a.score).map(e => [e.id, '#'+e.id+' · '+candidateText(e)]);
+  if (!candidates.length) return '<p>This run predates validation logging. Fork the run to capture predictions. You can still use the packaged winner in Try it.</p>';
   const controls = `<div class="ev-controls">${evSelect('Candidate','id',candidates,q.id)}
     ${evSelect('Compare against','compare',[['','No comparison'],...candidates.filter(([id]) => id != q.id)],q.compare)}
     ${evSelect('Validation fold','fold',[['','All folds'],...Array.from({length:run.validation.folds},(_,i)=>[i+1,'Fold '+(i+1)])],q.fold)}
     ${evSelect('Break down by','group',[['','No grouping'],['@target','Actual target'], ...Object.keys(run.profile.columns).map(c=>[':'+c,c])],q.group)}</div>`;
   if (!r) return controls;
-  const score = (k,v) => k === 'Accuracy' ? percentage(v) : evNumber(v);
+  const score = (k,v) => k === 'Accuracy' ? percentage(v) : evTile(v);
   const metrics = {...r.metrics,...r.auc};
-  return `${controls}<p class="dim">${r.count} of ${r.total} out-of-fold predictions · ${run.validation.holdout_rows} holdout rows excluded · pooled metrics</p>
-    ${r.binary ? `<div class="ev-controls"><label>Positive class ${esc(r.labels[1])} · threshold ${q.threshold ?? (q.calibrate ? 0.5 : '(model default)')}
-      <input type="range" min="0" max="1" step=".01" data-eval="threshold" value="${q.threshold ?? 0.5}"></label>
-      <label class="ev-check"><input type="checkbox" data-eval="calibrate" ${q.calibrate ? 'checked' : ''}> Calibrate probabilities</label>
-      <button class="btn" data-action="ev-reset">Reset</button>
-      ${q.id == run.winnerId && (q.threshold != null || q.calibrate) ? '<button class="btn" data-action="ev-register">Register with this operating point</button>' : ''}
-      <span class="dim">A preview on validation rows${q.calibrate ? ', each fold calibrated by an isotonic curve fitted on the others' : ''}. The run’s packaged model stays unchanged. Registering the winner keeps the choice in that model version.</span></div>` : ''}
-    <div class="ev-metrics">${Object.entries(metrics).map(([k,v])=>`<div><span>${k}</span><strong>${score(k,v)}</strong>
+  return `${controls}<p class="dim">${r.count.toLocaleString()} of ${r.total.toLocaleString()} out-of-fold predictions · ${run.validation.holdout_rows} holdout rows excluded · pooled metrics</p>
+    ${r.cutoffs ? evaluationCutoff(run,d) : ''}
+    <div class="ev-metrics">${Object.entries(metrics).map(([k,v])=>`<div><span>${k}</span><strong title="${evNumber(v)}">${score(k,v)}</strong>
       ${r.alternative?.[k] != null ? `<small>vs #${q.compare} · ${score(k,r.alternative[k])}</small>` : ''}</div>`).join('')}
-      ${r.alternative ? `<div><span>${r.labels.length ? 'Disagreement' : 'Mean absolute gap'}</span><strong>${r.labels.length ? percentage(r.difference) : evNumber(r.difference)}</strong></div>` : ''}</div>
-    ${r.groups ? '<h2>Largest groups</h2>'+evTable(['Group','Rows',r.labels.length ? 'Accuracy':'MAE'],r.groups.map(([k,n,v])=>[esc(k),n,r.labels.length ? percentage(v):evNumber(v)])) : ''}
+      ${r.alternative ? `<div><span>${r.labels.length ? 'Disagreement' : 'Mean absolute gap'}</span><strong>${r.labels.length ? percentage(r.difference) : evTile(r.difference)}</strong></div>` : ''}</div>
+    ${r.groups ? '<h2>Largest groups</h2>'+evTable(['Group','Rows',r.labels.length ? 'Accuracy':'MAE'],r.groups.map(([k,n,v])=>[esc(k),n,r.labels.length ? percentage(v):evTile(v)])) : ''}
     <div class="ev-controls"><button class="btn" data-action="ev-slices">Find weak groups</button>
       <button class="btn" data-action="ev-learning" title="Refits this candidate fifteen times">Learning curve</button>
       ${q.where ? `<button class="btn" data-action="ev-unslice">Only ${esc(evWhere(q.where))} · Show all rows</button>` : ''}</div>
@@ -139,29 +181,32 @@ function evaluationPlayground(run,d) {
 
 function renderEvaluation(run) {
   const d = run.evaluation;
-  return `<div class="page evaluation"><header class="head"><div><h1>Evaluation Studio</h1><p class="dim">${esc(tableName(run))} · ${esc(run.target)}</p></div>
-    <button class="btn" data-action="ev-close">Back to run</button></header>
-    <nav class="studio-sections" aria-label="Evaluation tools"><button aria-pressed="${!d.play}" data-action="ev-debug">ML debugger</button>
-    <button aria-pressed="${!!d.play}" data-action="ev-play">Playground</button>
-    ${d.busy ? '<span class="busy" role="status">Working…</span>' : ''}</nav>
+  return `<div class="evaluation">
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     <div ${d.busy ? 'inert' : ''}>${d.play ? evaluationPlayground(run,d) : evaluationDebugger(run,d)}</div></div>`;
 }
 
 function bindEvaluation() {
   const current = () => state.run.evaluation;
-  async function request(action, extra = {}, scroll = false) {
+  // `quiet` leaves the page alone until the answer arrives, for controls still being moved.
+  async function request(action, extra = {}, {scroll = false, quiet = false} = {}) {
     const run = state.run, d = current();
-    if (d.busy) return;
+    if (d.busy) { d.next = [action,extra,{scroll,quiet}]; return; }   // the latest request wins
     d.busy = true;
     d.error = '';
-    const q = {...d.query, offset:0, ...extra};
-    render();
+    let q = {...d.query, offset:0, ...extra};
+    const from = document.activeElement?.dataset, asked = d.query.threshold;
+    let moved = false;   // the slider went on while this was in flight
+    if (!quiet) render();
     try {
       const ask = options => api.evaluate(run.dir, options);
       if (action === 'inspect') {
         d.result = await ask({...q,action});
-        d.query = q;
+        // Another candidate or calibration moves the cheapest cut-off. Rows shown never do.
+        const best = d.auto && evCosts(d) && d.result.cutoffs ? cheapest(d.result.cutoffs,d.costs)[0] : null;
+        if (best != null && best !== Number(q.threshold)) d.result = await ask({...(q = {...q,threshold:best}),action});
+        moved = d.query.threshold !== asked;
+        d.query = moved ? {...q,threshold:d.query.threshold} : q;
       } else if (action === 'row' || action === 'schema') {
         d.schema ??= await ask({action:'schema'});
         if (action === 'row') {
@@ -169,8 +214,8 @@ function bindEvaluation() {
           d.original = {...d.result.rows.find(r => r.row === Number(q.row)), query:d.query};
           d.row = q.row;
           d.prediction = d.why = null;
+          d.play = true;
         }
-        d.play = true;
       } else if (action === 'slices' || action === 'learning') {
         d[action] = await ask({action,id:q.id});
       } else if (action === 'explain') {
@@ -181,33 +226,57 @@ function bindEvaluation() {
     } catch (err) { d.error = errText(err); }
     finally {
       d.busy = false;
-      if (state.run === run && run.evaluation === d) {
+      const next = d.next || (d.play && !d.schema && !d.error && ['schema']);
+      d.next = null;
+      if (state.run === run && run.page === 'evaluation') {
+        if (next) return request(...next);
+        if (quiet && moved) return;   // mid-drag: letting go asks again
+        const held = quiet ? document.activeElement?.dataset : from;
         render();
+        if (held?.cost) refocus(`[data-cost=${held.cost}]`);
+        else if (held?.eval) refocus(`[data-eval=${held.eval}]`);
         if (scroll && !d.error) $('ev-rows')?.scrollIntoView();
-        else if (!['slices','learning'].includes(action)) main.scrollTop = 0;
-      }
+        else if (['row','schema'].includes(action)) main.scrollTop = 0;
+      } else if (moved) d.query = q;   // left before it settled: keep the cut-off the numbers belong to
     }
   }
+  function open(play) {
+    const run = state.run, entries = evaluationCandidates(run);
+    run.page = 'evaluation';
+    run.evaluation ??= {query:{id:entries.find(e=>e.id === run.winnerId)?.id ?? entries[0]?.id,offset:0}, values:Object.create(null), costs:remembered(costKey(run),null)};
+    const d = run.evaluation;
+    d.play = play;
+    main.scrollTop = 0;
+    if (play ? !d.schema : entries.length && !d.result) request(play ? 'schema' : 'inspect');
+    render();
+  }
+  // The query takes the new cut-off at once, so a register click never sends an older one.
+  function setCutoff(t) {
+    const d = current();
+    if (t != null) d.query = {...d.query,threshold:t};
+    const at = d.query.threshold ?? .5;
+    $('cut-view').innerHTML = cutoffView(d,at);
+    main.querySelector('[data-eval=threshold]').value = at;
+  }
+  const settle = () => request('inspect',{filter:'',row:''},{quiet:true});
   Object.assign(actions, {
-    evaluation() {
-      const run = state.run, entries = evaluationCandidates(run);
-      run.evaluation = {query:{id:entries.find(e=>e.id === run.winnerId)?.id ?? entries[0]?.id,offset:0}, values:Object.create(null)};
-      main.scrollTop = 0;
-      if (entries.length) request('inspect');
-      else render();
+    evaluation: () => open(false),
+    'ev-play': () => open(true),
+    'ev-reset'() { current().auto = false; return request('inspect',{threshold:null,calibrate:false}); },
+    'ev-cheapest'() {
+      const d = current();
+      d.auto = true;
+      setCutoff(cheapest(d.result.cutoffs,d.costs)[0]);
+      return settle();
     },
-    'ev-close'() { delete state.run.evaluation; render(); main.scrollTop=0; },
-    'ev-play': () => request('schema'),
-    'ev-debug'() { if (!current().busy) { current().play = false; render(); } },
-    'ev-reset': () => request('inspect',{threshold:null,calibrate:false}),
-    'ev-cell': el => request('inspect',{filter:'cell',actual:el.dataset.i,pred:el.dataset.j,row:''},true),
-    'ev-prev': () => request('inspect',{offset:current().query.offset-30},true),
-    'ev-next': () => request('inspect',{offset:current().query.offset+30},true),
+    'ev-cell': el => request('inspect',{filter:'cell',actual:el.dataset.i,pred:el.dataset.j,row:''},{scroll:true}),
+    'ev-prev': () => request('inspect',{offset:current().query.offset-30},{scroll:true}),
+    'ev-next': () => request('inspect',{offset:current().query.offset+30},{scroll:true}),
     'ev-row': el => request('row',{row:el.dataset.row}),
     'ev-clear'() { Object.assign(current(),{values:Object.create(null),row:null,original:null,prediction:null,why:null,error:''}); render(); },
     'ev-slices': () => request('slices'),
     'ev-learning': () => request('learning'),
-    'ev-slice': el => request('inspect',{where:current().slices.slices[el.dataset.i].where,filter:'',row:''},true),
+    'ev-slice': el => request('inspect',{where:current().slices.slices[el.dataset.i].where,filter:'',row:''},{scroll:true}),
     'ev-unslice': () => request('inspect',{where:null}),
     'ev-explain'() { fillValues(); request('explain'); },
     'ev-register'() {
@@ -220,15 +289,29 @@ function bindEvaluation() {
   });
   main.addEventListener('change', e => {
     const key = e.target.dataset.eval;
+    if (e.target.dataset.cost) {
+      remember(costKey(state.run),current().costs);
+      return settle();
+    }
+    if (key === 'threshold') return settle();
     if (!key) return;
     const change = {[key]:e.target.type === 'checkbox' ? e.target.checked : e.target.value};
     if (key === 'id') { Object.assign(change,{compare:'',threshold:null,calibrate:false,where:null}); current().slices = current().learning = null; }
     if (key !== 'filter') Object.assign(change,{filter:'',row:''});
-    request('inspect',change,key === 'filter');
+    request('inspect',change,{scroll:key === 'filter'});
   });
   main.addEventListener('input', e => {
+    const d = state.run?.evaluation;
+    if (e.target.dataset.eval === 'threshold') {
+      d.auto = false;
+      return setCutoff(Number(e.target.value));
+    }
+    if (e.target.dataset.cost) {
+      d.costs = {...d.costs,[e.target.dataset.cost]:e.target.valueAsNumber || 0};
+      d.auto = !!evCosts(d);
+      return setCutoff(d.auto ? cheapest(d.result.cutoffs,d.costs)[0] : null);
+    }
     if (e.target.dataset.feature == null) return;
-    const d = current();
     d.values[d.schema.columns[e.target.dataset.feature].name] = e.target.value;
     d.prediction = d.why = null;
     for (const shown of main.querySelectorAll('.ev-output')) shown.remove();
@@ -241,7 +324,7 @@ function bindEvaluation() {
   main.addEventListener('submit', e => {
     if (!['ev-predict','ev-search'].includes(e.target.id)) return;
     e.preventDefault();
-    if (e.target.id === 'ev-search') request('inspect',{row:e.target.elements.row.value},true);
+    if (e.target.id === 'ev-search') request('inspect',{row:e.target.elements.row.value},{scroll:true});
     else {
       fillValues();
       request('predict');

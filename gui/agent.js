@@ -43,7 +43,7 @@ function labSetup(d) {
   f.dir=r.dir;
   const select = (key,label,items)=>`<label>${label}<select name="${key}">${studioOptions(items,f[key])}</select></label>`;
   return `<form id="lab-plan"><label>Research objective<textarea name="objective" required maxlength="1000" rows="2" placeholder="What should the next experiments improve?">${esc(f.objective ?? project.goal)}</textarea></label>
-    ${select('dir','Reference run',runs.map(r=>[r.dir,tableName(r)+' · '+r.target+' · '+modelName(r.winner.model)+' · '+when(r.mtime)]))}
+    ${select('dir','Reference run',runs.map(r=>[r.dir,tableName(r)+' · '+r.target+' · '+runName(r)+' · '+when(r.mtime)]))}
     <div class="lab-reference"><span>Reference CV <b>${fmt(r.winner.score)} ${esc(metricName(r.metric))}</b></span>
     <span>${lowerIsBetter(r.metric)?'Lower':'Higher'} is better</span><button type="button" class="link" data-action="open-run" data-dir="${esc(r.dir)}">Inspect run ↗</button></div>
     <div class="lab-grid">${select('provider','Planner',labProviders)}${select('focus','Strategy',labFocus)}</div>

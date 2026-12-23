@@ -28,6 +28,7 @@ function pipelineScript(record, root) {
     '# Run with the MLAgent Python environment. Only development folds are scored.',
     'from sklearn.model_selection import cross_val_score',
     'from mlagent.developer import reference',
+    'from mlagent.tools import scorer',
     '',
     'plan = ' + JSON.stringify(plan,null,4),
     'config = ' + literal(config),
@@ -43,7 +44,7 @@ function pipelineScript(record, root) {
     'print(pipeline)',
     'metric = config["metric"]',
     'print("[pipeline:3] Cross-validating the complete pipeline")',
-    'scores = cross_val_score(pipeline, X, y, cv=folds, scoring=metric, error_score="raise")',
+    'scores = cross_val_score(pipeline, X, y, cv=folds, scoring=scorer(metric), error_score="raise")',
     'if metric.startswith("neg_"):',
     '    scores = -scores',
     'print("Folds", scores.round(6))',
@@ -260,7 +261,7 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
       }
       if(!allowed(name)||!name.endsWith('.py')) throw Error('Choose a Python module.');
       const file=path.join(cwd,name);
-      if(digest(read(file))!==o.version) throw Error('File changed. Reopen Experiment Studio.');
+      if(digest(read(file))!==o.version) throw Error('File changed. Reopen the Experiments tab.');
       if(updating.has(id)||jobs.has(id+':custom')) throw Error('A local job is running.');
       const out=path.join(history,Date.now()+'-'+randomUUID());
       const job=execute(envPaths(id).selected,['-m','mlagent.developer',folder,file,o.version,out],

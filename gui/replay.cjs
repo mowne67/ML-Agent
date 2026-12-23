@@ -33,7 +33,7 @@ function replayManager({runs, projects, dialog, command}) {
     const source=selection.archive || path.join(runs,dir);
     if(selection.archive && !fs.lstatSync(source).isFile()) throw Error('Choose a regular ZIP file.');
     if(action==='table') {
-      const input=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'Original table',extensions:['csv','parquet','pq']}]});
+      const input=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'Original table',extensions:['csv','parquet','pq','xlsx']}]});
       if(input.canceled) return null;
       selection.table=input.filePaths[0];
     }

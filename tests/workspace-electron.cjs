@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, shell } = require('electron');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mlagent-workspace-'));
 app.setPath('userData', path.join(root, 'profile'));
 fs.symlinkSync(path.resolve('mlagent'), path.join(root, 'mlagent'), 'dir');
@@ -21,6 +21,14 @@ child.spawn = (command, args, options) => {
 };
 require(path.join(root, 'gui/main.js'));
 child.spawn = spawn;
+// Never touch the real Trash.
+const trash = path.join(root, 'trash');
+shell.trashItem = async folder => { fs.mkdirSync(trash, { recursive: true }); fs.renameSync(folder, path.join(trash, path.basename(folder))); };
+// A two-class run for the cut-off checks trains beside the interface checks.
+const binary = path.join(root, 'binary');
+const training = new Promise((resolve, reject) => child.execFile('.venv/bin/python',
+  ['-m','mlagent.cli','run','demo:breast_cancer','--target','target','--planner','fake','--max-experiments','2','--folds','3','--no-ensemble','--out',binary],
+  error => error ? reject(error) : resolve()));
 const errors = [];
 app.on('web-contents-created', (_, wc) => wc.on('console-message', details => {
   if (details.level === 'error') errors.push(details.message);
@@ -219,7 +227,7 @@ app.whenReady().then(async () => {
   await exec("document.querySelector('[data-action=tab][data-key^=run]').click()");
   assert.ok(await exec("state.run.evaluation.prediction.preview[0].confidence > 0"));
   assert.equal(await exec("main.querySelector('[data-feature]').value"), '14');
-  await exec("actions['ev-close']()");
+  await exec("actions['run-results']()");
   const parentDir = await exec('state.run.dir');
   await exec("actions.experiments()");
   await until("document.querySelector('#xp-form')");
@@ -238,7 +246,7 @@ app.whenReady().then(async () => {
   await setOption('tags','candidate');
   await setOption('workers','2');
   await setOption('size_mb','0.000001');
-  await exec("actions['xp-pin'](); actions['xp-close'](); actions.experiments()");
+  await exec("actions['xp-pin'](); actions['run-results'](); actions.experiments()");
   await until("document.querySelector('#xp-form')");
   assert.equal(await exec("state.run.studio.queue.candidates[0].plan.hyperparams.alpha"),2);
   await exec("actions['xp-duplicate']()");
@@ -269,7 +277,7 @@ app.whenReady().then(async () => {
   assert.equal(await exec("state.run.studio.history.length"),5);
   await exec("document.querySelectorAll('[data-action=xp-compare]')[3].click()");
   assert.ok(await exec("document.querySelector('#xp-history .folds') !== null"));
-  await exec("actions['xp-close']()");
+  await exec("actions['run-results']()");
   await exec("chatInput.value='Improve validation accuracy'; chatInput.dispatchEvent(new Event('input'))");
   assert.equal(await exec("$('chat-goal').hidden"),false);
   await exec("$('chat-goal').click()");
@@ -313,6 +321,38 @@ app.whenReady().then(async () => {
   assert.equal(await exec('labState().saved.history.length'),0);
   await exec("document.querySelector('[data-action=close-tab]').click()");
   assert.equal(await exec('state.view'), 'project');
+  // Cut-off by cost, run names, stars and the Trash, on a two-class run.
+  await training;
+  fs.renameSync(binary, path.join(root, 'runs', 'binary'));
+  await exec("refreshRuns()");
+  await exec("actions['open-run']({dataset:{dir:'binary'}})");
+  await until("state.view === 'run' && document.querySelector('.verdict')");
+  assert.deepEqual(await exec("[...main.querySelectorAll('nav[aria-label=Run] button')].map(b => b.textContent.trim().split(' ')[0])"), ['Results','Diagnose','Try','Experiments','Code']);
+  await exec("actions.evaluation()");
+  await until("state.run.evaluation.result && !state.run.evaluation.busy");
+  await exec(`for (const [key,value] of [['miss','50'],['alarm','1']]) {
+    const el = main.querySelector('[data-cost='+key+']'); el.focus(); el.value = value;
+    el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }`);
+  await until("!state.run.evaluation.busy && state.run.evaluation.query.threshold != null");
+  assert.ok(await exec(`(() => { const d = state.run.evaluation, at = d.query.threshold;
+    const cost = t => { const [,,alarms,missed] = d.result.cutoffs[Math.round(t*100)]; return 50*missed + alarms; };
+    return at < .5 && d.result.cutoffs.every(([t]) => cost(t) >= cost(at)); })()`));
+  // Moves made while an answer is in flight must end on the last one, with matching counts.
+  await exec(`for (const v of [.2,.6,.9]) { const el = main.querySelector('[data-eval=threshold]'); el.value = v;
+    el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }`);
+  await until("!state.run.evaluation.busy && document.querySelector('[data-action=ev-register]')");
+  assert.ok(await exec(`(() => { const d = state.run.evaluation, [,,alarms,missed] = d.result.cutoffs[90];
+    return d.query.threshold === .9 && d.result.matrix[0][1] === alarms && d.result.matrix[1][0] === missed; })()`));
+  await exec("actions['run-results'](); actions['rename-run'](); $('rename-form').elements.name.value='Tumour check'; $('rename-form').requestSubmit()");
+  await until("!$('rename').open && rowOf(state.run).name === 'Tumour check'");
+  await exec("actions['star-run']()");
+  await until("rowOf(state.run).star");
+  assert.equal(await exec("runName(rowOf(state.run))"), 'Tumour check');
+  await exec("window.confirm = () => true; 0");
+  await exec("actions['trash-run']()");
+  assert.equal(await exec('state.view'), 'project');
+  assert.equal(await exec("state.runs.some(r => r.dir === 'binary')"), false);
+  assert.ok(fs.existsSync(path.join(trash, 'binary', 'run.json')));
   await exec("actions.studio()");
   await until("state.view === 'studio' && !studioState().busy");
   assert.equal(await exec("studioState().library.length"), 0);

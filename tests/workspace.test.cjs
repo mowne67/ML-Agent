@@ -40,6 +40,21 @@ test('forks and scheduled runs inherit stable ownership even when listed before 
   assert.equal(store.group([{ dir: 'cycle', parent: 'cycle' }])[0].project, 'local');
 });
 
+test('run names and stars persist outside the run and a trashed parent still decides the project', t => {
+  const root = fixture(t);
+  const store = workspace(root);
+  const p = store.save(brief);
+  store.assign('base', p.id);
+  store.label('base', { name: '  Weekly  ', star: true });
+  const [row, other] = workspace(root).group([{ dir: 'base' }, { dir: 'other' }]);
+  assert.deepEqual([row.name, row.star, other.name], ['Weekly', true, undefined]);
+  assert.throws(() => store.label('base', { name: 'a'.repeat(81), star: true }));
+  assert.throws(() => store.label('base', { name: 'ok', star: 'yes' }));
+  // The parent folder is in the Trash, so only its child is listed. Putting it back restores its name.
+  assert.equal(store.group([{ dir: 'child', parent: 'base' }])[0].project, p.id);
+  assert.equal(store.group([{ dir: 'base' }])[0].name, 'Weekly');
+});
+
 test('project names, IDs and chat paths are validated and isolated', t => {
   const store = workspace(fixture(t));
   const p = store.save(brief);

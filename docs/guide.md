@@ -9,8 +9,9 @@ The full reference. For a quick start, see the [README](../README.md).
 - [Data Studio](#data-studio)
 - [Feature Engineering Studio](#feature-engineering-studio)
 - [Models, forecasting and clustering](#models-forecasting-and-clustering)
-- [Evaluation Studio](#evaluation-studio)
-- [Experiment Studio](#experiment-studio)
+- [The run page](#the-run-page)
+- [Diagnose and Try it](#diagnose-and-try-it)
+- [Experiments](#experiments)
 - [Agent Lab](#agent-lab)
 - [Code and visual pipelines](#code-and-visual-pipelines)
 - [Reproduce a model](#reproduce-a-model)
@@ -66,8 +67,16 @@ When the search ends, the run checks whether an average of the leaders scores
 better (`--no-ensemble` skips this). See
 [Ensemble of the leaders](#ensemble-of-the-leaders).
 
+Data can be a CSV, Parquet or Excel (`.xlsx`, first sheet) file. `--metric` takes any
+sklearn scorer name, such as `average_precision` or `neg_log_loss`.
+
 Each run writes a predictor, schema, leaderboard, run record, and Markdown report to
-`runs/<timestamp>/` by default.
+`runs/<timestamp>/` by default. Score new rows with it. `--proba` adds a `P(label)`
+column for each class:
+
+```bash
+uv run mlagent predict runs/<timestamp> new_rows.csv --proba --out predictions.csv
+```
 
 ## Kaggle datasets
 
@@ -124,8 +133,9 @@ still apply to a dataset and target across the checkout.
 Each project restores its open tabs and active tab on this device. **Ctrl+Tab** and
 **Ctrl+Shift+Tab** cycle through them. Closing a tab leaves the run on disk and training
 continues. A sidebar notice links to the result when a background run finishes.
-Returning to an open run tab during the session restores your Evaluation Studio
-or Experiment Studio work, including Playground inputs and predictions.
+If MLAgent is not the active app, a desktop notification says that the run finished.
+Returning to an open run during the session restores your work in its **Diagnose**,
+**Try it** and **Experiments** tabs, including inputs and predictions.
 
 ### Threads
 
@@ -170,7 +180,7 @@ With a completed reference run, type a short objective in the assistant and choo
 a proposal. Review and approve or reject it in the thread or Agent Lab.
 
 **Edit in Python** opens a candidate as a pipeline script. **Queue plan** copies the
-structured plan into Experiment Studio as a new candidate. Custom Python logic stays
+structured plan into the run's **Experiments** tab as a new candidate. Custom Python logic stays
 in the script. The editor keeps saved revisions in `runs/.workspace/code/<project>/.revisions/`.
 Opening an older revision creates a separate working copy if the file has changed.
 
@@ -188,7 +198,7 @@ out of project notes and scripts. Projects and threads share filesystem access.
 - **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
   its diff. This needs the checkout to be a git repository; your staging area is not touched.
 - **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
-- **Datasets:** drop one CSV or Parquet file in the dataset box or choose a sample.
+- **Datasets:** drop one CSV, Parquet or Excel (`.xlsx`) file in the dataset box or choose a sample.
   The split preview shows planned percentages until **Check the data** returns exact row counts.
 - **Run history:** use the sidebar search to filter this project by dataset, target, model or planner.
 - **Attachments:** open **Assistant** and drop files in chat, paste a screenshot, or use **+**.
@@ -291,7 +301,9 @@ without loading the data again. Select a completed step to revisit its settings.
 
 **Classification and regression** use the original split and holdout workflow.
 Select a metric after checking the data. For uneven class sizes, consider
-balanced accuracy or macro F1. Open **Experiment Studio** on a completed run
+balanced accuracy, macro F1 or, with two classes, average precision. Choose log loss
+when the probabilities themselves matter. Linear SVM and ridge classifiers have none,
+so a log loss run rejects them. Open **Experiments** on a completed run
 to compare XGBoost, LightGBM, CatBoost, Extra Trees, nearest neighbors and
 three ensembles alongside the original five families.
 
@@ -331,12 +343,12 @@ leaders** on the review step turns this off, as does `--no-ensemble`.
   leaderboard. Its weights were chosen on the same validation rows, so its
   cross-validated score leans optimistic. The holdout score does not.
 - The step is skipped when measuring would not fit in the remaining time limit,
-  and in Experiment Studio sessions.
+  and in runs queued from the **Experiments** tab.
 
 The run page lists the members and their weights under **What the winner
 averages**. An ensemble winner reproduces, registers, serves and exports as a
 FastAPI bundle like any other model. It is larger and slower to predict than one
-model. Experiment Studio shows it read-only: queue one of its members to change
+model. The **Experiments** tab shows it read-only: queue one of its members to change
 it. ONNX export is unavailable. A component or custom experiment built on
 an ensemble run starts from the heaviest member's pipeline.
 
@@ -369,50 +381,67 @@ uv run mlagent analyze cluster demo:wine --options '{"columns":["alcohol","ash"]
 uv run mlagent predict results/groups demo:wine
 ```
 
-## Evaluation Studio
+## The run page
 
-Open a completed run and select **Evaluation Studio**. New runs store one
+A finished run opens on **Results**: the winner, its score and the likely range. Runs
+without a holdout show the cross-validated score instead. **How this was measured** has
+the longer explanation. **Diagnose**, **Try it** and **Experiments** open in the same page.
+
+- Experiments are ranked by score. Those within one fold deviation of the winner are
+  grouped under **Too close to call**. Sort by speed, size or run order instead, and
+  select a row for its reasoning and a comparison on the same folds.
+- Scores are rounded to what their uncertainty supports. Select a row for more digits.
+- **More actions** renames a run, stars it or moves it to the system Trash. Names and
+  stars are stored in `runs/.workspace/projects.json`, not in the run. Starred runs come
+  first in their sidebar group. Put a run's folder back in `runs/` to restore it with its name and
+  project. Registered models keep their own copy and are not affected.
+
+## Diagnose and Try it
+
+Open a completed run and select **Diagnose**. New runs store one
 `oof-<candidate>.parquet` file per successful candidate in the run directory.
 Treat these files as sensitive. They contain one-based source row positions,
 validation folds, actual targets, predictions and available class probabilities.
 They omit feature values, holdout rows and the training-only window of time splits.
 
-- **ML debugger** compares two candidates on the same rows within a run. Filter by
+- **Compare against** puts two candidates side by side on the same rows within a run. Filter by
   fold, inspect a confusion-matrix cell or review the largest regression errors.
-  The pooled metrics can differ from the leaderboard's mean across folds. Binary
-  thresholds affect only the selected candidate's preview.
+  The pooled metrics can differ from the leaderboard's mean across folds.
+- **Cut-off**, on two-class models with probabilities, sets how sure the model must be
+  before it predicts the second class. Enter what a missed case costs and what a false
+  alarm costs, and the cheapest cut-off is chosen for you. The chart shows the cost at
+  every other cut-off, and the slider tries one. It is chosen on validation rows, so
+  expect a little less in practice. Costs are remembered for the run on this device.
 - **Break down by** shows up to 12 groups. Continuous columns use quantile bins.
   Select a row number to load its features from the original, fingerprint-checked
   source. Keep that file or Studio snapshot available for input inspection.
-- **Playground** scores edited inputs with the packaged winner, which has been
-  refitted on all available rows. Use **Predict file and export** to score CSV or
-  Parquet inputs and save predictions in input order. Only use trusted local model
-  packages. Older completed runs can use Playground but need a fresh run for diagnostics.
+- **Try it** scores edited inputs with the packaged winner, which has been
+  refitted on all available rows. Use **Predict file and export** to score CSV, Parquet or
+  Excel inputs and save predictions in input order. Only use trusted local model
+  packages. Older completed runs can use **Try it** but need a fresh run for diagnostics.
 
-### Debugger
-
-Evaluation Studio adds:
+### Going deeper
 
 - **Find weak groups** searches one- and two-column groups of validation rows for
   an error rate clearly above the candidate's average, and **Show rows** opens
   them. Groups are found by looking at the errors, so confirm one on new rows.
 - **Learning curve** refits a candidate on growing shares of three training folds
   and says whether more rows are likely to help. It takes fifteen fits.
-- **Explain prediction** in Playground shows how far each input moves the packaged
+- **Explain prediction** in **Try it** shows how far each input moves the packaged
   model's output when that input alone takes the values of 100 other rows. Inputs
   are varied one at a time, so effects do not add up and interactions are missed.
 - **Calibrate probabilities** previews isotonic calibration on two-class models,
   each fold mapped by a curve fitted on the other folds, and reports the Brier score.
-- **Register with this operating point** carries the threshold and calibration of
+- **Register with this cut-off** carries the cut-off and calibration of
   the winner into the registered model version. The run's own package is unchanged.
 - Leaderboard rows, the holdout score and the report carry a 95% bootstrap interval
   from resampled validation rows (`ci_low` and `ci_high` in `leaderboard.csv`). It
   leaves out the variation from refitting and is too narrow for grouped or
   time-ordered rows.
 
-## Experiment Studio
+## Experiments
 
-Open a completed run with a saved recipe and choose **Experiment Studio**.
+Open a completed run with a saved recipe and select **Experiments**.
 The first slot is the baseline. Duplicate it, start a new candidate, or queue a
 previous model from **Candidate history**. Edit its model, hyperparameters,
 imputation, scaling, categorical encoding and dropped columns. Required exclusions
@@ -439,7 +468,7 @@ run's recipe, leaving the parent unchanged.
 
 ### Package custom Python as a run
 
-In Experiment Studio, **Package as run** on a
+In a run's **Experiments** tab, **Package as run** on a
 Local Python result trains that saved file as a branch of the reference run: the
 reference pipeline with your estimator or transformer swapped in, scored on the
 run's own metric. The result is an ordinary run that you can compare, reproduce
@@ -525,7 +554,7 @@ its parameters. Status tracks script preparation and cross-validation. The
 diagram covers the generated plan. Subsequent Python overrides can change
 the executed model.
 
-In **Experiment Studio → Local Python experiments**, start a component in
+In **Experiments → Local Python experiments**, start a component in
 Code or choose a saved project module. Define any combination of `estimator`,
 `transformer` and `scorer`. The transformer receives the preprocessed matrix
 before the estimator. Use an sklearn scorer such as `make_scorer(my_metric)`
@@ -548,7 +577,7 @@ Studio** saves a DataFrame as a dataset version. The session answers between cel
 
 The project overview follows the latest completed run. Select a different run
 to keep it in view as other experiments finish. The workflow links the input
-version, winning pipeline, Evaluation Studio, replay checks and registry entry.
+version, winning pipeline, **Diagnose** tab, replay checks and registry entry.
 Use the links below it to plan another experiment, edit the queue or open the
 winner in Python.
 
@@ -606,7 +635,7 @@ and never installs dependencies from a replay.
    containing 1–1,000 records, up to 2 MB. All used features are required.
    Omit the target and split columns. The server returns predictions,
    confidence where available and input warnings.
-4. In **Monitor**, refresh local traffic statistics or check a CSV or Parquet
+4. In **Monitor**, refresh local traffic statistics or check a CSV, Parquet or Excel
    table. Choose a second version to compare both on the same rows. Include
    the target to calculate accuracy or mean absolute error on labeled rows.
    Use **Score and export CSV** to save results in input order.
