@@ -17,19 +17,22 @@ function projectOptions(list) {
   return list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
 }
 
+// The rail lists the tools in the order of the work. `opens` is what the first visit does:
+// it follows the thread's focus.
 const projectTools = {
-  project: { name: 'Overview', glyph: 'overview', action: 'overview' },
-  studio: { name: 'Data Studio', glyph: 'table' },
-  features: { name: 'Features', glyph: 'features' },
-  lab: { name: 'Agent Lab', glyph: 'lab', badge: 'lab-badge' },
-  code: { name: 'Code', glyph: 'code' },
-  replay: { name: 'Reproduce', glyph: 'replay', action: 'reproduce' },
+  project: { name: 'Overview', glyph: 'overview', badge: 'needs-badge' },
+  studio: { name: 'Data Studio', glyph: 'table', group: 'Data', opens: 'thread-data' },
+  features: { name: 'Features', glyph: 'features', opens: 'thread-features' },
+  new: { name: 'New run', glyph: 'run', group: 'Train' },
+  lab: { name: 'Agent Lab', glyph: 'lab', badge: 'lab-badge', opens: 'thread-plan' },
+  code: { name: 'Code', glyph: 'code', opens: 'thread-code' },
+  replay: { name: 'Reproduce', glyph: 'replay', group: 'Ship', opens: 'reproduce' },
   production: { name: 'Production', glyph: 'production', badge: 'prod-badge' },
 };
 
 async function initWorkspace() {
   $('project-nav').innerHTML = Object.entries(projectTools).map(([view, tool]) =>
-    `<button data-action="${tool.action || view}" data-view="${view}">${icon(tool.glyph)}${tool.name}${tool.badge ? `<span id="${tool.badge}"></span>` : ''}</button>`
+    `${tool.group ? `<h2>${tool.group}</h2>` : ''}<button data-action="tool" data-view="${view}">${icon(tool.glyph)}${tool.name}${tool.badge ? `<span id="${tool.badge}"></span>` : ''}</button>`
   ).join('');
   const [workspace, runs] = await Promise.all([api.workspace(), api.listRuns()]);
   state.runs = runs;
@@ -79,6 +82,7 @@ async function openTab(key, capture = true, target = project, resume = false) {
   if (key.startsWith('run:')) {
     const dir = key.slice(4);
     if (dir === state.live?.dir && state.live.project === target.id) run = state.live;
+    else if (queuedRun(dir)?.project === target.id) run = queuedRun(dir);
     else {
       try {
         const row = state.runs.find(r => r.dir === dir && r.project === target.id);
@@ -107,7 +111,7 @@ async function openTab(key, capture = true, target = project, resume = false) {
   if (!d.tabs.includes(key)) d.tabs.push(key);
   d.active = key;
   state.run = run;
-  if (run && !run.running) selectReference(projectRuns().find(r=>r.dir===run.dir));
+  if (run && !run.running && !run.waiting) selectReference(projectRuns().find(r=>r.dir===run.dir));
   state.view = run ? 'run' : key;
   state.expanded = d.views.get(key)?.expanded || new Set();
   saveSession();
@@ -128,35 +132,59 @@ function closeTab(key) {
 }
 
 function revealCurrentTab() {
+  offerAllTabs();
   $('tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const list = $('runs'), row = list.querySelector('[aria-current]'), group = row?.closest('#runs > li');
+  if (!row) return;
+  // Start at the top of the group, so its heading never hides newer runs. A group longer than the list keeps the row in view.
+  const box = list.getBoundingClientRect(), at = group.getBoundingClientRect();
+  if (at.height > box.height) row.scrollIntoView({ block: 'nearest' });
+  else if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top;
 }
 
-// Every project keeps the same tool tabs. A tool opened for the first time follows the thread's focus.
-const pinnedTabs = ['project', 'studio', 'features', 'new', 'lab', 'code'];
-const pinnedOpen = { studio: 'thread-data', features: 'thread-features', lab: 'thread-plan', code: 'thread-code' };
+// Tabs that do not fit stay in reach through a menu of all of them.
+function offerAllTabs() {
+  const bar = $('tabs'), button = $('all-tabs'), all = bar.children.length, at = bar.scrollLeft;
+  button.hidden = true;   // the bar is measured at the width it has without the button
+  button.hidden = bar.scrollWidth <= bar.clientWidth + 1;
+  bar.scrollLeft = at;
+  button.textContent = 'All ' + all;
+  button.ariaLabel = `All ${all} open tabs`;
+}
 
-function pinnedTab(k) {
-  const d = desk(), focus = researchFocus();
-  const version = studioState().library.find(m => m.id === focus.data);
-  const source = version ? studioName(version) : state.form.data && basename(state.form.data);
-  const pending = labPending();
-  const label = k === 'new' ? (state.form.sourceRun ? 'Fork run' : state.form.data ? runTasks[state.form.task].title + ' · ' + basename(state.form.data) : 'New run') : projectTools[k].name;
-  const title = { studio: source && 'Data Studio · ' + source, features: state.form.features && 'Features · ' + state.form.features.name,
-    lab: pending && 'Agent Lab · Review plan', code: focus.file && 'Code · ' + focus.file }[k] || label;
-  const action = d.tabs.includes(k) || !pinnedOpen[k] ? 'tab' : pinnedOpen[k];
-  return `<div class="tab pinned" ${k === currentTab() ? 'aria-current="page"' : ''}>
-    <button data-action="${action}" data-key="${k}" title="${esc(title)}" aria-label="${esc(title)}">${icon(projectTools[k]?.glyph || 'run')}<span>${esc(label)}</span>${k === 'lab' && pending ? '<i class="tab-badge" aria-hidden="true"></i>' : ''}</button></div>`;
+// Tabs hold open work: runs, and a setup that has data. Tools stay in the rail.
+const openWork = () => desk().tabs.filter(k => k.startsWith('run:') || k === 'new' && state.form.data);
+
+function openTool(k) {
+  const { opens } = projectTools[k];
+  if (k === currentTab()) return;
+  // Reproduce follows the run on screen, even when another one was checked before.
+  if (opens && (!desk().tabs.includes(k) || k === 'replay' && state.run?.hasRecipe)) return actions[opens]();
+  return resumeTab(k);
 }
 
 function renderTabs() {
-  $('tabs').innerHTML = pinnedTabs.map(pinnedTab).join('') + desk().tabs.filter(k => !pinnedTabs.includes(k)).map(k => {
-    const r = k.startsWith('run:') && (projectLive()?.dir === k.slice(4) ? state.live : projectRuns().find(r => r.dir === k.slice(4)));
-    const label = projectTools[k]?.name || (r ? r.name || `${r.running ? 'Training' : r.winner ? modelName(r.winner.model) : tableName(r)} · ${r.mtime ? whenShort(r.mtime) : r.target}` : k.slice(4));
-    const title = r ? `${tableName(r)} · ${r.target} · ${r.dir}` : label;
+  const version = studioState().library.find(m => m.id === researchFocus().data);
+  const source = version ? studioName(version) : state.form.data && basename(state.form.data);
+  const about = { studio: source, features: state.form.features?.name, lab: labPending() && 'Review plan', code: researchFocus().file };
+  for (const link of $('project-nav').querySelectorAll('button')) {
+    const k = link.dataset.view;
+    link.title = [projectTools[k].name, about[k]].filter(Boolean).join(' · ');
+    if (k === currentTab()) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  needsBadge();
+  $('tabs').innerHTML = openWork().map(k => {
+    const r = k !== 'new' && (projectLive()?.dir === k.slice(4) ? state.live : queuedRun(k.slice(4)) || projectRuns().find(r => r.dir === k.slice(4)));
+    // The data and target first, as in the runs list: runs of one table often share a winner.
+    const [data, target, name, at = ''] = k === 'new' ? [basename(state.form.data), '', 'New run'] : !r ? ['', '', k.slice(4)]
+      : [tableName(r), r.target, r.running ? 'Training' : r.waiting ? 'Waiting' : runName(r), r.mtime && whenShort(r.mtime)];
+    const label = [data, target, name, at].filter(Boolean).join(' · ');
     return `<div class="tab" ${k === currentTab() ? 'aria-current="page"' : ''}>
-      <button data-action="tab" data-key="${esc(k)}" title="${esc(title)}">${icon(projectTools[k]?.glyph || 'bars')}<span>${esc(label)}</span></button>
+      <button data-action="tab" data-key="${esc(k)}" title="${esc(label)}"><small><span>${esc(data)}</span>${target ? `<i>${esc(target)}</i>` : ''}</small><span>${esc(name)}</span><time>${esc(at)}</time></button>
       <button data-action="close-tab" data-key="${esc(k)}" aria-label="Close ${esc(label)}">×</button></div>`;
   }).join('');
+  offerAllTabs();
 }
 
 // Task illustrations are schematic, never drawn from project results.
@@ -193,6 +221,63 @@ function taskChoices(selected) {
     </button>`).join('')}</div>`;
 }
 
+// What waits for a decision, most pressing first. A dismissed entry comes back only when it changes.
+const dismissed = () => remembered(`${sessionKey}.dismissed.${project.id}`, []);
+
+function needs() {
+  const list = [], runs = projectRuns().filter(r => r.dir !== state.live?.dir && !queuedRun(r.dir)), groups = new Map();
+  const add = (key, title, text, label, action, data = {}) => list.push({ key, title, text, label, action, data });
+  for (const s of scoring) {
+    if (s.project !== project.id || !(s.last?.alert || s.last?.failed)) continue;
+    const version = runs.flatMap(r => r.versions || []).find(v => v.name === s.model && v.stage === 'production')?.id;
+    add(`${s.key} ${s.last.at}`, s.last.failed ? `Scheduled scoring of ${s.model} failed` : `The data for ${s.model} has shifted`,
+      s.last.text, 'Open monitor', 'workflow', { step: 'monitor', version });
+  }
+  const plan = labPending();
+  if (plan) add('plan ' + plan.id, 'An experiment plan is waiting for you', plan.objective, 'Review plan', 'lab');
+  for (const r of runs) groups.set(projectKey(r), [...(groups.get(projectKey(r)) || []), r]);
+  // ponytail: the three newest data and target pairs, so an old workspace does not open on a wall of reminders.
+  for (const [key, rows] of [...groups].slice(0, 3)) {
+    const last = rows[0], done = rows.filter(r => r.status === 'completed' && r.winner && !r.replay);
+    if (['searching', 'finalizing'].includes(last.status) && !schedules[key]?.last?.running) {
+      add('stopped ' + last.dir, `${last.name || 'A run on ' + tableName(last)} ${last.paused ? 'is paused' : 'stopped before it finished'}`,
+        'What it finished is saved. Resume it to carry on.', 'Open run', 'open-run', { dir: last.dir });
+    }
+    const r = done.find(x => x.star) || done[0], h = r?.holdout;
+    if (!h || rows.some(x => x.versions?.length)) continue;
+    const name = r.name || `${modelName(r.winner.model)} on ${tableName(r)}`, found = headline(r), metric = metricName(r.metric);
+    const drop = (r.winner.score - h.score) * (lowerIsBetter(r.metric) ? -1 : 1);
+    const outside = h.interval && (lowerIsBetter(r.metric) ? r.winner.score < h.interval[0] : r.winner.score > h.interval[1]);
+    if (outside && drop > r.winner.score_std) add('slipped ' + r.dir, `${name} did worse on held-out rows`,
+      `${capital(metric)} of ${found.text}, against ${rounded(r.winner.score, found.err)} during the search.`, 'Diagnose', 'workflow', { step: 'evaluation', dir: r.dir });
+    else if (r.hasRecipe) add('ready ' + r.dir, `${name} is ready to register`,
+      `${capital(metric)} of ${found.text} on ${plural(h.rows, 'held-out row')}.`, 'Review', 'workflow', { step: 'register', dir: r.dir });
+  }
+  if (runs.length && !project.goal) add('goal', 'This project has no goal', 'Agent Lab and the assistant plan better with one.', 'Add goal', 'edit-project');
+  const hidden = new Set(dismissed());
+  return list.filter(n => !hidden.has(n.key));
+}
+
+function needsList() {
+  const list = needs();
+  return !list.length ? '' : `<h2>${list.length === 1 ? '1 thing needs' : list.length + ' things need'} you</h2><ul>${list.map(n =>
+    `<li><div><b>${esc(n.title)}</b><p>${esc(n.text)}</p></div>
+      <button class="btn" data-action="${n.action}" ${Object.entries(n.data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}>${n.label}</button>
+      <button class="btn quiet icon" data-action="dismiss-need" data-key="${esc(n.key)}" aria-label="Dismiss: ${esc(n.title)}" title="Dismiss">×</button></li>`).join('')}</ul>`;
+}
+
+function needsBadge() {
+  const count = needs().length;
+  $('needs-badge').textContent = count ? count + ' to do' : '';
+}
+
+// New information arrives while Overview is open. A focused list is left alone.
+function refreshNeeds() {
+  const box = main.querySelector('.needs');
+  needsBadge();
+  if (box && !box.contains(document.activeElement)) box.innerHTML = needsList();
+}
+
 function overview() {
   const rows = projectRuns().filter(r => r.dir !== state.live?.dir);
   const live = projectLive();
@@ -214,7 +299,7 @@ function overview() {
       <button class="btn" data-action="edit-project">${icon('edit')} Edit project</button>
     </header>
     ${live ? `<button class="project-alert" data-action="open-live">${icon('run')}${live.running ? 'Training' : 'Review run'} · ${esc(tableName(live))}${icon('next')}</button>` : ''}
-    ${labPending() ? `<button class="project-alert" data-action="lab">${icon('lab')} Review pending experiment plan ${icon('next')}</button>` : ''}
+    <section class="needs" aria-label="Needs you">${needsList()}</section>
     ${taskChoices()}
     ${workflowPanel()}
     <div class="project-content">
@@ -301,7 +386,9 @@ function moveRun() {
 
 function bindWorkspace() {
   bindResearch();
-  new ResizeObserver(revealCurrentTab).observe($('tabs'));
+  new ResizeObserver(revealCurrentTab).observe($('tabs').parentElement);
+  // A copy made on opening, so a run that reports progress does not take the focus out of the menu.
+  $('tab-menu').onbeforetoggle = e => { if (e.newState === 'open') $('tab-menu').innerHTML = $('tabs').innerHTML; };
   $('project-picker').onchange = e => switchProject(projects.find(p => p.id === e.target.value));
   $('project-form').onsubmit = async e => {
     e.preventDefault();
@@ -348,11 +435,18 @@ function bindWorkspace() {
     } catch (err) { e.target.querySelector('.error').textContent = errText(err); }
   };
   Object.assign(actions, {
-    overview: () => openTab('project'), tab: el => resumeTab(el.dataset.key),
+    overview: () => openTab('project'), tool: el => openTool(el.dataset.view), tab: el => resumeTab(el.dataset.key),
     'close-tab': el => closeTab(el.dataset.key), 'move-run': moveRun, 'rename-run': renameRun, 'trash-run': trashRun,
     'star-run': () => labelRun({ star: !rowOf(state.run).star }).catch(err => alert(errText(err))),
     'create-project': () => editProject(true), 'edit-project': () => editProject(false),
     'ask-project': () => { showChat(true); chatInput.focus(); },
+    'dismiss-need': el => {
+      const all = [...dismissed(), el.dataset.key];
+      remember(`${sessionKey}.dismissed.${project.id}`, all.slice(-200));
+      main.focus({ preventScroll: true });
+      refreshNeeds();
+      main.querySelector('.needs button')?.focus();
+    },
     cancel: el => el.closest('dialog').close(), palette: openPalette,
   });
   bindPalette();
@@ -394,10 +488,10 @@ function searchCommands() {
   add('Project overview', actions.overview);
   add('Toggle assistant', actions['chat-toggle']);
   add('Switch theme', () => $('theme-toggle').click());
-  if (state.view !== 'project') add('Close current tab', () => closeTab(currentTab()));
+  if (openWork().includes(currentTab())) add('Close current tab', () => closeTab(currentTab()));
   if (state.live?.running) add('Go to active run', () => switchProject(projects.find(p => p.id === state.live.project), runKey(state.live.dir)));
   const r = state.run;
-  if (r && !r.running) {
+  if (r && !r.running && !r.waiting) {
     if (r.hasRecipe && r.config?.data && r.savedStatus === 'completed') add('Experiments · Branch and queue candidates', actions.experiments);
     if (r.hasRecipe && r.planner !== 'manual' && !state.form.busy) add('Fork run', actions.fork);
     if (r.winnerId != null) {
@@ -457,7 +551,7 @@ function bindPalette() {
     if (e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
     if (e.ctrlKey && e.key === 'Tab') {
       e.preventDefault();
-      const tabs = desk().tabs;
+      const tabs = ['project', ...openWork()];
       resumeTab(tabs[(tabs.indexOf(currentTab()) + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length]);
     }
   });

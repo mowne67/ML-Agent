@@ -113,6 +113,18 @@ function prodChanges(report) {
       <p class="dim">Shift measures total variation across training bins, including missing values. Review shifts of 20% or more and increases in missingness of 10 percentage points or more.</p>`:''}`;
 }
 
+// Entries of the scheduler that score a table, as opposed to re-running a search.
+function prodSchedules(v,versions) {
+  const mine=scoring.filter(s=>s.project===project.id && s.model===v.name), live=versions.some(r=>r.name===v.name && r.stage==='production');
+  return `<section class="scoring"><h2>Scheduled scoring</h2>
+    <p>Read one table on a schedule, replace one CSV with fresh predictions, and compare the rows with the training data. It uses whichever version of ${esc(v.name)} is in production at the time, and tells you when the data has shifted.</p>
+    ${mine.map(s=>`<article class="${s.last?.alert || s.last?.failed?'prod-warning':''}"><b>${esc(basename(s.data))} → ${esc(basename(s.output))}</b> · ${esc(s.every)} · next ${esc(when(s.next*1000))}
+      <p>${esc(s.last?.text || 'Starts within a minute.')}</p>${prodButton('unschedule','Stop').replace('<button','<button data-key="'+esc(s.key)+'"')}</article>`).join('')}
+    ${live?`<div class="prod-line">${prodButton('schedule-daily','Score a table daily…')}${prodButton('schedule-weekly','Score a table weekly…')}</div>
+      <p class="dim">Runs while MLAgent’s background scheduler is running. It starts with the app and stays on after you quit.</p>`
+      :`<p class="dim">Promote a version of ${esc(v.name)} to production first.</p>`}</section>`;
+}
+
 function prodMonitor(d,v) {
   const {traffic:t,batch:b,versions}=d.data;
   const others=versions.filter(row=>row.name===v.name && row.id!==v.id && row.stage!=='archived');
@@ -124,6 +136,7 @@ function prodMonitor(d,v) {
     ${b.rows?`<article><b>${esc(b.file)} · ${plural(b.rows,'row')}</b> · ${esc(when(b.at))}<p>v${v.version} · ${score(b.score)}</p>
     ${b.challenger?`<p>v${b.challenger.version} · ${score(b.challenger.score)} · ${v.task==='classification'?prodPct(b.challenger.disagreement)+' disagreement':fmt(b.challenger.disagreement)+' mean absolute difference'}</p>`:''}
     ${b.warnings.length?`<p class="prod-warning">${esc(b.warnings.join(' · '))}</p>`:''}${prodChanges(b)}</article>`:''}
+    ${prodSchedules(v,versions)}
     <h2>Local traffic</h2><p class="dim">Cumulative requests, including playground tests. Refresh to update. Individual rows are never logged.</p>
     <div class="prod-metrics"><div>Requests<strong>${t.requests||0}</strong></div><div>Rows<strong>${t.rows}</strong></div><div>Rejected<strong>${t.errors||0}</strong></div><div>Mean latency<strong>${t.requests>t.errors?Math.round(t.elapsed/(t.requests-t.errors))+' ms':'—'}</strong></div></div>
     ${t.last?`<p>Last request ${esc(when(t.last))} · ${plural(t.warnings,'warning')}</p>`:''}${prodChanges(t)}`;
@@ -153,6 +166,10 @@ async function prodRequest(action, options={}) {
   try {
     const data=await api.production(owner,{action,id:d.data?.id,note:d.note,...options});
     if(!data) return;
+    if(action==='schedule') {
+      d.notice=options.every==='off'?'Schedule removed. The last predictions file stays where it is.':'Scheduled. The first scoring starts within a minute.';
+      return await refreshSchedules();
+    }
     if(data.id!==d.data?.id) {
       d.body=JSON.stringify(data.sample,null,2);
       d.reply=null; d.challenger=d.note='';
@@ -210,6 +227,11 @@ function bindProduction() {
     d.error=d.notice='';
     if(['registry','deploy','monitor'].includes(key)) d.tab=key;
     else if(key==='new' || key==='cancel') {d.add=key==='new';d.name=d.note=d.dir='';}
+    else if(key.startsWith('schedule-')) return prodRequest('schedule',{every:key.slice(9),name:prodSelected(d.data).name});
+    else if(key==='unschedule') {
+      const s=scoring.find(row=>row.key===e.target.closest('[data-key]').dataset.key);
+      return prodRequest('schedule',{every:'off',name:s.model,input:s.data,output:s.output});
+    }
     else if(key==='sample') {d.body=JSON.stringify(d.data.sample,null,2);d.reply=null;}
     else if(key==='rules') d.rules=structuredClone(d.data.rules);
     else if(key==='rules-cancel') d.rules=null;

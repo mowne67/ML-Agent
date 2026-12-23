@@ -4,17 +4,20 @@ function analysisSetup(f) {
   if (f.step === 2) return `${analysisResult(f.result)}
     <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="1">Edit settings</button>
       <button class="btn primary" data-action="overview">Project overview</button></div>`;
-  const a = f.analysis ??= { time:f.timeCol || f.target, target:f.target, horizon:5, period:0, folds:3,
+  const a = f.analysis ??= { time:f.timeCol || f.target, target:f.target, series:'', inputs:[], horizon:5, period:0, folds:3,
     algorithm:'kmeans', k:0, columns:f.columns.filter(c => !/^(id|target|label|index)$/i.test(c)) };
   const number = (key,label,min,max) => `<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" value="${esc(a[key])}" required></label>`;
   const select = (key,label,options) => `<label>${label}<select name="${key}">${studioOptions(options,a[key])}</select></label>`;
   const columns = f.columns.map(c=>[c,c]);
   return `<section class="step xp analysis"><h2>${forecast?'Forecast a time series':'Find groups of similar rows'}</h2>
     <form id="analysis-form"><fieldset ${f.busy?'disabled':''}>
-    ${forecast ? `<p class="dim">Use one evenly spaced series. Each backtest predicts the next horizon using only earlier values.</p>
-      <div class="xp-fields">${select('time','Time',columns)}${select('target','Value',columns)}
+    ${forecast ? `<p class="dim">Each backtest predicts the next horizon using only earlier values. Times must be evenly spaced within a series.</p>
+      <div class="xp-fields">${select('time','Time',columns)}${select('target','Value',columns)}${select('series','One series for each',[['','The whole table'],...columns])}
       ${number('horizon','Steps ahead',1,1000)}${number('folds','Backtests',2,10)}${number('period','Season length · 0 for none',0,1000)}</div>
-      <p class="dim">Compare last value and damped trend. A season length of 2 or more adds seasonal naive and Holt-Winters.</p>` :
+      <p class="dim">Compare last value and damped trend. A season length of 2 or more adds seasonal naive and Holt-Winters.</p>
+      <h3>Outside inputs</h3><p class="dim">Columns you know ahead of time, such as a planned price or a holiday. They add a model that follows them, and it wins only if it beats the others.
+        Add the coming periods to the table with these filled in and the value left blank.</p>
+      <div class="xp-columns">${f.columns.map(c=>`<label><input type="checkbox" name="inputs" value="${esc(c)}" ${a.inputs.includes(c)?'checked':''}>${esc(c)}</label>`).join('')}</div>` :
     `<div class="xp-fields">${select('algorithm','Algorithm',[['kmeans','K-means'],['mixture','Gaussian mixture']])}
       ${number('k','Clusters · 0 for auto',0,30)}</div>
       <p class="dim">Auto compares 2–8 groups by silhouette. Numeric inputs are standardized and categories are one-hot encoded. Leave out identifiers and known labels.</p>
@@ -27,22 +30,26 @@ function analysisSetup(f) {
 
 function validateAnalysis(form) {
   const f = state.form;
-  const { time, target, horizon, folds, period, columns, k } = f.analysis;
+  const { time, target, series, inputs, horizon, folds, period, columns, k } = f.analysis;
   const forecast = f.task === 'forecast';
-  const training = f.nRows - horizon * folds;
+  const needed = Math.max(6, 2 * period) + horizon * folds;
+  // Rows for the coming periods carry inputs, not values.
+  const training = f.nRows - horizon * folds - (inputs?.length ? horizon : 0);
   const minTraining = Math.max(6, 2 * period);
   let error = '';
   if (forecast) {
     if (time === target) error = 'Choose different columns for time and value.';
     else if (period === 1) error = 'Use 0 for no seasonality or a season length of at least 2.';
-    else if (training < minTraining) error = `These settings need ${plural(minTraining + horizon * folds,'row')}. You have ${f.nRows}. Reduce the horizon, backtests or season length.`;
+    else if ([time,target].includes(series)) error = 'Choose a series column that is not the time or the value.';
+    else if ([time,target,series].some(c=>inputs.includes(c))) error = 'Outside inputs cannot include the time, value or series column.';
+    else if (!series && training < minTraining) error = `These settings need ${plural(minTraining + horizon * folds,'row')}. You have ${f.nRows}. Reduce the horizon, backtests or season length.`;
   } else if (!columns.length) error = 'Select at least one input to fit clusters.';
   else if (k === 1) error = 'Use 0 for automatic selection or choose 2 to 30 clusters.';
   else if (f.nRows < Math.max(4, k + 1)) error = 'Use at least four rows and fewer clusters than rows.';
   const feedback = form.querySelector('.analysis-feedback');
   const invalid = form.querySelector('input:invalid');
   feedback.classList.toggle('error', !!(error || invalid));
-  feedback.textContent = invalid ? invalid.validationMessage : error || (forecast
+  feedback.textContent = invalid ? invalid.validationMessage : error || (forecast && series ? `Each series needs at least ${plural(needed,'known value')}. Shorter ones are skipped and listed.` : forecast
     ? `${plural(training, 'row')} for initial training · ${plural(horizon * folds, 'row')} for backtesting`
     : `${columns.length} of ${f.columns.length} inputs selected`);
   const submit = form.querySelector('[type=submit]');
@@ -68,7 +75,27 @@ function clusterSizes(r) {
       <span>${studioNum(count)} · ${(100*count/r.rows).toFixed(1)}%</span></div>`).join('')}</div>`;
 }
 
+// One of many series: its own winner, chart and future values.
+function seriesView(r,i) {
+  const g=r.groups[i];
+  return `<p><b>${esc(g.winner)}</b> did best here, with a mean absolute error of ${studioNum(g.scores[0].score)}.</p>${trendChart(g)}
+    ${evTable(['Time','Forecast'],g.preview.map(row=>row.map(v=>esc(typeof v==='number'?studioNum(v):v))))}`;
+}
+
+function manySeries(r) {
+  return `<div class="analysis-result xp"><div class="actions"><h3>${r.groups.length.toLocaleString()} series forecast</h3>
+    <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files in Finder</button></div>
+    <p class="dim">Forecasting ${esc(r.options.target)} by ${esc(r.options.time)}, for each ${esc(r.options.series)} · Lower is better. The error is the sum of all misses as a share of the actual total.</p>
+    ${evTable(['Model','Error % of total'],r.scores.map(s=>[esc(s.model),studioNum(s.score)]))}
+    <p class="dim">“${esc(r.winner)}” picks each winner on these same backtests, so expect a little worse in practice.</p>
+    ${r.skipped.length?`<details><summary>${r.skipped.length.toLocaleString()} series skipped</summary>${evTable(['Series','Reason'],r.skipped.map(row=>row.map(esc)))}</details>`:''}
+    <label class="field"><span>Show</span><select data-series="${esc(r.id)}">${studioOptions(r.groups.map((g,i)=>[String(i),g.name]),'0')}</select></label>
+    <div class="series-view">${seriesView(r,0)}</div>
+    <p class="dim">Every forecast and backtest row is saved in the project.</p></div>`;
+}
+
 function analysisResult(r) {
+  if (r.groups) return manySeries(r);
   const forecast=r.task==='forecast';
   const scores=r.scores.map(s=>[esc(s.model),studioNum(s.score),...(s.folds?[s.folds.map(studioNum).join(' · ')]:[])]);
   const headers=forecast?['Time','Forecast']:['Cluster','Rows',...r.columns];
@@ -95,7 +122,7 @@ function bindAnalysis() {
   main.addEventListener('input', e=>{
     if (e.target.form?.id!=='analysis-form') return;
     const el=e.target, a=state.form.analysis;
-    if (el.name==='columns') a.columns=new FormData(el.form).getAll('columns');
+    if (el.name==='columns' || el.name==='inputs') a[el.name]=new FormData(el.form).getAll(el.name);
     else a[el.name]=el.value;
     if (el.type === 'number' && el.value !== '') a[el.name] = el.valueAsNumber;
     const f = state.form;
@@ -110,14 +137,20 @@ function bindAnalysis() {
     }
     validateAnalysis(el.form);
   });
+  main.addEventListener('change', e=>{
+    const id=e.target.dataset.series;
+    if (!id) return;
+    const result=project.analyses.find(r=>r.id===id);
+    e.target.closest('.analysis-result').querySelector('.series-view').innerHTML=seriesView(result,Number(e.target.value));
+  });
   main.addEventListener('submit',async e=>{
     if(e.target.id!=='analysis-form') return;
     e.preventDefault();
     const f=state.form, p=project;
     if (!validateAnalysis(e.target)) return;
     if (f.result) return showSetupStep(2);
-    const {time,target,horizon,folds,period,k,columns,algorithm}=f.analysis;
-    const options=f.task==='forecast'?{time,target,horizon,folds,period}:{k,columns,algorithm};
+    const {time,target,series,inputs,horizon,folds,period,k,columns,algorithm}=f.analysis;
+    const options=f.task==='forecast'?{time,target,horizon,folds,period,inputs,...(series?{series}:{})}:{k,columns,algorithm};
     f.busy='analysis'; f.error=null; f.result=null; render();
     try {
       const result=await api.analyze(p.id,f.data,f.task,options);

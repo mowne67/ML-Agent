@@ -196,6 +196,9 @@ class Registry:
         plan = next(e["plan"] for e in record["experiments"] if e["id"] == winner["id"])
         for c in schema["columns"]:
             c["used"] = c["name"] not in plan["drop_columns"]
+        spread = tools.run_range(run, record, schema)
+        if spread:
+            schema["range"] = spread
         with run_lease(self.root):
             versions = self.versions()
             group = [v for v in versions if v["name"].casefold() == name.casefold()]
@@ -394,6 +397,10 @@ class Registry:
         result = None
         if self.live and not self.live["thread"].is_alive():
             self.live = None
+        if opts.get("model"):   # a schedule names the model and takes whichever version is in production
+            key = next((v["id"] for v in self.versions() if v["name"] == opts["model"] and v["stage"] == "production"), None)
+            if not key:
+                raise ValueError(f"No version of {opts['model']} is in production.")
         if action == "register":
             key = self.register(opts["run"], opts["name"], note, opts.get("decision"))
         elif action == "stop":

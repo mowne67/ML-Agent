@@ -11,13 +11,16 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import tools
+from .features import OPS
 from .persistence import write_json
 
 RUN = {"type": "string", "description": "A run folder name from list_runs."}
 CANDIDATE = {"type": "integer", "description": "Experiment id inside the run. Defaults to the winner."}
 DATASET = {"type": "string", "description": "A dataset version id from list_datasets."}
 PLAN = {"type": "object", "description": "One pipeline: model, hyperparams, impute_numeric, encode_categorical, scale, "
-        "balance, drop_columns and a one-sentence rationale. Copy the shape of a plan in a run.json and keep its drop_columns."}
+        "balance, drop_columns and a one-sentence rationale. Copy the shape of a plan in a run.json and keep its drop_columns. "
+        "Optional features: up to eight new inputs, each {name, op, column, other?, value?}, computed inside every fold. "
+        f"Ops: {', '.join(sorted(OPS))}. product, ratio, difference and sum take other; bins, lag, rolling and formula take value."}
 TOOLS = {
     "list_runs": ("Finished and paused runs of this project, newest first, with their winning model and scores.", {}, []),
     "list_datasets": ("Saved dataset versions of this project in Data Studio.", {}, []),

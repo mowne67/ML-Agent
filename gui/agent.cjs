@@ -132,9 +132,9 @@ function agentLab({ root, projects, python, runs, start }) {
       const queue = {workers:1,score_target:plan.score_target,candidates:[
         {plan:plan.baseline,source:plan.dir+' #'+plan.baseline_id,tags:'Reference'},
         ...indexes.map(i=>({plan:plan.plans[i],source:plan.provider+' proposal '+plan.id,tags:plan.focus,notes:plan.objective}))]};
-      const {dir} = start(id,plan.dir,queue,plan.budget);
+      const {dir,queued} = start(id,plan.dir,queue,plan.budget);
       entry.run=dir;
-      launch={dir,queue,target:r.config.target,data:r.config.data};
+      launch={dir,queued,queue,target:r.config.target,data:r.config.data};
     }
     delete state.pending[owner];
     state.history.unshift(entry);

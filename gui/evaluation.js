@@ -62,12 +62,42 @@ function evaluationLearning(c) {
     <p class="dim">Refitted on the first ${c.folds} folds at each size.</p>`;
 }
 
-function evaluationWhy(w) {
+// ---- what-if: the packaged winner scores one row while its inputs are being changed
+const chance = v => (v > .01 && v < .99 ? Math.round(100*v) : +(100*v).toFixed(1))+'%';
+
+// The answer and its explanation are separate, so a screen reader hears only the answer as it changes.
+function whatIf(run,d) {
+  const w = d.what;
+  if (d.error) return [`<p class="error" role="alert">${esc(d.error)}</p>`,''];
+  if (!w) return ['<p class="busy">Scoring the row…</p>',''];
+  const likely = w.of.startsWith('P('), regression = w.of === 'prediction';
+  const label = regression ? 'Predicted '+run.target : likely ? 'Chance of '+w.of.slice(2,-1) : 'Predicted '+run.target;
+  const others = regression ? evTile(w.typical) : chance(w.typical);
+  const lines = [regression && w.low != null && `About 90% of the time the true value is between <b>${evTile(w.low)}</b> and <b>${evTile(w.high)}</b>.`,
+    likely && run.profile.classes?.length === 2 && `Predicts “${esc(w.prediction)}” at the usual 0.50 cut-off.`,
+    !regression && !likely ? 'This model gives no probabilities.' : `Other rows average ${others}.`].filter(Boolean);
   const max = Math.max(...w.effects.map(e => Math.abs(e.effect)),1e-12);
-  return `<div class="ev-output"><strong>Why ${esc(w.of)} is ${evNumber(w.output)}</strong><p>The same model scores ${evNumber(w.typical)} on average over 100 other rows.</p>
-    <ul class="ev-why">${w.effects.map(e => `<li><span>${esc(e.name)} = ${e.value == null ? 'missing' : evNumber(e.value)}</span>
-      <i class="${e.effect < 0 ? 'down' : ''}" style="width:${(100*Math.abs(e.effect)/max).toFixed(1)}%"></i><b>${e.effect > 0 ? '+' : ''}${studioNum(e.effect)}</b></li>`).join('') || '<li>No single input moves this prediction.</li>'}</ul>
-    <p class="dim">Each bar is how far the output moves when that input alone takes the values of the other rows. Inputs are varied one at a time, so bars do not add up to the output and interactions are missed. The packaged model was fitted on every training row.${w.skipped ? ' '+w.skipped+' inputs past the first 60 were not tested.' : ''}</p></div>`;
+  const moved = v => regression ? evTile(v) : (+(100*v).toPrecision(2))+' pt';
+  return [`<p class="dim">${esc(label)}</p><p class="what-big">${regression ? evTile(w.output) : likely ? chance(w.output) : esc(w.prediction)}</p>
+    ${lines.map(l => `<p class="dim">${l}</p>`).join('')}
+    ${w.warnings.map(t => `<p class="note">${esc(t)}</p>`).join('')}`,
+    `<h3>Compared with other rows</h3>
+    <ul class="ev-why">${w.effects.map(({name,value,effect}) => `<li><span title="${esc(name)} = ${value == null ? 'missing' : esc(value)}">${esc(name)}</span>
+      <i class="${effect < 0 ? 'down' : ''}" style="--w:${(50*Math.abs(effect)/max).toFixed(1)}%"></i><b>${effect > 0 ? '+' : ''}${moved(effect)}</b></li>`).join('') || '<li>No single input moves this prediction.</li>'}</ul>
+    <p class="dim">Added or removed by each input on its own, against the values of 100 other rows. Inputs are changed one at a time, so the bars do not add up to the prediction.${w.skipped ? ' '+w.skipped+' inputs past the first 60 were not tested.' : ''}</p>`];
+}
+
+function whatInput(c,i,value) {
+  const id = `data-feature="${i}"`, v = value ?? '';
+  if (c.dtype === 'numeric') {
+    const span = c.max - c.min, step = c.whole ? 1 : 10**Math.floor(Math.log10(span/100 || 1));
+    return `<label>${esc(c.name)}<input type="number" step="any" ${id} value="${esc(v)}" placeholder="Missing"></label>
+      ${span > 0 ? `<input type="range" min="${c.min}" max="${c.max}" step="${step}" data-slide="${i}" value="${v === '' ? (c.min+c.max)/2 : esc(v)}" aria-label="${esc(c.name)}">` : ''}`;
+  }
+  if (!c.categories) return `<label class="wide">${esc(c.name)}<input type="text" ${id} value="${esc(v)}" placeholder="Missing"></label>`;
+  const options = c.categories.map(String);
+  if (v !== '' && !options.includes(String(v))) options.unshift(String(v));
+  return `<label>${esc(c.name)}<select ${id}>${studioOptions([...options.map(o => [o,o]),['','Missing']],String(v))}</select></label>`;
 }
 
 function evaluationRows(d) {
@@ -156,43 +186,40 @@ function evaluationDebugger(run,d) {
 }
 
 function evaluationPlayground(run,d) {
-  const result = d.prediction;
-  return `<h2>Predict ${esc(run.target)} with winner #${run.winnerId}</h2>
-    <p class="dim">The packaged model was refitted on all rows. Predictions here are for exploration and can differ from validation results.</p>
-    <div class="ev-controls"><button class="btn" data-action="ev-batch">Predict file and export…</button>
-    <button class="btn" data-action="ev-clear">Clear inputs</button></div>
+  const head = `<div class="ev-controls"><button class="btn" data-action="ev-batch">Predict file and export…</button>
+    ${d.inputs ? '<button class="btn" data-action="ev-typical">Reset to a typical row</button>' : ''}</div>
+    ${d.saved ? `<div class="ev-output"><strong>${plural(d.saved.rows,'prediction')} saved to ${esc(d.saved.output)}</strong>${d.saved.warnings.map(w => `<p>${esc(w)}</p>`).join('')}</div>` : ''}`;
+  if (!d.inputs) return head+(d.error ? '' : '<p class="busy">Loading the packaged model…</p>');
+  const all = d.inputs.inputs.map((c,i) => [c,i]), used = all.filter(([c]) => !c.ignored), ignored = all.filter(([c]) => c.ignored);
+  const fields = list => list.map(([c,i]) => `<div class="what-input">${whatInput(c,i,d.values[c.name])}</div>`).join('');
+  return `${head}
     ${d.original ? `<div class="ev-metrics"><div><span>Source row</span><strong>#${d.row}</strong></div>
       <div><span>Actual</span><strong>${evNumber(d.original.actual)}</strong></div>
       <div><span>Validation · #${d.original.query.id}${d.original.query.threshold != null ? ' at '+esc(d.original.query.threshold) : ''}</span><strong>${evNumber(d.original.pred)}</strong></div>
       ${d.original.query.compare ? `<div><span>Validation · #${d.original.query.compare}</span><strong>${evNumber(d.original.other)}</strong></div>` : ''}</div>` : ''}
-    ${result ? `<div class="ev-output"><strong>${result.output ? plural(result.rows,'prediction')+' saved to '+esc(result.output) : 'Prediction · '+evNumber(result.preview[0].prediction)}</strong>
-      ${result.warnings.map(w=>`<p>${esc(w)}</p>`).join('')}${result.preview.length ? evTable(Object.keys(result.preview[0]),result.preview.map(row=>Object.values(row).map(evNumber))) : ''}</div>` : ''}
-    ${d.why ? evaluationWhy(d.why) : ''}
-    ${d.schema ? `<form id="ev-predict"><div class="ev-controls"><button class="btn primary">Predict row</button>
-      <button class="btn" type="button" data-action="ev-explain">Explain prediction</button>
-      <span class="dim">${d.row ? 'Based on source row #'+d.row : 'Blank fields are treated as missing'}</span></div>
-      <div class="ev-fields">${d.schema.columns.map((c,i) => {
-        const v = Object.hasOwn(d.values,c.name) ? d.values[c.name] ?? '' : '';
-        return `<label>${esc(c.name)} ${c.used ? '' : '· excluded'}<input type="${c.dtype === 'numeric' ? 'number' : 'text'}" step="any" data-feature="${i}" value="${esc(v)}" ${c.categories ? 'list="ev-cat-'+i+'"' : ''}
-          placeholder="${c.dtype === 'numeric' ? esc(c.min)+' – '+esc(c.max) : 'Category'}">
-          ${c.categories ? `<datalist id="ev-cat-${i}">${c.categories.map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist>` : ''}</label>`;
-      }).join('')}</div></form>` : ''}`;
+    <div class="whatif"><form id="ev-predict"><h2>${d.row ? 'Source row #'+d.row : 'A typical row'}</h2><p class="dim">Change anything. The prediction follows.</p>
+      ${fields(used.slice(0,10))}
+      ${used.length > 10 ? `<details ${d.more ? 'open' : ''}><summary data-action="ev-more">${plural(used.length-10,'more input')}, less important</summary>${fields(used.slice(10))}</details>` : ''}
+      ${ignored.length ? `<p class="dim">The winner does not use ${ignored.map(([c]) => esc(c.name)).join(', ')}.</p>` : ''}
+      <button hidden></button></form>
+    <section id="what-now" aria-label="Prediction"><div aria-live="polite">${whatIf(run,d)[0]}</div><div>${whatIf(run,d)[1]}</div></section></div>
+    <p class="dim">The packaged model was refitted on all rows, so predictions here can differ from the validation results.</p>`;
 }
 
 function renderEvaluation(run) {
   const d = run.evaluation;
   return `<div class="evaluation">
-    ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
-    <div ${d.busy ? 'inert' : ''}>${d.play ? evaluationPlayground(run,d) : evaluationDebugger(run,d)}</div></div>`;
+    ${d.error && !(d.play && d.inputs) ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
+    <div ${d.busy === true ? 'inert' : ''}>${d.play ? evaluationPlayground(run,d) : evaluationDebugger(run,d)}</div></div>`;
 }
 
 function bindEvaluation() {
-  const current = () => state.run.evaluation;
+  const current = () => state.run?.evaluation;
   // `quiet` leaves the page alone until the answer arrives, for controls still being moved.
   async function request(action, extra = {}, {scroll = false, quiet = false} = {}) {
     const run = state.run, d = current();
     if (d.busy) { d.next = [action,extra,{scroll,quiet}]; return; }   // the latest request wins
-    d.busy = true;
+    d.busy = quiet ? 'quietly' : true;
     d.error = '';
     let q = {...d.query, offset:0, ...extra};
     const from = document.activeElement?.dataset, asked = d.query.threshold;
@@ -207,47 +234,55 @@ function bindEvaluation() {
         if (best != null && best !== Number(q.threshold)) d.result = await ask({...(q = {...q,threshold:best}),action});
         moved = d.query.threshold !== asked;
         d.query = moved ? {...q,threshold:d.query.threshold} : q;
-      } else if (action === 'row' || action === 'schema') {
-        d.schema ??= await ask({action:'schema'});
+      } else if (action === 'row' || action === 'typical') {
+        d.inputs ??= await ask({action:'typical'});
         if (action === 'row') {
           d.values = await ask({action,id:q.id,row:q.row});
           d.original = {...d.result.rows.find(r => r.row === Number(q.row)), query:d.query};
           d.row = q.row;
-          d.prediction = d.why = null;
           d.play = true;
+        } else {
+          d.values = {...d.inputs.row};
+          d.row = d.original = null;
         }
+        d.saved = d.what = null;
+        d.what = await ask({action:'whatif', values:d.values});
       } else if (action === 'slices' || action === 'learning') {
         d[action] = await ask({action,id:q.id});
-      } else if (action === 'explain') {
-        d.why = await ask({action, values:d.values});
+      } else if (action === 'whatif') {
+        d.what = await ask({action, values:d.values});
       } else {
-        d.prediction = await ask({action, values:d.values});
+        d.saved = await ask({action}) || d.saved;
       }
     } catch (err) { d.error = errText(err); }
     finally {
       d.busy = false;
-      const next = d.next || (d.play && !d.schema && !d.error && ['schema']);
+      const next = d.next || (d.play && !d.inputs && !d.error && ['typical']);
       d.next = null;
       if (state.run === run && run.page === 'evaluation') {
         if (next) return request(...next);
         if (quiet && moved) return;   // mid-drag: letting go asks again
+        if (action === 'whatif' && $('what-now')) {
+          whatIf(run,d).forEach((html,i) => { $('what-now').children[i].innerHTML = html; });
+          return;
+        }   // the inputs stay as they are
         const held = quiet ? document.activeElement?.dataset : from;
         render();
         if (held?.cost) refocus(`[data-cost=${held.cost}]`);
         else if (held?.eval) refocus(`[data-eval=${held.eval}]`);
         if (scroll && !d.error) $('ev-rows')?.scrollIntoView();
-        else if (['row','schema'].includes(action)) main.scrollTop = 0;
+        else if (action === 'row') main.scrollTop = 0;
       } else if (moved) d.query = q;   // left before it settled: keep the cut-off the numbers belong to
     }
   }
   function open(play) {
     const run = state.run, entries = evaluationCandidates(run);
     run.page = 'evaluation';
-    run.evaluation ??= {query:{id:entries.find(e=>e.id === run.winnerId)?.id ?? entries[0]?.id,offset:0}, values:Object.create(null), costs:remembered(costKey(run),null)};
+    run.evaluation ??= {query:{id:entries.find(e=>e.id === run.winnerId)?.id ?? entries[0]?.id,offset:0}, costs:remembered(costKey(run),null)};
     const d = run.evaluation;
     d.play = play;
     main.scrollTop = 0;
-    if (play ? !d.schema : entries.length && !d.result) request(play ? 'schema' : 'inspect');
+    if (play ? !d.inputs : entries.length && !d.result) request(play ? 'typical' : 'inspect');
     render();
   }
   // The query takes the new cut-off at once, so a register click never sends an older one.
@@ -258,6 +293,8 @@ function bindEvaluation() {
     $('cut-view').innerHTML = cutoffView(d,at);
     main.querySelector('[data-eval=threshold]').value = at;
   }
+  let settling;
+  const rescore = () => { if (current()?.play) request('whatif',{},{quiet:true}); };
   const settle = () => request('inspect',{filter:'',row:''},{quiet:true});
   Object.assign(actions, {
     evaluation: () => open(false),
@@ -273,12 +310,12 @@ function bindEvaluation() {
     'ev-prev': () => request('inspect',{offset:current().query.offset-30},{scroll:true}),
     'ev-next': () => request('inspect',{offset:current().query.offset+30},{scroll:true}),
     'ev-row': el => request('row',{row:el.dataset.row}),
-    'ev-clear'() { Object.assign(current(),{values:Object.create(null),row:null,original:null,prediction:null,why:null,error:''}); render(); },
+    'ev-typical': () => request('typical'),
+    'ev-more'() { current().more = !current().more; },   // the browser opens it; this keeps it open through a render
     'ev-slices': () => request('slices'),
     'ev-learning': () => request('learning'),
     'ev-slice': el => request('inspect',{where:current().slices.slices[el.dataset.i].where,filter:'',row:''},{scroll:true}),
     'ev-unslice': () => request('inspect',{where:null}),
-    'ev-explain'() { fillValues(); request('explain'); },
     'ev-register'() {
       const run = state.run, q = current().query;
       Object.assign(prodState(),{add:true,dir:run.dir,note:'',name:'',error:'',notice:'',
@@ -311,23 +348,18 @@ function bindEvaluation() {
       d.auto = !!evCosts(d);
       return setCutoff(d.auto ? cheapest(d.result.cutoffs,d.costs)[0] : null);
     }
-    if (e.target.dataset.feature == null) return;
-    d.values[d.schema.columns[e.target.dataset.feature].name] = e.target.value;
-    d.prediction = d.why = null;
-    for (const shown of main.querySelectorAll('.ev-output')) shown.remove();
+    const {feature = e.target.dataset.slide, slide} = e.target.dataset;
+    if (feature == null) return;
+    d.values[d.inputs.inputs[feature].name] = e.target.value;
+    const twin = main.querySelector(slide == null ? `[data-slide="${feature}"]` : `[data-feature="${feature}"]`);
+    if (twin && e.target.value !== '') twin.value = e.target.value;
+    clearTimeout(settling);
+    settling = setTimeout(rescore,80);
   });
-  // Every schema column is sent, blank when untouched.
-  const fillValues = () => {
-    const d = current();
-    d.values = Object.fromEntries(d.schema.columns.map(c => [c.name,Object.hasOwn(d.values,c.name) ? d.values[c.name] : '']));
-  };
   main.addEventListener('submit', e => {
     if (!['ev-predict','ev-search'].includes(e.target.id)) return;
     e.preventDefault();
     if (e.target.id === 'ev-search') request('inspect',{row:e.target.elements.row.value},{scroll:true});
-    else {
-      fillValues();
-      request('predict');
-    }
+    else rescore();
   });
 }

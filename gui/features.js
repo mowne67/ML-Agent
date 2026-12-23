@@ -25,7 +25,7 @@ function featureSummary(run) {
   if (!recipe && !compare) return '';
   return `<details class="xp-progress"><summary>${recipe ? esc(recipe.name)+' · '+plural(recipe.steps.length,'derived feature') : 'Compare input importance'}</summary>
     ${recipe ? recipe.steps.map(s=>`<div><b>${esc(s.name)}</b> · ${esc(featureLabel(s))}</div>`).join('') : ''}
-    ${recipe?.keep ? `<p>Selected after encoding · ${esc(run.selectedFeatures?.join(', ') || 'Pending fit')}</p>`:''}
+    ${recipe?.keep ? `<p>Selected after encoding · ${esc(run.selectedFeatures?.join(', ') || (run.ensemble?.status === 'measured' && !run.running ? 'Each model in the ensemble selected its own' : 'Pending fit'))}</p>`:''}
     ${compare}</details>`;
 }
 
@@ -40,7 +40,9 @@ function renderFeatures() {
     <button class="btn" data-action="choose-task" data-task="supervised">${f.review ? 'Back to setup' : 'Set up a run'}</button></header>`;
   if (!f.review) return `<div class="page xp">${head}<h2>Saved feature sets</h2>${library || '<p class="dim">Save a set to reuse it with another run in this project.</p>'}</div>`;
   const p=f.review.profile, op=d.op, input=d.input;
-  const choices=Object.entries(p.columns).filter(([c,v])=>(!p.excluded.includes(c)||f.allow.has(c)) &&
+  // A date or text column that hardly repeats is left out, but its parts can be used.
+  const partsOnly=c=>p.identifiers.includes(c)&&p.columns[c].kind&&!f.allow.has(c);
+  const choices=Object.entries(p.columns).filter(([c,v])=>(!p.excluded.includes(c)||f.allow.has(c)||partsOnly(c)) &&
     (!numericOps.includes(op)||v.dtype==='numeric')).map(([c])=>[c,c]);
   const pair=pairedOps.includes(op), history=['lag','rolling'].includes(op);
   const fields = `<label>Operation<select name="op">${studioOptions(Object.entries(featureOps),op)}</select></label>
@@ -59,6 +61,7 @@ function renderFeatures() {
       <button class="link" data-action="fe-edit" data-index="${i}">Edit</button><button class="link" data-action="fe-remove" data-index="${i}">Remove</button></div>`).join('')}
       <form id="fe-step"><h3>${d.edit==null?'Add a transformation':'Edit transformation'}</h3><div class="xp-fields">${fields}</div>
       <label><input type="checkbox" name="derived_only" ${input.derived_only?'checked':''}> Use the first input only to compute features. Omit its raw values from the model.</label>
+      ${choices.some(([c])=>partsOnly(c))?'<p class="note">Dates and text that hardly repeat are always used this way.</p>':''}
       ${history?`<p class="note">${f.use==='time'?'Use observations strictly before the input timestamp from the fitted training history. The clock must be supplied at prediction time.':'Choose future data and a time column in run setup first.'}</p>`:''}
       ${op==='formula'?'<p class="note">Use x, numbers, +, −, *, /, sqrt, abs and log1p. Invalid numeric results become missing.</p>':''}
       ${!choices.length?'<p class="note">No eligible inputs for this operation.</p>':''}
@@ -149,7 +152,8 @@ function bindFeatures() {
     if (e.target.id!=='fe-step') return;
     e.preventDefault();
     const step=Object.fromEntries(new FormData(e.target)), d=featureDraft();
-    if (step.derived_only) step.derived_only=true;
+    const p=state.form.review.profile;
+    if (step.derived_only || p.identifiers.includes(step.column)&&p.columns[step.column].kind&&!state.form.allow.has(step.column)) step.derived_only=true;
     step.name=step.name.trim();
     if (step.value && step.op!=='formula') step.value=Number(step.value);
     if (!step.name || state.form.columns.includes(step.name) || d.recipe.steps.some((s,i)=>i!==d.edit && s.name===step.name)) {

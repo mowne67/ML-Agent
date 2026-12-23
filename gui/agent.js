@@ -70,7 +70,7 @@ function labReview(d,p) {
     ${p.score_target!=null && (lowerIsBetter(p.metric)?p.cv<=p.score_target:p.cv>=p.score_target) ? '<p class="note">The reference already meets your target. If its rerun also qualifies, no new candidates will train.</p>':''}
     <p>Autopilot reruns the baseline and selected candidates in order. It checks the ${p.budget} s budget between candidates${p.score_target==null?'':' and stops at CV '+(lowerIsBetter(p.metric)?'≤ ':'≥ ')+esc(p.score_target)}. The branch reuses the parent’s holdout.</p>
     <label>Decision note<input name="reason" maxlength="500" placeholder="Optional rationale for future planning" value="${esc(d.reason)}"></label>
-    <div class="lab-actions"><button class="btn primary" ${!valid || state.live?.running?'disabled':''}>Approve and run</button>
+    <div class="lab-actions"><button class="btn primary" ${valid?'':'disabled'}>Approve and run</button>
       <button class="btn" type="button" data-action="lab-reject">Reject plan</button>
       <button class="btn quiet" type="button" data-action="lab-review">Ask for review</button></div></form>`;
 }
@@ -125,7 +125,7 @@ function bindLab() {
       if (launch) {
         d.tab='history';
         recordWork('run',launch.dir,'Approved plan · Training branch',target);
-        state.live={...launch,threadOwner:target,project:owner,running:true,planner:'manual',profile:null,status:'Checking the parent dataset',experiments:[]};
+        launched({...launch,threadOwner:target,project:owner,planner:'manual',status:'Checking the parent dataset'});
         if (project.id===owner) await openTab(runKey(launch.dir));
       }
     } catch(err) { d.error=errText(err); }

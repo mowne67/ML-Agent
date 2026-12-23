@@ -76,6 +76,16 @@ def validate(recipe, profile, time_col):
             formula(step.get("value"), pd.Series([1.0]))
 
 
+def release(recipe, profile):
+    """A date or a text that never repeats is no input as it stands, but its parts are. Take
+    such columns off the excluded list when the recipe uses only their parts."""
+    steps = recipe.get("steps") if isinstance(recipe, dict) else None
+    parts = {s.get("column") for s in steps or [] if isinstance(s, dict) and s.get("derived_only") is True}
+    parts = {c for c in parts & set(profile["identifiers"]) if profile["columns"][c].get("kind")}
+    for key in ("identifiers", "excluded"):
+        profile[key] = [c for c in profile[key] if c not in parts]
+
+
 def derived_only(steps):
     return {s["column"] for s in steps if s.get("derived_only")}
 

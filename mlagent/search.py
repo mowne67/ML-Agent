@@ -1,5 +1,7 @@
 """Sequential, resumable TPE search over the managed parameter bounds."""
-from .planner import ExperimentPlan
+from .planner import ExperimentPlan, _known
+
+MODELS = ["hist_gbdt", "xgboost", "lightgbm", "catboost", "extra_trees"]
 
 
 class Pruned(Exception):
@@ -18,6 +20,15 @@ class OptunaPlanner:
         self.study = optuna.create_study(
             direction="maximize", sampler=optuna.samplers.TPESampler(seed=seed, n_startup_trials=3),
             pruner=optuna.pruners.MedianPruner(n_startup_trials=3, n_warmup_steps=0))
+        for plan in _known(prof):
+            if plan.model in MODELS:
+                hp = plan.hyperparams
+                rounds = hp.get("max_iter", hp.get("n_estimators", 100))
+                self.study.enqueue_trial({"model": plan.model, "max_depth": min(10, max(2, int(hp.get("max_depth", 6)))),
+                                          "rounds": min(250, max(50, round(rounds / 25) * 25)),
+                                          "learning_rate": min(.3, max(.015, hp.get("learning_rate", .1))),
+                                          "balance": plan.balance if plan.balance == "weighted" else "none"},
+                                         skip_if_exists=True)
         # Repeat ask/tell in order so resuming also advances the seeded sampler.
         for row in history:
             if row["stage"] == "iterate":
@@ -26,7 +37,7 @@ class OptunaPlanner:
 
     def propose(self, prof, history):
         trial = self.trial = self.study.ask()
-        model = trial.suggest_categorical("model", ["hist_gbdt", "xgboost", "lightgbm", "catboost", "extra_trees"])
+        model = trial.suggest_categorical("model", MODELS)
         hp = {"max_depth": trial.suggest_int("max_depth", 2, 10)}
         rounds = trial.suggest_int("rounds", 50, 250, step=25)
         hp["max_iter" if model == "hist_gbdt" else "n_estimators"] = rounds

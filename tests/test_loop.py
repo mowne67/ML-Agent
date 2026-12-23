@@ -261,7 +261,7 @@ def stub_client(*proposals):
 def proposal(**overrides):
     base = dict(stop=False, rationale="because", model="rf", hyperparams=[],
                 impute_numeric="median", encode_categorical="onehot",
-                scale="none", drop_columns=[])
+                scale="none", drop_columns=[], new_features=[])
     return PlanProposal(**{**base, **overrides})
 
 

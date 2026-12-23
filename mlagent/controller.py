@@ -13,15 +13,17 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from . import ensemble, policy, tools, reproduce, features
+from . import ensemble, policy, tools, report, reproduce, features
 from .persistence import dataset_id, environment, run_lease, write_json
 from .experiments import ManualPlanner
 from .search import OptunaPlanner, Pruned
 from .planner import ExperimentPlan, baseline_plan
 
 MAX_CONSECUTIVE_REJECTIONS = 3
+SCREEN_FROM = 5    # screening starts once the development rows are this many times the sample
 
 
 @dataclass
@@ -42,6 +44,9 @@ class RunConfig:
     parent_run: str | None = None
     features: dict | None = None
     ensemble: bool = True              # average the leaders when cross-fitted weights beat the best one
+    screen_rows: int = 10_000          # on big tables, drop clearly weaker candidates on this many rows; 0 disables
+    reuse: bool = True                 # start from what earlier runs on this table found
+    earlier: dict | None = None        # what they found, looked up once when the run starts
 
 
 @dataclass
@@ -96,7 +101,10 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
     # The baseline, the offline planner and the LLM's must_drop list all read `excluded`.
     prof["allowed"] = sorted(set(cfg.allow) & set(prof["excluded"]))
     prof["excluded"] = [c for c in prof["excluded"] if c not in prof["allowed"]]
+    if cfg.earlier:
+        prof["earlier"] = cfg.earlier
     if cfg.features:
+        features.release(cfg.features, prof)
         features.validate(cfg.features, prof, cfg.time_col)
         prof["features"] = cfg.features
         # A history clock is passed to the transformer, never to the estimator.
@@ -204,13 +212,17 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
         write_json(out_dir / "run.json", record)
         return record
 
+    def upcoming():
+        """Labels of the plans still to come, when the planner works from a fixed list."""
+        return planner.upcoming(prof) if hasattr(planner, "upcoming") else None
+
     if best is None:
         best = float("-inf")
     if not saved:
         progress()
     emit({
         "event": "start", "experiments": experiments, "budget": {"elapsed_s": round(budget.elapsed, 2), "experiments": budget.experiments, "tokens": budget.tokens}, "data": cfg.data, "profile": prof, "metric": metric,
-        "planner": getattr(planner, "name", type(planner).__name__),
+        "planner": getattr(planner, "name", type(planner).__name__), "next": upcoming(),
         "validation": {"cv": _cv_name(cfg, prof["task"]), "folds": cfg.folds,
                        "holdout_rows": 0 if hold is None else len(hold)},
         "limits": {"budget_s": budget.budget_s, "max_experiments": budget.max_experiments,
@@ -220,7 +232,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     def record_and_emit(record: dict) -> None:
         experiments.append(record)
         progress()
-        emit({"event": "experiment", "record": record,
+        emit({"event": "experiment", "record": record, "next": upcoming(),
               "budget": {"elapsed_s": round(budget.elapsed, 2), "experiments": budget.experiments,
                          "tokens": budget.tokens}})
 
@@ -284,8 +296,38 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
             return pool.submit(measure, pipe, record)
         return measure(pipe, record)
 
+    # On a big table a weak model costs as much as a strong one. A fixed sample is enough
+    # to see that it is far behind. Rows keep their order, so forward splits stay forward.
+    sample = None
+    if (cfg.screen_rows and not manual and not sweep and "clock" not in prof
+            and len(X) >= SCREEN_FROM * cfg.screen_rows):
+        sample = np.sort(np.random.default_rng(cfg.seed).choice(len(X), cfg.screen_rows, replace=False))
+
+    def screen(pipe, record):
+        """Score one candidate on the sample. Return why it is not worth the full table, if it is not."""
+        try:
+            quick = tools.evaluate(pipe, X.iloc[sample], y.iloc[sample], prof["task"], metric, seed=cfg.seed,
+                                   folds=3, groups=None if groups is None else groups[sample], ordered=ordered)
+        except Exception:   # a class too rare for the sample says nothing about the model
+            return None
+        record["screen"] = quick["fold_scores"]
+        peers = [e["screen"] for e in experiments if e["status"] == "ok" and e.get("screen")]
+        if not peers:
+            return None
+        lead = np.array(max(peers, key=np.mean))
+        gap = lead - quick["fold_scores"]
+        # ponytail: a model that only pulls ahead with many rows can be lost here, so it has to
+        # trail on every fold and by more than twice the fold spread.
+        if gap.min() <= 0 or gap.mean() <= 2 * max(lead.std(), np.std(quick["fold_scores"])):
+            return None
+        return (f"Scored {_display(np.mean(quick['fold_scores']), metric):.4g} on a sample of {len(sample):,} rows, "
+                f"clearly behind {_display(lead.mean(), metric):.4g}. Not trained on the full table")
+
     def measure(pipe, record):
         try:
+            weak = screen(pipe, record) if sample is not None and record["stage"] != "ensemble" else None
+            if weak:
+                return record | {"status": "pruned", "error": weak}
             record |= tools.evaluate(pipe, X, y, prof["task"], metric, seed=cfg.seed, folds=cfg.folds,
                                      groups=groups, ordered=ordered,
                                      prune=planner.check if sweep and record["stage"] == "iterate" else None,
@@ -455,20 +497,30 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     run_record["partitions"] = partitions
     if replay:
         run_record["replay"] = reproduce.compare(replay, run_record, recipe["environment"])
+    spread = tools.run_range(out_dir, run_record, {"task": prof["task"]})
     if not replay and hold is not None and "holdout" not in run_record:
-        raw = tools.score_holdout(pipe, X, y, hold, cfg.target, metric, cfg.seed)
+        raw = tools.score_holdout(pipe, X, y, hold, cfg.target, metric, cfg.seed, spread)
         run_record["holdout"] = {"rows": len(hold), "score": round(_display(raw["score"], metric), 6),
-                                 "interval": _span(raw["interval"], metric)}
+                                 "interval": _span(raw["interval"], metric),
+                                 **({"covered": raw["covered"]} if "covered" in raw else {})}
         write_json(out_dir / "run.json", run_record)
 
     # The holdout has done its one job; the packaged model learns from every row.
     fitted = tools.train(pipe, full.drop(columns=[cfg.target]), full[cfg.target])
     schema = tools.make_schema(full, prof, metric)
     schema["model"] = "custom" if custom else winning_plan.model
+    if spread:
+        schema["range"] = run_record["range"] = spread
+    # What the winner computes itself, whether the run or its own plan asked for it.
+    added = [f.step() for p in (winning_plan, *(m.plan for m in winning_plan.members)) for f in p.features]
+    if added:
+        schema["features"] = {**(cfg.features or {"name": "Planner"}),
+                              "steps": [*(cfg.features or {}).get("steps", []), *added]}
     if cfg.features:
-        schema["features"] = cfg.features
+        schema.setdefault("features", cfg.features)
         try:
-            run_record["selected_features"] = list(map(str, fitted[:-1].get_feature_names_out()))
+            if not winning_plan.members:   # each model in an ensemble selects its own
+                run_record["selected_features"] = list(map(str, fitted[:-1].get_feature_names_out()))
         except (AttributeError, ValueError):
             pass  # a component need not name its outputs
         if "clock" in prof:
@@ -485,6 +537,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     run_record["package_bytes"] = (out_dir / "predictor.joblib").stat().st_size
     (out_dir / "report.md").write_text(_report(run_record, leaderboard))
     run_record["artifacts"]["report.md"] = str(out_dir / "report.md")
+    (out_dir / "report.html").write_text(report.html(run_record, out_dir))
+    run_record["artifacts"]["report.html"] = str(out_dir / "report.html")
     run_record["out_dir"] = str(out_dir)
     run_record["status"] = "completed"
     run_record["finished_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -587,6 +641,27 @@ def _holdout_note(run_record: dict) -> list[str]:
             f"**{h['score']:.6g}**{_between(h.get('interval'))}.", ""]
 
 
+def _range_note(run_record: dict) -> list[str]:
+    r = run_record.get("range")
+    if not r:
+        return []
+    held = (run_record.get("holdout") or {}).get("covered")
+    return [f"{r['level']:.0%} of validation rows landed between {r['low']:+.4g} and {r['high']:+.4g} of their prediction. "
+            "Each prediction carries the range of rows predicted about the same."
+            + (f" On the holdout it held {held:.0%} of the rows." if held is not None else ""), ""]
+
+
+def _earlier_note(run_record: dict) -> list[str]:
+    plans = (run_record["profile"].get("earlier") or {}).get("plans", [])
+    if not plans:
+        return []
+    names = ", ".join(f"`{n}`" for n in dict.fromkeys(p["run"] for p in plans))
+    return [f"- The search started from the best plans of {names}."
+            + ("" if all(p["clean"] for p in plans) else
+               " Those runs drew a different holdout, so some of today's holdout rows helped choose the "
+               "starting plans. The holdout score leans slightly optimistic.")]
+
+
 def _report(run_record: dict, leaderboard: list[dict]) -> str:
     prof = run_record["profile"]
     winner = run_record["winner"]
@@ -619,6 +694,7 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
         *([f"CV target: {run_record['queue']['score_target']} (checked after each batch).", ""]
           if run_record.get("queue", {}).get("score_target") is not None else []),
         *_holdout_note(run_record),
+        *_range_note(run_record),
         "## Leaderboard",
         "",
         "| rank | model | score | std | fit s | ms/1k | features |",
@@ -633,13 +709,7 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
     lines += ["", "## Columns excluded before training", ""]
     if prof["excluded"]:
         for c in prof["excluded"]:
-            why = (
-                f"leakage candidate, single-column score {prof['leakage_candidates'][c]}"
-                if c in prof["leakage_candidates"]
-                else "one distinct value per row" if c in prof["identifiers"]
-                else "constant"
-            )
-            lines.append(f"- `{c}` — {why}")
+            lines.append(f"- `{c}` — {tools.why_excluded(prof, c)}")
     else:
         lines.append("- none")
     if prof.get("allowed"):
@@ -661,6 +731,7 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
               *(["- The ensemble's weights were chosen on the validation rows that also score it, so its "
                  "leaderboard score leans optimistic. The cross-fitted score in the Winner section does not."]
                 if winner["stage"] == "ensemble" else []),
+              *_earlier_note(run_record),
               "- Feature importance is permutation-based on a single 25% split and is unstable for correlated columns.",
               "- Leakage detection is a single-column screen; it cannot see leaks that require two columns together.",
               f"- Only {len(leaderboard)} candidate(s) produced a valid score out of "
@@ -668,7 +739,7 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
               ]
     pruned = [e for e in run_record["experiments"] if e["status"] == "pruned"]
     if pruned:
-        lines.append(f"- Optuna pruned {len(pruned)} trial(s). Partial scores are excluded from ranking.")
+        lines.append(f"- {len(pruned)} candidate(s) were stopped early. Partial scores are excluded from ranking.")
     if rejected:
         lines.append(f"- {len(rejected)} plan(s) rejected by the policy gate: "
                      + "; ".join(r["rejection_reasons"][0] for r in rejected))

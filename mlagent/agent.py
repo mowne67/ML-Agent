@@ -6,7 +6,7 @@ import sys
 
 from . import policy, tools
 from .cli import load_env, make_planner
-from .planner import ExperimentPlan, _sequence
+from .planner import ExperimentPlan, _sequence, refine
 
 
 def compatible(parent, record):
@@ -33,16 +33,7 @@ def offline(profile, winner, focus):
     if focus == "speed":
         alternatives.sort(key=lambda p: p.model not in ("ridge", "logreg", "linear_svc"))
     elif focus == "refine":
-        for name, values in {"hist_gbdt": [3, 6, 9], "rf": [5, 10, 15],
-                             "xgboost": [3, 6, 9], "catboost": [3, 6, 9], "lightgbm": [3, 6, 9], "ridge": [.1, 5, 20],
-                             "logreg": [.1, .5, 2], "linear_svc": [.1, 1, 2]}.items():
-            if winner.model == name:
-                key = "max_depth" if name in ("hist_gbdt", "rf", "xgboost", "lightgbm", "catboost") else "alpha" if name == "ridge" else "C"
-                variants = [winner.model_copy(update={
-                    "hyperparams": {**winner.hyperparams, key: value},
-                    "rationale": f"Isolate the effect of {key}={value} on the current winner."
-                }) for value in values]
-                alternatives = variants + alternatives
+        alternatives = refine(winner) + alternatives
     return iter(alternatives)
 
 

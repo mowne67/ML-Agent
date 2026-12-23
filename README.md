@@ -27,6 +27,7 @@ flowchart LR
 ```
 
 - **The planner only proposes.** It sees column names, summary stats and earlier scores, never your rows.
+- **Earlier runs count.** A new run on the same data and target starts from the best settings found so far.
 - **The leaders are averaged when it helps.** An ensemble is measured only if weights learned on the other folds beat the best single model, and it wins only on its own cross-validated score.
 - **The holdout is touched once,** so the score in the report is an honest estimate.
 - **Every run is reproducible.** The recipe, data fingerprint and library versions are saved with it.
@@ -38,7 +39,7 @@ Requires Python 3.10+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 uv run mlagent run demo:breast_cancer --target target --planner fake   # offline, no account
-uv run mlagent predict runs/<timestamp> new_rows.csv --out predictions.csv   # --proba adds class probabilities
+uv run mlagent predict runs/<timestamp> new_rows.csv --out predictions.csv   # --proba or --range adds detail
 ```
 
 On macOS, if loading `libomp.dylib` fails, run `brew install libomp`.
@@ -66,7 +67,8 @@ uv run mlagent run kaggle:owner/dataset/heart.csv --target target --planner fake
 runs/<timestamp>/
 ├── predictor.joblib    # refit on every row, ready for `mlagent predict`
 ├── leaderboard.csv     # every experiment: fold mean, spread, 95% interval
-├── report.md           # holdout score, winner, rationale
+├── report.html         # the result on one page with charts, ready to share
+├── report.md           # the same as text
 ├── recipe.json         # settings + data fingerprint, for resume / fork / replay
 ├── run.json            # experiments as they finish (crash-safe)
 ├── requirements.lock   # library versions
@@ -79,6 +81,9 @@ runs/<timestamp>/
 cd gui && npm ci && npm start      # or `npm run app` on macOS for /Applications/MLAgent.app
 ```
 
+On a Mac you can also use the app without this checkout. Its first launch offers to
+fetch Python and the libraries into its own folder.
+
 ![Project overview: predict, forecast or cluster, and follow a model from data to production](docs/images/overview.png)
 
 The app drives the same CLI and adds a workspace around it:
@@ -87,14 +92,14 @@ The app drives the same CLI and adds a workspace around it:
 |---|---|
 | **Data Studio** | Import files or a database query, explore quality, transform with SQL, save and compare versions |
 | **Features** | Build feature recipes (interactions, bins, dates, lags) that fit inside CV folds |
-| **New run** | Predict, forecast or cluster. Flags leaky columns before any training |
+| **New run** | Predict, forecast or cluster. Shows why a column looks leaky before any training. Queue the next run while one trains |
 | **Diagnose** | Compare a run's candidates row by row, pick a cut-off from what mistakes cost, find weak groups, learning curves, calibration |
-| **Try it** | Score edited inputs or a file with the winner, and explain a prediction |
+| **Try it** | Change inputs and watch the prediction, its range and what moved it. Score a file |
 | **Experiments** | Hand-edit and queue candidates, set latency and size goals, package custom Python as a run |
 | **Agent Lab** | Give a goal, review the agent's proposed experiments, approve and autopilot |
 | **Code** | Open the winner as a Python pipeline, kernel-aware notebooks and console, project environments |
 | **Reproduce** | Rebuild a winner offline and check that fold scores match. Export replay ZIPs |
-| **Production** | Register, gate promotion on checks, serve over local FastAPI, monitor drift, export Docker or ONNX |
+| **Production** | Register, gate promotion on checks, serve over local FastAPI, score on a schedule, monitor drift, export Docker or ONNX |
 | **Assistant** | Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP |
 
 Each tool is covered step by step in the **[guide](docs/guide.md)**.

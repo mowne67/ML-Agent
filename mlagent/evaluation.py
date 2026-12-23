@@ -15,6 +15,7 @@ from sklearn.metrics import (confusion_matrix, precision_recall_curve, roc_curve
 from . import tools
 from .cli import load_frame
 from .persistence import dataset_id
+from .serving import with_range
 
 
 def cutoffs(positive, p):
@@ -113,6 +114,44 @@ class Evaluation:
                 frame[name] = frame[name].map(lambda v: lookup.get(str(v), v))
         return frame
 
+    @cached_property
+    def typical(self):
+        """A filled-in row to start from, and what the model does with each input."""
+        entry = next(e for e in self.run["experiments"] if e["id"] == self.run["winner"]["id"])
+        # A local component replaces parts of the pipeline, so its plan does not say what it ignores.
+        ignored = set() if entry.get("component") else set(entry["plan"]["drop_columns"])
+        try:
+            source = self.source
+        except (ValueError, OSError, SystemExit):
+            source = None
+        weight = {r["column"]: r["importance"] for r in self.run.get("importances", [])}
+        row, inputs = {}, []
+        for spec in self.schema["columns"]:
+            values = source[spec["name"]].dropna() if source is not None else pd.Series(dtype=object)
+            whole = spec["dtype"] == "numeric" and len(values) > 0 and bool((values.astype(float) % 1 == 0).all())
+            if spec["dtype"] == "numeric":
+                middle = values.median() if len(values) else ((spec.get("min") or 0) + (spec.get("max") or 0)) / 2
+                value = round(float(middle)) if whole else float(f"{float(middle):.4g}")
+            elif spec.get("kind") or not len(values):
+                value = spec.get("example") or (spec.get("categories") or [""])[0]
+            else:
+                value = tools._jsonable(values.mode().iloc[0])
+            row[spec["name"]] = value
+            inputs.append({**spec, "whole": whole, "ignored": spec["name"] in ignored, "weight": weight.get(spec["name"], 0)})
+        # What matters most comes first, so a wide table opens on the inputs worth moving.
+        return {"row": row, "inputs": sorted(inputs, key=lambda i: (i["ignored"], -i["weight"]))}
+
+    def whatif(self, opts):
+        """Score one edited row, and say what moves it away from a typical one."""
+        frame = self.entered(opts["values"])
+        warnings = tools.validate_X(frame, self.schema)
+        result = self.explain({"values": opts["values"], "positive": True})
+        spread = tools.run_range(self.root, self.run, self.schema)
+        if spread:
+            low, high = with_range([result["output"]], spread)
+            result |= {"low": float(low[0]), "high": float(high[0])}
+        return {**result, "warnings": warnings}
+
     def explain(self, opts):
         """Why the packaged model scored one row the way it did."""
         names = [c["name"] for c in self.schema["columns"]]
@@ -128,8 +167,9 @@ class Evaluation:
         model = self.predictor
         prediction = model.predict(row)[0]
         if hasattr(model, "predict_proba"):
-            k = list(model.classes_).index(prediction)
-            score, of = (lambda X: model.predict_proba(X)[:, k]), f"P({prediction})"
+            # A what-if follows one class, so the number moves smoothly when the prediction flips.
+            k = 1 if opts.get("positive") and len(model.classes_) == 2 else list(model.classes_).index(prediction)
+            score, of = (lambda X: model.predict_proba(X)[:, k]), f"P({model.classes_[k]})"
         elif self.classify:
             score, of = (lambda X: (model.predict(X) == prediction).astype(float)), f"share predicted {prediction}"
         else:
@@ -137,7 +177,12 @@ class Evaluation:
         # ponytail: one input at a time is swapped for values from 100 other rows, so
         # effects ignore interactions and do not add up to the prediction. Use exact
         # TreeSHAP per model family if additive attributions are needed.
-        back = self.source[names].sample(min(100, len(self.source)), random_state=0)
+        try:
+            back = self.source[names].sample(min(100, len(self.source)), random_state=0)
+        except (ValueError, OSError, SystemExit):
+            if not opts.get("positive"):
+                raise
+            back = self.entered(self.typical["row"])[names]
         cols = names[:60]
         base = pd.concat([row] * len(back), ignore_index=True)
         parts = []
@@ -150,7 +195,7 @@ class Evaluation:
         shown = json.loads(row.to_json(orient="records", double_precision=15))[0]
         return {"prediction": prediction, "of": of, "output": output, "typical": float(score(back).mean()),
                 "effects": [{"name": cols[i], "value": shown[cols[i]], "effect": float(effects[i])}
-                            for i in np.argsort(-np.abs(effects))[:12] if effects[i]],
+                            for i in np.argsort(-np.abs(effects))[:12] if abs(effects[i]) > 1e-9 * max(1, abs(output))],
                 "skipped": len(names) - len(cols)}
 
     def slices(self, opts):
@@ -317,6 +362,9 @@ class Evaluation:
             frame = self.entered(opts["values"])
         warnings = tools.validate_X(frame, self.schema)
         out = pd.DataFrame({"prediction": self.predictor.predict(frame)})
+        spread = tools.run_range(self.root, self.run, self.schema)
+        if spread:
+            out["low"], out["high"] = with_range(out.prediction, spread)
         if hasattr(self.predictor, "predict_proba"):
             p = self.predictor.predict_proba(frame)
             out["confidence"] = p.max(axis=1)
@@ -352,7 +400,9 @@ class Evaluation:
                               .to_json(orient="records", double_precision=15))[0]
         if action == "predict":
             return self.predict(opts)
-        if action in ("explain", "slices", "learning"):
+        if action == "typical":
+            return self.typical
+        if action in ("explain", "slices", "learning", "whatif"):
             return getattr(self, action)(opts)
         raise ValueError("Unknown evaluation action.")
 

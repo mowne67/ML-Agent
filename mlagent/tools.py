@@ -9,14 +9,14 @@ from __future__ import annotations
 import json
 import platform
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from importlib.metadata import distributions
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
-from pandas.api.types import is_bool_dtype, is_numeric_dtype
+from pandas.api.types import is_bool_dtype, is_datetime64_any_dtype, is_numeric_dtype
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
@@ -41,7 +41,7 @@ from sklearn.svm import LinearSVC, LinearSVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.utils.metaestimators import available_if
 
-from .planner import ExperimentPlan
+from .planner import MAX_ONEHOT_CARDINALITY, ExperimentPlan
 
 LEAKAGE_THRESHOLD = 0.999
 LEAKAGE_SCAN_ROWS = 20_000
@@ -146,8 +146,49 @@ def _split_once(task, y, frac, seed, groups=None, ordered=False):
     return train_test_split(idx, test_size=frac, random_state=seed, stratify=stratify)
 
 
-def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str, seed: int = 0) -> dict:
-    """Fit on the dev rows, score once on the holdout. Raw scorer values (higher is better)."""
+RANGE_LEVEL = .9
+
+
+def prediction_range(saved: pd.DataFrame, level: float = RANGE_LEVEL) -> dict | None:
+    """How far the truth tends to fall from a prediction, from errors on rows each fold never
+    saw. `level` of new rows like these should land inside. Errors tend to grow with the
+    prediction, so with enough rows it is measured per band of similar predictions.
+
+    ponytail: rows in one band share a width. Fit quantile models if they still differ
+    widely in how predictable they are.
+    """
+    pred = saved.pred.astype(float).to_numpy()
+    error = saved.actual.astype(float).to_numpy() - pred
+    if len(error) < 40:   # below this the 5% tails hold a single row
+        return None
+
+    def tails(errors):
+        n, tail = len(errors), (1 - level) / 2
+        # The usual finite-sample correction: one more row than was measured.
+        low, high = int(np.floor((n + 1) * tail)) - 1, int(np.ceil((n + 1) * (1 - tail))) - 1
+        ranked = np.sort(errors)
+        return float(ranked[max(0, low)]), float(ranked[min(n - 1, high)])
+
+    low, high = tails(error)
+    spread = {"level": level, "low": low, "high": high, "rows": len(error)}
+    parts = min(5, len(error) // 100)
+    if parts > 1:
+        spread["bands"] = [[float(pred[rows].max()), *tails(error[rows])]
+                           for rows in np.array_split(np.argsort(pred, kind="stable"), parts)]
+    return spread
+
+
+def run_range(folder, record: dict, schema: dict) -> dict | None:
+    """The range saved with a run, or worked out from its validation predictions for runs older than that."""
+    if schema["task"] != "regression" or "range" in schema:
+        return schema.get("range")
+    saved = Path(folder) / f"oof-{record['winner']['id']}.parquet"
+    return prediction_range(pd.read_parquet(saved)) if saved.is_file() else None
+
+
+def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str, seed: int = 0, spread: dict | None = None) -> dict:
+    """Fit on the dev rows, score once on the holdout. Raw scorer values (higher is better).
+    With a prediction range, also the share of holdout rows that fell inside it."""
     fitted = clone(pipe).fit(X, y)
     rows = hold.drop(columns=[target])
     score = float(scorer(metric)(fitted, rows, hold[target]))
@@ -156,7 +197,12 @@ def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str, seed
         span = bootstrap(metric, hold[target], fitted.predict(rows), proba, getattr(fitted, "classes_", None), seed=seed)
     except Exception:  # the interval is a courtesy; the score above is the result
         span = None
-    return {"score": score, "interval": span}
+    result = {"score": score, "interval": span}
+    if spread:
+        from .serving import with_range   # kept there because an exported service carries that file alone
+        low, high = with_range(fitted.predict(rows), spread)
+        result["covered"] = float(hold[target].astype(float).between(low, high).mean())
+    return result
 
 
 class _Saved(BaseEstimator):
@@ -224,6 +270,10 @@ def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: 
         }
         for c in X.columns
     }
+    for c, info in columns.items():
+        kind = info["dtype"] == "categorical" and _kind(X[c])
+        if kind:
+            info |= {"kind": kind, "offer": _parts(X[c], kind)}
 
     identifiers = [c for c in X.columns if _is_identifier(X[c], columns[c], len(df))]
     constants = [c for c, i in columns.items() if i["n_unique"] <= 1]
@@ -247,6 +297,8 @@ def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: 
         "constants": constants,
         "leakage_candidates": leakage,
         "excluded": sorted(set(identifiers) | set(constants) | set(leakage)),
+        # What each flagged column does to the target, so a person can judge it. Never sent to a planner.
+        "evidence": {c: _evidence(X[c], y, task) for c in leakage},
     }
     if task == "classification":
         counts = y.value_counts(dropna=False)
@@ -261,12 +313,91 @@ def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: 
     return prof
 
 
+DATE = (r"^\s*(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[ -][A-Za-z]{3,9}[ ,-]+\d{2,4}"
+        r"|[A-Za-z]{3,9} \d{1,2},? \d{4})")
+
+
+def _kind(series: pd.Series) -> str | None:
+    """`date` or `text` when a column is more than a set of categories. Judged on 200 values."""
+    if is_bool_dtype(series):
+        return None
+    if is_datetime64_any_dtype(series):
+        return "date"
+    values = series.dropna()
+    if values.empty:
+        return None
+    sample = values.iloc[np.linspace(0, len(values) - 1, min(200, len(values))).astype(int)].astype(str)
+    if (sample.str.contains(DATE).mean() >= .95
+            and pd.to_datetime(sample, errors="coerce", format="mixed", utc=True).notna().mean() >= .95):
+        return "date"
+    # Sentences rarely repeat. Names and addresses of a few words that do are categories.
+    if sample.str.count(r"\S+").median() >= 4 and values.nunique() >= len(values) / 2:
+        return "text"
+    return None
+
+
+def _parts(series: pd.Series, kind: str) -> list[str]:
+    """The feature steps worth offering for a date or text column: the parts that differ between rows."""
+    if kind == "text":
+        return ["length", "words"]
+    stamps = pd.to_datetime(series.dropna(), errors="coerce", format="mixed", utc=True).dt
+    return [part for part in ("month", "dayofweek", "hour") if getattr(stamps, part).nunique() > 1]
+
+
+def why_excluded(prof: dict, column: str) -> str:
+    if column in prof["leakage_candidates"]:
+        return f"leakage candidate, single-column score {prof['leakage_candidates'][column]}"
+    if column in prof["identifiers"]:
+        kind = prof["columns"][column].get("kind")
+        return {"date": "dates that hardly repeat", "text": "free text that hardly repeats"}.get(kind, "one distinct value per row")
+    return "constant"
+
+
+def _evidence(x: pd.Series, y: pd.Series, task: str) -> dict:
+    """The target inside each value of one column: [value, answer, share or None, rows]."""
+    missing = x.isna()
+    if is_numeric_dtype(x) and not is_bool_dtype(x) and x.nunique() > 6:
+        # Cut where a small tree would, so the groups show the pattern that raised the flag.
+        tree = (DecisionTreeRegressor if task == "regression" else DecisionTreeClassifier)(max_leaf_nodes=5, random_state=0)
+        tree.fit(x[~missing].to_frame().to_numpy(float), y[~missing])
+        cuts = np.sort(tree.tree_.threshold[tree.tree_.feature >= 0])
+        names = [f"up to {cuts[0]:.4g}", *(f"{a:.4g} to {b:.4g}" for a, b in zip(cuts, cuts[1:])), f"above {cuts[-1]:.4g}"] if len(cuts) else ["any"]
+        group = pd.Series(np.searchsorted(cuts, x.fillna(0).to_numpy(float)), index=x.index)
+        order = list(range(len(names)))
+        label = dict(enumerate(names))
+    else:
+        group = x.astype("string")
+        order = list(group.value_counts().index[:6])
+        label = {v: str(v)[:60] for v in order}
+    labels = sorted(y.unique()) if task == "classification" else []
+    rows = []
+
+    def add(name, inside):
+        part = y[inside]
+        if part.empty:
+            return
+        if task == "regression":
+            rows.append([name, float(part.mean()), None, len(part)])
+        else:
+            answer = labels[1] if len(labels) == 2 else part.mode().iloc[0]
+            rows.append([name, _jsonable(answer), float((part == answer).mean()), len(part)])
+
+    add("missing", missing)
+    for value in order:
+        add(label[value], (group == value).fillna(False) & ~missing)
+    add("other values", ~group.isin(order) & ~missing)
+    return {"kind": "mean" if task == "regression" else "share" if len(labels) == 2 else "common", "rows": rows}
+
+
 def _is_identifier(series: pd.Series, info: dict, n_rows: int) -> bool:
     """One distinct value per row, and not merely a continuous measurement.
 
     A float column with all-distinct values is a normal continuous feature; only
-    discrete columns that never repeat are actually row identifiers.
+    discrete columns that never repeat are actually row identifiers. A date or a
+    sentence need not be unique to be useless as a category: new rows bring new ones.
     """
+    if info.get("kind") and (info["n_unique"] * 2 >= n_rows or info["n_unique"] > MAX_ONEHOT_CARDINALITY):
+        return n_rows > 1
     if n_rows <= 1 or info["n_unique"] != n_rows:
         return False
     if info["dtype"] != "numeric":
@@ -353,7 +484,7 @@ def build(plan: ExperimentPlan, prof: dict, seed: int = 0) -> Pipeline:
 
     from .features import Engineer, SelectBest, derived_only, sources
     recipe = prof.get("features") or {}
-    steps = recipe.get("steps", [])
+    steps = [*recipe.get("steps", []), *(f.step() for f in plan.features)]
     pipeline = []
     if steps:
         conflicts = drop.intersection(c for step in steps for c in sources(step))
@@ -554,7 +685,10 @@ def make_schema(df: pd.DataFrame, prof: dict, metric: str) -> dict:
             "nullable": bool(info["missing_frac"] > 0),
             "used": name not in prof["excluded"],
         }
-        if info["dtype"] == "numeric":
+        if info.get("kind"):
+            # Every new row brings a new value, so a list of the known ones would only raise false alarms.
+            entry |= {"kind": info["kind"], "example": str(series.dropna().iloc[-1])[:200]}
+        elif info["dtype"] == "numeric":
             entry["min"] = _jsonable(series.min())
             entry["max"] = _jsonable(series.max())
         elif info["n_unique"] <= MAX_CATEGORIES_IN_SCHEMA:
@@ -668,4 +802,4 @@ def _jsonable(value):
         return value.item()
     if isinstance(value, (np.ndarray, pd.Series)):
         return value.tolist()
-    return value
+    return str(value) if isinstance(value, date) else value   # a Timestamp is a date too

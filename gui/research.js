@@ -211,11 +211,11 @@ function bindResearch() {
       if (data) { openTab('studio'); return importStudio(data); }
       return openTab('studio');
     },
-    'thread-features':async el=>{
+    'thread-features':async()=>{
       const r=referenceRun();
       if (state.form.data || !r?.data || !r.hasRecipe) return openTab('features');
       await openTab(runKey(r.dir));
-      if (state.run?.dir===r.dir) return actions.fork(el);
+      if (state.run?.dir===r.dir) return actions.fork({ dataset: { action: 'thread-features' } });
     },
     async 'chat-goal'() {
       const d = labState(), objective = chatInput.value.trim();

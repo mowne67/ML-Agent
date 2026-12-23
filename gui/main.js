@@ -118,6 +118,7 @@ ipcMain.handle('label-run', (_e, dir, label) => {
 ipcMain.handle('trash-run', async (_e, dir) => {
   const folder = savedRun(dir);
   if (dir === activeDir) throw new Error('Stop this run before moving it to the Trash.');
+  if (waiting.some((w) => w.dir === dir)) throw new Error('Remove this run from the queue before moving it to the Trash.');
   if (JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed') {
     // A schedule or a terminal can still be training into it. Python holds this lock while it does.
     await new Promise((resolve, reject) => execFile(PYTHON, ['-c',
@@ -133,19 +134,33 @@ function findRoot() {
   const saved = path.join(app.getPath('userData'), 'checkout.txt');
   let remembered = '';
   try { remembered = fs.readFileSync(saved, 'utf8').trim(); } catch { /* first launch */ }
-  const known = [path.resolve(__dirname, '..'), process.env.MLAGENT_ROOT, remembered].find(isCheckout);
-  if (known) return known;
+  return [path.resolve(__dirname, '..'), process.env.MLAGENT_ROOT, remembered].find(isCheckout);
+}
+
+// No checkout is known: the app sets up its own engine, or uses a folder you choose.
+async function firstLaunch() {
+  const saved = path.join(app.getPath('userData'), 'checkout.txt');
+  const bundled = path.join(process.resourcesPath, 'engine'), home = path.join(app.getPath('userData'), 'engine');
+  if (isCheckout(bundled)) {
+    const choice = isCheckout(home) ? 0 : dialog.showMessageBoxSync({
+      type: 'question', buttons: ['Set up MLAgent', 'Use a source folder…', 'Quit'], defaultId: 0, cancelId: 2,
+      message: 'Set up MLAgent on this Mac?',
+      detail: 'MLAgent needs Python and its machine-learning libraries. It can fetch them into its own folder: about 300 MB to download and 1 GB on disk. Nothing else on this Mac changes.',
+    });
+    if (choice === 2) return {};
+    if (choice === 0) return require('./setup.cjs').prepare({ BrowserWindow, dialog, bundled, home, version: app.getVersion() });
+  }
   for (;;) {
     const [dir] = dialog.showOpenDialogSync({
       title: 'Choose your ML-Agent folder',
       message: 'MLAgent runs the mlagent package from a local checkout. Choose the folder that holds mlagent/ and .venv.',
       properties: ['openDirectory'],
     }) || [];
-    if (!dir) return null;
+    if (!dir) return {};
     if (isCheckout(dir)) {
       fs.mkdirSync(path.dirname(saved), { recursive: true });
       fs.writeFileSync(saved, dir);
-      return dir;
+      return { root: dir };
     }
     dialog.showMessageBoxSync({ type: 'warning', message: `${dir} has no mlagent/cli.py. Choose the ML-Agent checkout.` });
   }
@@ -154,6 +169,8 @@ const PLANNERS = new Set(['optuna', 'fake', 'claude', 'codex', 'opencode', 'llm'
 
 let win = null;
 let child = null, activeDir = null, manualRun = false;
+// One run trains at a time, because each already uses every core. Later ones wait here, in order.
+const waiting = [];
 ipcMain.handle('experiment-options', () => collectJson(['experiment-options']));
 ipcMain.handle('agent-lab', (_e,id,options)=>lab.request(id,options));
 ipcMain.handle('experiment-start', (_e, project, dir, queue, budget) => {
@@ -174,7 +191,6 @@ ipcMain.handle('experiment-package', (_e, project, dir, key) => {
   return { ...started, queue: { workers: 1, candidates: [shown] } };
 });
 function startExperiments(project, dir, queue, budget) {
-  if (child) throw new Error('A run is already in progress.');
   const folder = insideRuns(dir);
   const parent = JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'));
   if (parent.status !== 'completed' || !parent.config.data ||
@@ -182,10 +198,9 @@ function startExperiments(project, dir, queue, budget) {
   const input = JSON.stringify(queue);
   if (input.length > 4000000) throw new Error('Reduce the queue size.');
   const name = new Date().toISOString().replace(/[-:.]/g, '');
-  projects.assign(name, project);
   return launchRun(['run', '--events', '--planner=manual', '--manual-stdin',
     `--recipe=${path.join(folder,'recipe.json')}`, `--parent-run=${dir}`,
-    `--budget=${num(budget,'Time budget',10,86400)}`, `--out=${insideRuns(name)}`], name, input);
+    `--budget=${num(budget,'Time budget',10,86400)}`, `--out=${insideRuns(name)}`], name, input, project);
 }
 ipcMain.handle('experiment-pause', (_e, dir) => {
   if (!child || !manualRun || dir !== activeDir) throw new Error('The queue is no longer running.');
@@ -278,7 +293,6 @@ ipcMain.handle('review', (_e, o) =>
   collectJson(['profile', '--allowed=' + JSON.stringify(o.allowed || []), `--target=${str(o.target, 'target')}`, ...splitFlags(o), '--', str(o.data, 'data')]));
 
 ipcMain.handle('start-run', (_e, o) => {
-  if (child) throw new Error('a run is already in progress');
   if (!PLANNERS.has(o.planner)) throw new Error('unknown planner');
   const name = new Date().toISOString().replace(/[-:.]/g, '');
   const allow = (o.allow || []).map((c) => str(c, 'allowed column'));
@@ -292,20 +306,31 @@ ipcMain.handle('start-run', (_e, o) => {
     `--budget=${num(o.budget, 'time budget', 10, 86400)}`,
     `--max-experiments=${num(o.maxExperiments, 'experiment limit', 1, 200)}`,
     o.ensemble === false ? '--no-ensemble' : '--ensemble',
+    o.reuse === false ? '--no-reuse' : '--reuse',
     '--allow', ...allow,
     '--', str(o.data, 'data'),
   ];
 
-  projects.assign(name, o.project);
-  return launchRun(args, name);
+  return launchRun(args, name, null, o.project);
 });
 
 ipcMain.handle('resume-run', (_e, dir) => {
-  if (child) throw new Error('a run is already in progress');
+  if (dir === activeDir || waiting.some((w) => w.dir === dir)) throw new Error('This run is already going or waiting.');
   return launchRun(['resume', '--events', '--', insideRuns(dir)], dir);
 });
+ipcMain.handle('cancel-queued', (_e, dir) => {
+  const at = waiting.findIndex((w) => w.dir === dir);
+  return at >= 0 && !!waiting.splice(at, 1);
+});
 
-function launchRun(args, name, input = null) {
+function launchRun(args, name, input = null, project = null) {
+  if (!child) return begin(args, name, input, project);
+  waiting.push({ dir: name, args, input, project });
+  return { dir: name, queued: true };
+}
+
+function begin(args, name, input, project) {
+  if (project) projects.assign(name, project);
   activeDir = name;
   const manual = input !== null || (args[0] === 'resume' &&
     JSON.parse(fs.readFileSync(path.join(insideRuns(name), 'recipe.json'), 'utf8')).planner.kind === 'manual');
@@ -327,6 +352,13 @@ function launchRun(args, name, input = null) {
     activeDir = null;
     if (threads.has(name)) saveThread(threads.get(name));   // a chat held while the run had no folder yet
     send({ event: 'exit', code, message: code ? lastLine(err) : null, dir: name });
+    const next = waiting.shift();
+    if (!next) return;
+    send({ event: 'launch', dir: next.dir });
+    try { begin(next.args, next.dir, next.input, next.project); } catch (e) {
+      child = activeDir = null;
+      send({ event: 'exit', code: 1, message: e.message, dir: next.dir });
+    }
   });
   return { dir: name };
 }
@@ -378,7 +410,15 @@ ipcMain.handle('read-run', (_e, dir) => {
   }
   return { ...r, parent, hasRecipe: fs.existsSync(path.join(insideRuns(dir), 'recipe.json')), split: splitOf(r.config), ...shapeOf(r) };
 });
-ipcMain.handle('open-report', (_e, dir) => shell.openPath(path.join(insideRuns(dir), 'report.md')));
+ipcMain.handle('open-report', async (_e, dir) => {
+  const page = path.join(insideRuns(dir), 'report.html');
+  if (!fs.existsSync(page)) {   // a run from before the page existed
+    await new Promise((resolve, reject) => execFile(PYTHON, ['-m', 'mlagent.cli', 'report', '--', insideRuns(dir)],
+      { cwd: ROOT }, (error, _out, err) => (error ? reject(new Error(lastLine(err))) : resolve())));
+  }
+  const failed = await shell.openPath(page);
+  if (failed) throw new Error(failed);
+});
 ipcMain.handle('reveal', (_e, dir) => shell.showItemInFolder(path.join(insideRuns(dir), 'run.json')));
 
 // ------------------------------------------------------------------ chat
@@ -726,6 +766,7 @@ const git = (args, env = process.env) => execFileSync('git', args,
   { cwd: ROOT, env, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
 
 function snapshot() {
+  if (!fs.existsSync(path.join(ROOT, '.git'))) return null;   // the app's own engine folder has no history
   try {
     const index = path.join(app.getPath('temp'), `mlagent-${process.pid}.index`);
     fs.rmSync(index, { force: true });
@@ -933,8 +974,18 @@ ipcMain.handle('chat-stop', () => {
 });
 
 app.whenReady().then(() => {
-  ROOT = findRoot();
-  if (!ROOT) return app.quit();
+  const known = findRoot();
+  if (known) return open(known);
+  return firstLaunch().then(({ root, window }) => {
+    if (!root) return app.quit();
+    open(root);
+    window?.destroy();
+  });
+});
+
+function open(root) {
+  ROOT = root;
+  require('./setup.cjs').useOpenMP(ROOT);
   RUNS = path.join(ROOT, 'runs');
   projects = require('./workspace.cjs').workspace(RUNS);
   PYTHON = process.env.MLAGENT_PYTHON
@@ -973,7 +1024,7 @@ app.whenReady().then(() => {
     if (event.senderFrame!==win.webContents.mainFrame) throw Error('Invalid developer request.');
     return developer.request(id,options);
   });
-  production = require('./production.cjs').production({root:ROOT, runs:RUNS, python:PYTHON, projects, dialog});
+  production = require('./production.cjs').production({root:ROOT, runs:RUNS, python:PYTHON, projects, dialog, collectJson, startScheduler});
   ipcMain.handle('production', (event,id,options)=>{
     if(event.senderFrame!==win.webContents.mainFrame) throw Error('Invalid production request.');
     return production.request(id,options);
@@ -984,10 +1035,23 @@ app.whenReady().then(() => {
     if(event.senderFrame!==win.webContents.mainFrame) throw Error('Invalid replay request.');
     return replays.request(id,options);
   });
+  win.on('close', (event) => { if (!leaving()) event.preventDefault(); });
   win.loadFile(path.join(__dirname, 'index.html'));
-});
+}
 
-app.on('before-quit', () => {
+// Quitting drops the queue, so ask once. Closing the window quits too.
+function leaving() {
+  if (waiting.length && dialog.showMessageBoxSync({ type: 'warning', buttons: ['Keep running', 'Quit'], defaultId: 0, cancelId: 0,
+    message: `${waiting.length === 1 ? 'A run is' : `${waiting.length} runs are`} waiting to start.`,
+    detail: 'Quitting stops the current run, keeps its best model so far, and drops the runs that have not started.' }) === 0) {
+    return false;
+  }
+  waiting.length = 0;
+  return true;
+}
+
+app.on('before-quit', (event) => {
+  if (!leaving()) return event.preventDefault();
   lab?.close();
   studio?.close();
   evaluation?.close();

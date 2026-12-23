@@ -53,10 +53,8 @@ app.whenReady().then(async () => {
     $('project-form').requestSubmit();
   `);
   await until("project?.name === 'Wine study'");
-  await exec("document.querySelector('.tool-picker').click()");
-  assert.ok(await exec("$('project-nav').matches(':popover-open')"));
+  assert.equal(await exec("$('needs-badge').textContent + main.querySelector('.needs').textContent"), '');
   await exec("document.querySelector('#project-nav [data-view=lab]').click()");
-  assert.equal(await exec("$('project-nav').matches(':popover-open')"),false);;
   await exec("document.querySelector('[data-action=lab-tab][data-key=memory]').click(); $('lab-memory').elements.constraints.value='Only pre-harvest signals'; $('lab-memory').requestSubmit()");
   await until("!labState().busy");
   assert.equal(await exec("labState().saved.memory.constraints"),'Only pre-harvest signals');
@@ -99,7 +97,7 @@ app.whenReady().then(async () => {
   await exec("main.querySelector('[data-action=restore-setup]').click()");
   assert.ok(await exec("main.querySelector('.analysis-result svg')"));
   await exec("actions['reset-setup']()");
-  await exec("document.querySelector('[data-action=studio]').click()");
+  await exec("document.querySelector('#project-nav [data-view=studio]').click()");
   await until("state.view === 'studio' && !studioState().busy");
   await exec(`const sample = document.querySelector('[data-studio=sample]');
     sample.value = 'wine'; sample.dispatchEvent(new Event('change',{bubbles:true}));`);
@@ -188,6 +186,18 @@ app.whenReady().then(async () => {
   await exec('actions.overview()');
   assert.equal(await exec('chatInput.value'), 'draft for overview');
   await until("!state.live && document.querySelector('.recent')");
+  assert.match(await exec("main.querySelector('.needs').textContent"), /1 thing needs you[\s\S]*Wine-v2\.parquet/);
+  assert.equal(await exec("$('needs-badge').textContent"), '1 to do');
+  // An error of 9 on held-out rows is a drop from 5, and no news against 8.5.
+  assert.deepEqual(await exec(`(() => {
+    const run = projectRuns()[0], keep = { ...run };
+    Object.assign(run, { metric: 'neg_root_mean_squared_error', holdout: { score: 9, rows: 50, interval: [8, 10] } });
+    const titles = [5, 8.5].map(score => { run.winner = { ...keep.winner, score, score_std: 1 }; return needs()[0].title.match(/did worse|is ready/)[0]; });
+    Object.assign(run, keep);
+    return titles;
+  })()`), ['did worse', 'is ready']);
+  await exec("main.querySelector('[data-action=dismiss-need]').click()");
+  assert.equal(await exec("$('needs-badge').textContent + main.querySelector('.needs').textContent"), '');
   assert.match(await exec("$('run-notice').textContent"), /Run finished/);
   assert.match(await exec('threadContext()'), /Identify the cultivar[\s\S]*Wine-v2/);
   await exec(`document.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'k'}));
@@ -196,8 +206,20 @@ app.whenReady().then(async () => {
   await until("state.view === 'run' && state.run.winnerId");
   await until("chat.items.some(item => item.text === 'Setup question')");
   assert.equal(await exec("chat.items.some(item => item.text === 'Project question')"), true);
-  assert.equal(await exec("document.querySelectorAll('.tab.pinned').length"), 6);
-  assert.equal(await exec("document.querySelectorAll('.tab:not(.pinned)').length"), 1);
+  assert.equal(await exec("document.querySelectorAll('#tabs [data-key^=\"run:\"][data-action=tab]').length"), 1);
+  assert.equal(await exec("document.querySelectorAll('#tabs :is([data-key=studio], [data-key=project])').length"), 0);
+  // The current run is marked in both places, inside the visible part of the list. Its tab names data, target and time.
+  assert.ok(await exec(`(() => { const row = document.querySelector('#runs [aria-current]').getBoundingClientRect(), list = $('runs').getBoundingClientRect();
+    return row.top >= list.top && row.bottom <= list.bottom; })()`));
+  assert.match(await exec("document.querySelector('.tab[aria-current] button').innerText"), /Wine-v2\.parquet\s+\S+\s+\S.*\s+\d/);
+  // Tabs that do not fit are listed in a menu.
+  assert.ok(await exec("$('all-tabs').hidden"));
+  await exec("$('tabs').style.maxWidth = '90px'; revealCurrentTab(); $('all-tabs').click()");
+  assert.equal(await exec("$('tab-menu').querySelectorAll('[data-action=tab]').length"), await exec('openWork().length'));
+  await exec("$('tab-menu').querySelector('[data-action=tab]').click()");
+  assert.equal(await exec("$('tab-menu').matches(':popover-open')"), false);
+  await exec("$('tabs').style.maxWidth = ''; revealCurrentTab()");
+  assert.ok(await exec("$('all-tabs').hidden"));
   await exec("document.querySelector('[popovertarget=run-menu]').click()");
   assert.ok(await exec("$('run-menu').matches(':popover-open') && $('schedule') !== null"));
   await exec("$('run-menu').hidePopover()");
@@ -214,18 +236,17 @@ app.whenReady().then(async () => {
   await until("!state.run.evaluation.busy");
   assert.equal(await exec("state.run.evaluation.error"), "");
   assert.ok(await exec("state.run.evaluation.original.actual !== state.run.evaluation.original.pred"));
-  await exec("$('ev-predict').requestSubmit()");
+  // The row is scored as it opens, and again while an input moves. The input itself is never replaced.
+  assert.ok(await exec("state.run.evaluation.what.output > 0 && main.querySelector('.what-big').textContent.endsWith('%')"));
+  await exec("window.scored = state.run.evaluation.what; window.feature = document.querySelector('[data-slide]'); feature.value = feature.max; feature.dispatchEvent(new Event('input',{bubbles:true}))");
+  await until("!state.run.evaluation.busy && state.run.evaluation.what !== scored");
+  assert.ok(await exec("feature.isConnected && main.querySelector('[data-feature]').value === feature.value && !!main.querySelector('#what-now .ev-why i')"));
+  await exec("feature = main.querySelector('[data-feature]'); feature.value = '14'; feature.dispatchEvent(new Event('input',{bubbles:true})); $('ev-predict').requestSubmit()");
   await until("!state.run.evaluation.busy");
   assert.equal(await exec("state.run.evaluation.error"), "");
-  assert.ok(await exec("state.run.evaluation.prediction.preview[0].confidence > 0"));
-  await exec("const feature = document.querySelector('[data-feature]'); feature.value = '14'; feature.dispatchEvent(new Event('input',{bubbles:true}))");
-  assert.equal(await exec("state.run.evaluation.prediction"), null);
-  await exec("$('ev-predict').requestSubmit()");
-  await until("!state.run.evaluation.busy");
-  assert.ok(await exec("state.run.evaluation.prediction.preview[0].confidence > 0"));
-  await exec("actions.overview()");
+  // Leaving right after a change must not score a run that is no longer open.
+  await exec("feature.dispatchEvent(new Event('input',{bubbles:true})); actions.overview(); new Promise(done => setTimeout(done,150))");
   await exec("document.querySelector('[data-action=tab][data-key^=run]').click()");
-  assert.ok(await exec("state.run.evaluation.prediction.preview[0].confidence > 0"));
   assert.equal(await exec("main.querySelector('[data-feature]').value"), '14');
   await exec("actions['run-results']()");
   const parentDir = await exec('state.run.dir');
@@ -375,6 +396,27 @@ app.whenReady().then(async () => {
   assert.equal(await exec("state.view"), 'studio');
   assert.ok(await exec("chat.items.some(i=>i.text==='Setup question')"));
   assert.deepEqual(errors, []);
+  // A second run waits its turn and can be taken out of the queue.
+  const prepare = async () => {
+    await exec("openTab('project').then(() => actions.sample({dataset:{sample:'breast_cancer'}}))");
+    await until("document.querySelector('[data-action=review]:enabled')");
+    await exec("document.querySelector('[data-action=review]').click()");
+    await until("document.querySelector('[data-action=start]:enabled')");
+  };
+  await prepare();
+  await exec("document.querySelector('[data-action=start]').click()");
+  await until("state.live?.running");
+  await prepare();
+  assert.equal(await exec("document.querySelector('[data-action=start]').textContent"), 'Add to queue');
+  await exec("document.querySelector('[data-action=start]').click()");
+  await until("state.queued.length === 1 && state.run?.waiting");
+  assert.match(await exec("$('runs').textContent"), /Starts next/);
+  await exec("$('runs').querySelector('[data-action=cancel-queued]').click()");
+  await until("!state.queued.length && !state.run?.waiting");
+  await until("state.live.budget?.experiments");
+  await exec("actions['open-live']().then(() => actions.stop())");
+  await until("!state.live");
+  assert.equal(await exec("state.run.savedStatus"), 'completed');
   console.log('Electron workspace smoke test passed');
   app.quit();
 }).catch(err => { console.error(err); app.exit(1); });

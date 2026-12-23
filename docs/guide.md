@@ -67,12 +67,26 @@ When the search ends, the run checks whether an average of the leaders scores
 better (`--no-ensemble` skips this). See
 [Ensemble of the leaders](#ensemble-of-the-leaders).
 
+A run looks at the completed runs beside it first. If one asked the same question
+(the same data or file, target, metric, split column and feature set), up to three of its best
+settings are tried right after the baseline. With identical data and split, settings
+already scored are not repeated. If the earlier run drew a different holdout, some of
+today's held-out rows helped choose those settings, and the run says so. Use
+`--no-reuse` to start from nothing.
+
+On a table of 50,000 rows or more, each candidate is scored on 10,000 rows first
+(`--screen-rows`, `0` disables). A candidate that trails the leader on every fold and
+by more than twice the fold spread is not trained on the full table.
+
 Data can be a CSV, Parquet or Excel (`.xlsx`, first sheet) file. `--metric` takes any
 sklearn scorer name, such as `average_precision` or `neg_log_loss`.
 
-Each run writes a predictor, schema, leaderboard, run record, and Markdown report to
-`runs/<timestamp>/` by default. Score new rows with it. `--proba` adds a `P(label)`
-column for each class:
+Each run writes a predictor, schema, leaderboard, run record and report to
+`runs/<timestamp>/` by default. `report.html` is one file with charts and no outside
+links, so you can send it to someone. `mlagent report runs/<id>` writes it for an older
+run. Score new rows with the predictor. `--proba` adds a `P(label)` column for each
+class. For numbers, `--range` adds the low and high end between which about 90% of
+validation rows landed:
 
 ```bash
 uv run mlagent predict runs/<timestamp> new_rows.csv --proba --out predictions.csv
@@ -102,9 +116,16 @@ cd gui && npm ci && npm start
 ```
 
 The app runs the same CLI. Before any training it shows which columns the gate will
-drop and asks whether each one is known at prediction time. While a run is in progress,
-experiments appear as they finish, and **Stop and keep best** packages what has been
-measured so far. Select an experiment to compare it with the leader fold by fold.
+drop, with the evidence for each suspected leak, and asks whether you will know the
+value at prediction time. Dates and text that hardly repeat are listed too. Tick the
+offer to use their parts, such as month and weekday or the number of words. This adds
+ordinary steps to the run's feature set, so you can edit them in **Features**.
+
+While a run trains, its page shows the best score so far, how long is left and what
+comes next. When the search has gone flat it says so, and **Stop and keep best**
+packages what has been measured. **Start run** reads **Add to queue** while another run
+trains. Queued runs start in order and wait in the sidebar, where **×** removes one. The
+queue is kept in memory, so quitting the app drops it after asking. Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button in the toolbar to switch between dark and light mode. The app
@@ -113,7 +134,17 @@ the assistant starts closed so the dataset and experiment results have room.
 
 ## Projects, tabs and threads
 
-Open **Overview** to see recent results, saved datasets and the project brief.
+The left rail holds the tools in the order of the work: **Data Studio** and
+**Features**, then **New run**, **Agent Lab** and **Code**, then **Reproduce** and
+**Production**. The project's runs are listed below them, grouped by data and target,
+with the model that won, the date and the score. The open run is outlined and kept in view.
+
+Open **Overview** to see recent results, saved datasets and the project brief. At the
+top it lists what needs a decision: shifted data or failed scheduled scoring, a plan
+waiting for review, an interrupted run, a winner that did worse on held-out rows, a
+model ready to register, or a project without a goal. **×** dismisses an entry until
+it changes. **Overview** shows how many are left to do.
+
 Start with **Predict** for classification or regression, **Forecast** for a time
 series or **Cluster** to group similar rows. These choices also appear in **New run**
 and the command palette. Select a completed run in **Model workflow** to inspect
@@ -130,8 +161,9 @@ still apply to a dataset and target across the checkout.
 
 ### Tabs
 
-Each project restores its open tabs and active tab on this device. **Ctrl+Tab** and
-**Ctrl+Shift+Tab** cycle through them. Closing a tab leaves the run on disk and training
+Tabs hold open runs and a setup that has data. Each names its data and target above the
+model and date. When they do not all fit, **All** lists them. Each project restores its
+tabs on this device. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through them. Closing a tab leaves the run on disk and training
 continues. A sidebar notice links to the result when a background run finishes.
 If MLAgent is not the active app, a desktop notification says that the run finished.
 Returning to an open run during the session restores your work in its **Diagnose**,
@@ -140,14 +172,11 @@ Returning to an open run during the session restores your work in its **Diagnose
 ### Threads
 
 The sidebar lists the project's runs; search them there. Threads are conversations, so
-you switch them from the thread name at the top of the assistant. Every project keeps **Overview**, **Data Studio**,
-**Features**, **New run**, **Agent Lab** and **Code** as fixed tabs. Runs and studio
-sessions open as closable tabs after them. **Tools** at the start of the tab row also
-lists **Reproduce** and **Production**. **Main** continues the
+you switch them from the thread name at the top of the assistant. **Main** continues the
 original project conversation. Select a thread to reopen its last tab during the session.
 Use **+** for a fresh thread or **Branch this thread**
 to copy the discussion, linked work, current setup and reference run. Each thread
-has its own setup draft during the session. The **New run** tab returns to that draft.
+has its own setup draft during the session. **New run** returns to that draft.
 Saved datasets, feature sets, code files, runs, project memory and the single pending
 Agent Lab proposal are shared within the project.
 Unsent messages and attachments survive tab switches during the session.
@@ -170,7 +199,7 @@ Selecting the best score on a reused holdout can make the estimate optimistic.
 
 The conversation follows you across tools. Open a linked dataset version, saved
 feature set, run or code revision directly from the thread. The first time you open
-a tool tab in a thread, it opens that thread's current dataset version, feature set or
+a tool in a thread, it opens that thread's current dataset version, feature set or
 code file. **Earlier chats** in the assistant header opens read-only setup
 and run conversations from previous versions. New conversations are stored under
 `runs/.workspace/` and stay in their thread when training starts.
@@ -225,7 +254,17 @@ server themselves, next to any servers you configured.
 ### macOS app
 
 On macOS, `npm run app` (inside `gui/`) installs a double-clickable `/Applications/MLAgent.app`.
-The app remembers this checkout; run it again after changing GUI code.
+The app uses this checkout; run it again after changing GUI code.
+
+The app also carries the Python engine and uv, so it works on a Mac without a checkout.
+There, the first launch offers **Set up MLAgent**. It downloads about 300 MB and
+installs Python and the libraries, about 1 GB, in
+`~/Library/Application Support/MLAgent/engine`. This takes a few minutes, partly because
+macOS scans each new library once. A new app version updates that folder the next time
+it opens. Your runs are in `engine/runs` and are left alone. **Use a source folder…**
+chooses a checkout instead. The app is not notarized, so macOS may ask you to allow a
+downloaded copy in **Privacy & Security**.
+
 Opened from Finder, the app takes its `PATH` from your login shell so the planners are found.
 
 ## Data Studio
@@ -280,6 +319,9 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
 Python expressions accept `x`, numeric constants, arithmetic (+, -, *, /),
 `abs`, `sqrt` and `log1p`. For example, use `sqrt(x * x + 1)`. The interpreter
 cannot run imports or arbitrary Python. Nonfinite results become missing.
+An AI planner can add up to eight inputs of its own to an experiment, from the same
+operations except lag and rolling mean. They appear in the plan, are checked like yours and
+are computed inside every fold. The offline planners do not invent any.
 Date parts use UTC. Lag and rolling mean use the last N observations across
 the entire training table strictly before each timestamp. They require a time
 split. The fitted predictor stores timestamped history and requires the clock
@@ -352,9 +394,18 @@ model. The **Experiments** tab shows it read-only: queue one of its members to c
 it. ONNX export is unavailable. A component or custom experiment built on
 an ensemble run starts from the heaviest member's pipeline.
 
-**Time-series forecast** takes one numeric series and a unique, regular time
-axis. Set a horizon, 2–10 expanding-window backtests and an optional period
-in observations. A weekly cycle on daily data uses 7. Leave two full cycles
+**Time-series forecast** takes a numeric value and a regular time axis. For a table
+that holds many series, such as one per shop, choose the column that names them. Up to
+500 series are backtested and forecast one by one, each with its own best method, and a
+series that cannot be forecast is listed with the reason. The series do not learn from
+each other.
+
+**Outside inputs** are columns you know ahead of time, such as a price or a holiday
+flag. Add rows for the periods to forecast with those columns filled in and the value
+left blank. A regression on the inputs then competes with the other methods.
+
+The time axis must be unique within each series. Set a horizon, 2–10
+expanding-window backtests and an optional period in observations. A weekly cycle on daily data uses 7. Leave two full cycles
 and at least six observations before the first backtest. Review seasonal
 means from that initial window and compare last-value, damped-trend, seasonal
 naive and additive Holt-Winters forecasts by mean absolute error. The best
@@ -377,6 +428,7 @@ settings and dataset fingerprints. Use a fresh output directory for each run.
 ```bash
 uv run mlagent run demo:wine --target target --planner optuna --max-experiments 12
 uv run mlagent analyze forecast sales.csv --options '{"time":"date","target":"sales","period":7,"horizon":7,"folds":3}' --out results/sales
+uv run mlagent analyze forecast shops.csv --options '{"time":"date","target":"sales","series":"shop","inputs":["price"],"horizon":7}' --out results/shops
 uv run mlagent analyze cluster demo:wine --options '{"columns":["alcohol","ash"],"algorithm":"kmeans","k":0}' --out results/groups
 uv run mlagent predict results/groups demo:wine
 ```
@@ -415,7 +467,12 @@ They omit feature values, holdout rows and the training-only window of time spli
 - **Break down by** shows up to 12 groups. Continuous columns use quantile bins.
   Select a row number to load its features from the original, fingerprint-checked
   source. Keep that file or Studio snapshot available for input inspection.
-- **Try it** scores edited inputs with the packaged winner, which has been
+- **Try it** starts from a typical row and updates the prediction as you change the
+  inputs. Columns the model does not use are left out. For numbers it gives a range that
+  holds about 90% of the time, taken from validation rows with a similar prediction.
+  Beside it, each input shows how far it moves the result when it alone takes the values
+  of 100 other rows. Inputs are varied one at a time, so the effects do not add up and
+  interactions are missed. The packaged winner has been
   refitted on all available rows. Use **Predict file and export** to score CSV, Parquet or
   Excel inputs and save predictions in input order. Only use trusted local model
   packages. Older completed runs can use **Try it** but need a fresh run for diagnostics.
@@ -427,9 +484,6 @@ They omit feature values, holdout rows and the training-only window of time spli
   them. Groups are found by looking at the errors, so confirm one on new rows.
 - **Learning curve** refits a candidate on growing shares of three training folds
   and says whether more rows are likely to help. It takes fifteen fits.
-- **Explain prediction** in **Try it** shows how far each input moves the packaged
-  model's output when that input alone takes the values of 100 other rows. Inputs
-  are varied one at a time, so effects do not add up and interactions are missed.
 - **Calibrate probabilities** previews isotonic calibration on two-class models,
   each fold mapped by a curve fitted on the other folds, and reports the Brier score.
 - **Register with this cut-off** carries the cut-off and calibration of
@@ -639,6 +693,10 @@ and never installs dependencies from a replay.
    table. Choose a second version to compare both on the same rows. Include
    the target to calculate accuracy or mean absolute error on labeled rows.
    Use **Score and export CSV** to save results in input order.
+5. Under **Scheduled scoring** in **Monitor**, choose a table and a CSV to write, daily
+   or weekly. Each time, the version in production scores the table, replaces that CSV
+   and compares the rows with the training data. You are notified when the data has
+   shifted or scoring failed, and **Overview** keeps the reminder.
 
 Switching projects keeps local servers running. Each project can serve one
 version at a time. Stopping the server, replacing its production version,
@@ -720,6 +778,7 @@ uv run mlagent schedule set --run-dir runs/<id> --every daily
 uv run mlagent schedule list
 uv run mlagent schedule worker
 uv run mlagent schedule set --run-dir runs/<id> --every off
+uv run mlagent schedule score --registry runs/.workspace/production/<project-id> --model churn --data new.csv --output scored.csv --every daily
 ```
 
 The CLI `set` command saves the schedule. Run `worker` to execute due jobs. Each schedule

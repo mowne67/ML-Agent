@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {studioWorker} = require('./studio.cjs');
 
-function production({root, runs, python, projects, dialog}) {
+function production({root, runs, python, projects, dialog, collectJson, startScheduler}) {
   const workers = new Map();
   async function request(id, options) {
     projects.project(id);
@@ -12,6 +12,22 @@ function production({root, runs, python, projects, dialog}) {
       throw Error('Invalid registry directory.');
     const {action, id:key, note, name, body, challenger, rules, decision} = options;
     const params = {action, id:key, note, name, body, challenger, rules, decision};
+    if(action==='schedule') {
+      // Read one table and replace one CSV on a schedule, with whatever version is in production then.
+      if(!['daily','weekly','off'].includes(options.every) || typeof name!=='string') throw Error('Unknown schedule.');
+      let {input,output}=options;
+      if(options.every!=='off') {
+        const table=await dialog.showOpenDialog({title:'Table to score each time',properties:['openFile'], filters:[{name:'Tables',extensions:['csv','parquet','pq','xlsx']}]});
+        if(table.canceled) return null;
+        const save=await dialog.showSaveDialog({title:'Predictions, replaced each time',defaultPath:'predictions.csv',filters:[{name:'CSV',extensions:['csv']}]});
+        if(save.canceled) return null;
+        input=table.filePaths[0]; output=save.filePath;
+      }
+      const saved=await collectJson(['schedule','score',`--root=${runs}`,`--registry=${folder}`,`--model=${name}`,
+        `--data=${input}`,...(output?[`--output=${output}`]:[]),`--every=${options.every}`]);
+      if(options.every!=='off') startScheduler();
+      return {scheduled:saved};
+    }
     if(action==='register' || action==='assess') {
       const dir=options.dir;
       if(!dir || path.basename(dir)!==dir || dir.startsWith('.') || projects.read().assignments[dir]!==id)

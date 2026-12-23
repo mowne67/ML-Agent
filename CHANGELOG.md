@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.22.0
+
+- Let the planner propose new inputs, such as a ratio of two columns, with each
+  experiment. They are computed inside every fold and shown in the plan.
+- Give numeric predictions a range that holds about 90% of the time, in **Try it**,
+  exported files, the local server and `mlagent predict --range`.
+- Recognise dates and free text while checking the data, and offer to use their
+  parts as inputs. Dates and text that hardly repeat are no longer used as they
+  are, and columns with many categories no longer end an offline run.
+- Queue runs. **Start run** adds to a queue while another run trains.
+- Start a search from the best settings of earlier runs on the same data and
+  target, including scheduled re-runs. Turn it off with `--no-reuse`.
+- Check each candidate on a sample first when a table is large, and train only
+  those that are not clearly behind on every row. Set the size with `--screen-rows`.
+- Forecast up to 500 series from one table, and use outside inputs such as a price
+  or a holiday flag.
+- Schedule batch scoring with a production model. It writes fresh predictions daily
+  or weekly and notifies you when the data has shifted.
+- Write a self-contained `report.html` with charts for every run. **Open report**
+  opens it, and `mlagent report` writes one for an older run.
+- Install the Mac app without a source checkout. On first launch it offers to set up
+  Python and the libraries in its own folder.
+- Show the leader, a time estimate, what comes next and when the search has gone
+  flat while a run trains.
+- Explain each suspected leak with evidence, and decide on it in the same place.
+- Turn **Try it** into a live what-if. It starts from a typical row and updates as you
+  change inputs, with the effect of each one. This replaces **Explain prediction**.
+- Move the tools to the left rail, grouped as **Data**, **Train** and **Ship**. Tabs on
+  top now hold open runs and setups only, and name the data, the model and the date.
+  The runs list fits more runs and keeps the open one in view. **Overview** lists what
+  needs a decision.
+- Fix a run that crashed while packaging an ensemble winner with a feature set.
+- Fix the run page of a failed run, which did not open.
+
 ## 0.21.0
 
 - Open a finished run on its answer: the winner, its score and the likely range,

@@ -6,11 +6,7 @@ get to be lazy. A plan that fails any rule here never reaches the worker.
 
 from __future__ import annotations
 
-from .planner import HYPERPARAM_BOUNDS, ExperimentPlan
-
-# One-hot on a very high cardinality column is an out-of-memory bug, not a modelling
-# choice. Ordinal encoding or dropping the column are both fine.
-MAX_ONEHOT_CARDINALITY = 1000
+from .planner import HYPERPARAM_BOUNDS, MAX_ONEHOT_CARDINALITY, ExperimentPlan
 
 # Classifiers that only return a label. `ridge` is RidgeClassifier on a classification task.
 NO_PROBABILITIES = ("linear_svc", "ridge")
@@ -27,8 +23,18 @@ def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list
     dropped = set(plan.drop_columns)
     allowed = set(allow)
 
-    from .features import derived_only, sources
+    from .features import derived_only, sources, validate
     steps = (prof.get("features") or {}).get("steps", [])
+    if plan.features:
+        proposed = [f.step() for f in plan.features]
+        try:
+            validate({"name": "proposed", "steps": proposed}, prof, None)
+        except ValueError as exc:
+            reasons.append(f"new features: {exc}")
+        repeated = sorted({f.name for f in plan.features} & {s["name"] for s in steps})
+        if repeated:
+            reasons.append(f"new features: {repeated} already exist in this run's feature set")
+        steps = steps + proposed
     for step in steps:
         if dropped.intersection(sources(step)):
             reasons.append(f"Keep the source columns for {step['name']}.")
@@ -93,7 +99,7 @@ def _check_ensemble(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...]) ->
         reasons.append("an ensemble needs at least two members")
     if abs(sum(m.weight for m in plan.members) - 1) > 1e-6:
         reasons.append("ensemble weights must sum to 1")
-    if plan.hyperparams or plan.balance != "none":
+    if plan.hyperparams or plan.features or plan.balance != "none":
         reasons.append("an ensemble takes its settings from its members")
     for i, member in enumerate(plan.members, 1):
         if member.plan.model == "ensemble":
