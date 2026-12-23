@@ -106,6 +106,15 @@ def test_ensemble_wins_replays_and_can_be_switched_off(tmp_path):
     assert "ensemble" not in off and off["winner"]["stage"] != "ensemble" and len(off["experiments"]) == 4
 
 
+def test_ensemble_wins_with_a_feature_set(tmp_path):
+    # Packaging must not ask the ensemble for one list of inputs: each member selects its own.
+    df = frame()
+    extra = dict(name="Extra", steps=[dict(name="no a", op="missing", column="a")])
+    record = run(df, RunConfig(target="y", folds=3, max_experiments=4, features=extra), FakePlanner(), tmp_path)
+    assert record["winner"]["stage"] == "ensemble" and "selected_features" not in record
+    assert len(tools.load_predictor(tmp_path).predict(df.drop(columns="y").head(5))) == 5
+
+
 def test_offline_sequence_runs_to_its_limit_despite_patience(tmp_path):
     record = run(frame(), RunConfig(target="y", folds=2, max_experiments=5, patience=1, ensemble=False),
                  FakePlanner(), tmp_path)

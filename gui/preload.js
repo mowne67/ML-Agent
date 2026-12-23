@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('mlagent', {
   review: (opts) => ipcRenderer.invoke('review', opts),
   startRun: (opts) => ipcRenderer.invoke('start-run', opts),
   resumeRun: (dir) => ipcRenderer.invoke('resume-run', dir),
+  cancelQueued: (dir) => ipcRenderer.invoke('cancel-queued', dir),
   stopRun: () => ipcRenderer.invoke('stop-run'),
   schedules: () => ipcRenderer.invoke('schedules'),
   setSchedule: (dir, every) => ipcRenderer.invoke('set-schedule', dir, every),

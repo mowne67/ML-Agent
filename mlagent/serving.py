@@ -85,7 +85,7 @@ def distribution(series, spec):
 
 def signals(frame, predictions, schema):
     for col in schema["columns"]:
-        if col["used"]:
+        if col["used"] and not col.get("kind"):   # dates and free text are always new
             yield col["name"], frame[col["name"]], col["dtype"] == "numeric"
     yield None, pd.Series(predictions), schema["task"] == "regression"
 
@@ -122,6 +122,14 @@ def compare(reference, counts):
     return sorted(changes, key=lambda x: -x["shift"])
 
 
+def with_range(pred, spread: dict):
+    """The low and high end of each prediction, from validation rows predicted about the same."""
+    pred = np.asarray(pred, float)
+    bands = np.array(spread.get("bands") or [[np.inf, spread["low"], spread["high"]]])
+    at = np.minimum(np.searchsorted(bands[:, 0], pred), len(bands) - 1)
+    return pred + bands[at, 1], pred + bands[at, 2]
+
+
 class Runtime:
     def __init__(self, folder, hashes):
         verify(folder, hashes)
@@ -135,6 +143,9 @@ class Runtime:
         with self.lock:
             predictions = self.model.predict(clean)
             out = pd.DataFrame({"prediction": predictions})
+            spread = self.schema.get("range")
+            if spread:
+                out["low"], out["high"] = with_range(predictions, spread)
             if hasattr(self.model, "predict_proba"):
                 # Of the predicted class, which a reviewed threshold can move off the largest.
                 p = self.model.predict_proba(clean)

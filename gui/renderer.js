@@ -54,7 +54,7 @@ const ROUTINE_STOPS = new Set([undefined, null, 'goal_reached', 'queue_complete'
 function newForm() {
   return {
     step: 0, task: 'supervised', data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
-    holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 14, ensemble: true,
+    holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 14, ensemble: true, reuse: true,
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
   };
@@ -65,6 +65,7 @@ const state = {
   form: newForm(),
   run: null,               // view model of the run on screen, live or finished
   live: null,              // view model of the run in progress, if any
+  queued: [],              // view models of the runs waiting for it, next one first
   expanded: new Set(),     // experiment ids opened for comparison
   runs: [],
 };
@@ -89,6 +90,7 @@ function headline({ holdout: h, winner }) {
   const err = h?.interval ? (h.interval[1] - h.interval[0]) / 2 || 3 / h.rows : winner.score_std;
   return { score, err, text: rounded(score, err), kind: h ? 'Holdout' : 'CV' };
 }
+const brief = (v) => (+v.toPrecision(3)).toLocaleString();
 const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(4));
 
 // 'kind:model:effort'. OpenCode model ids can hold colons themselves (ollama/qwen3:27b).
@@ -123,6 +125,10 @@ function flagReason(prof, c) {
       ask: 'Would you know this value at the moment you make a prediction? If it is recorded after the outcome, it is a leak.',
       allow: 'Yes, it is known in advance. Use it.',
     };
+  }
+  const kind = prof.columns?.[c]?.kind;
+  if (kind && (prof.identifiers || []).includes(c)) {
+    return { why: `${kind === 'date' ? 'Dates' : 'Free text'} that hardly repeat, so they say nothing about new rows as they stand.`, ask: '', allow: null };
   }
   if ((prof.identifiers || []).includes(c)) {
     return { why: 'Has a different value on every row, like an ID.', ask: 'IDs rarely carry signal and often leak row order.', allow: 'Use it anyway.' };
@@ -172,6 +178,10 @@ function planDiff(lead, plan) {
     if (lead[f] !== plan[f]) out.push(`This ${w[plan[f]]}; the leader ${w[lead[f]]}`);
   }
   if ((plan.balance||'none') !== (lead.balance||'none')) out.push(`Class balance ${plan.balance||'none'} vs ${lead.balance||'none'}`);
+  const own = (plan) => (plan.features || []).map((f) => f.name);
+  const added = own(plan).filter((n) => !own(lead).includes(n)), gone = own(lead).filter((n) => !own(plan).includes(n));
+  if (added.length) out.push(`Also computes ${added.join(', ')}`);
+  if (gone.length) out.push(`Does without ${gone.join(', ')}, which the leader computes`);
   const ld = new Set(lead.drop_columns);
   const pd = new Set(plan.drop_columns);
   const more = [...pd].filter((c) => !ld.has(c));
@@ -193,9 +203,19 @@ function fromRecord(r, dir) {
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected' && e.stage !== 'ensemble').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: ['searching','finalizing'].includes(r.status) ? null : r.winner?.id ?? null, stopReason: r.stop_reason,
     selectedFeatures:r.selected_features, ensemble: r.ensemble, holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
-    split: r.split, rows: r.rows, features: r.features, config: r.config,
+    split: r.split, rows: r.rows, features: r.features, config: r.config, range: r.range,
   };
 }
+
+// A new run trains now, or waits in the queue while another one does.
+function launched({ queued, ...info }) {
+  const run = { profile: null, experiments: [], threadOwner: threadOwner(info.project), ...info, running: !queued, waiting: !!queued };
+  if (queued) state.queued.push(run);
+  else state.live = run;
+  renderRuns();
+  return run;
+}
+const queuedRun = (dir) => state.queued.find((r) => r.dir === dir);
 
 function leaderOf(run) {
   const ok = run.experiments.filter((e) => e.status === 'ok');
@@ -351,7 +371,10 @@ function renderNew() {
 
   if (f.step === 2) {
     const { profile: p, dev_rows: dev, holdout_rows: hold } = f.review;
-    const flagged = p.excluded;
+    const leaks = Object.keys(p.leakage_candidates || {});
+    const kinds = Object.keys(p.columns).filter((c) => p.columns[c].kind && !leaks.includes(c));
+    const flagged = p.excluded.filter((c) => !leaks.includes(c) && !kinds.includes(c));
+    const before = earlierRuns(f).length;
     const metrics = [...new Set([p.metric, f.metric, ...(p.task==='classification'?
       [...(p.classes?.length===2?['average_precision']:[]),'neg_log_loss','accuracy','balanced_accuracy','f1_macro','f1_weighted']:['neg_root_mean_squared_error','neg_mean_absolute_error','r2'])].filter(Boolean))];
     html += `<section class="step">
@@ -360,6 +383,8 @@ function renderNew() {
       <div class="facts">
         <p>${esc(taskSentence(p))} ${f.use === 'groups' ? 'Grouped by ' + esc(f.groupCol) : f.use === 'time' ? 'Ordered by ' + esc(f.timeCol) : 'Shuffled rows'} · ${plural(dev, 'row')} for search · ${hold ? plural(hold, 'row') + ' held out for one final check' : 'Cross-validation only'}</p>
       </div>
+      ${leaks.map((c) => leakCard(p, c, f)).join('')}
+      ${kinds.length ? `<h3>Dates and text</h3><ul class="flags">${kinds.map((c) => partsOffer(p, c, f)).join('')}</ul>` : ''}
       ${flagged.length ? `<h3>${flagged.length === 1 ? 'One column' : `${flagged.length} columns`} will be kept out of training</h3>
         <ul class="flags">${flagged.map((c) => {
           const r = flagReason(p, c);
@@ -367,7 +392,7 @@ function renderNew() {
             ${r.ask ? `<span class="q">${esc(r.ask)}</span>` : ''}
             ${r.allow ? `<label><input type="checkbox" data-allow="${esc(c)}" ${f.allow.has(c) ? 'checked' : ''}> ${esc(r.allow)}</label>` : ''}</li>`;
         }).join('')}</ul>`
-        : '<p class="note">No columns were flagged as leaks, IDs or constants.</p>'}
+        : leaks.length || kinds.length ? '' : '<p class="note">No columns were flagged as leaks, IDs or constants.</p>'}
 
       <h3>Feature engineering</h3>
       <div class="actions"><button class="btn" data-action="features">Feature Engineering Studio</button>
@@ -387,13 +412,58 @@ function renderNew() {
       </div>
       <label class="check"><input type="checkbox" data-field="ensemble" ${f.ensemble === false ? '' : 'checked'}>
         <span>Try an ensemble of the leaders<small>Averages the best candidates. It is used only if weights learned on the other folds beat the best single model.</small></span></label>
+      ${before ? `<label class="check"><input type="checkbox" data-field="reuse" ${f.reuse === false ? '' : 'checked'}>
+        <span>Start from ${before === 1 ? 'the earlier run' : `${before} earlier runs`} on this table<small>Tries the best settings found so far first, so the search does not begin from nothing.</small></span></label>` : ''}
       <p id="setup-limits" class="error" aria-live="polite"></p>
       <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="1">Back</button>
-        <button class="btn primary" data-action="start" ${state.live?.running ? 'disabled' : ''}>${f.busy === 'start' ? 'Starting…' : 'Start run'}</button></div>
-      ${state.live?.running ? '<p id="setup-wait" class="note">Another run is in progress. Wait for it to finish or stop it first.</p>' : ''}
+        <button class="btn primary" data-action="start">Start run</button></div>
+      <p id="setup-wait" class="note" hidden>Another run is training. This one starts by itself when its turn comes.</p>
     </section>`;
   }
   return `${html}</div>`;
+}
+
+const earlierRuns = (f) => state.runs.filter((r) => r.data === f.data && r.target === f.target && r.winner && r.status === 'completed');
+
+// What a flagged column does to the target. Seeing it settles the question faster than a score.
+function leakCard(prof, c, f) {
+  const { kind, rows } = prof.evidence[c];
+  const top = Math.max(...rows.map((r) => Math.abs(r[1])), 1e-12);   // means only
+  const heading = { share: `Share that is ${rows[0][1]}`, common: 'Most common answer', mean: `Average ${prof.target}` }[kind];
+  const cell = ([, answer, share]) => (kind === 'mean' ? [Math.abs(answer) / top, fmt(answer)]
+    : [share, `${kind === 'common' ? `${answer}, ` : ''}${+(100 * share).toFixed(1)}%`]);
+  const pick = (value, label, on) => `<label class="btn"><input type="radio" name="leak ${esc(c)}" data-allow="${esc(c)}" value="${value}" ${on ? 'checked' : ''}>${label}</label>`;
+  return `<fieldset class="leak"><legend>Is <code>${esc(c)}</code> known before you predict ${esc(prof.target)}?</legend>
+    <p class="dim">It predicts the answer almost perfectly on its own. That is usually a value recorded after the outcome.</p>
+    <table><thead><tr><th>${esc(c)}</th><th>${esc(heading)}</th><th>Rows</th></tr></thead><tbody>${rows.map((r) => {
+      const [width, text] = cell(r);
+      return `<tr><th>${esc(r[0])}</th><td><span><i style="width:${(100 * width).toFixed(1)}%"></i></span>${esc(text)}</td><td>${r[3].toLocaleString()}</td></tr>`;
+    }).join('')}</tbody></table>
+    <div class="actions">${pick('no', 'No, leave it out', !f.allow.has(c))}${pick('yes', 'Yes, it is known in advance', f.allow.has(c))}</div></fieldset>`;
+}
+
+const PART_NAMES = { month: 'month', dayofweek: 'weekday', hour: 'hour', length: 'length', words: 'word count' };
+const usesParts = (f, c) => !!f.features?.steps.some((s) => s.column === c && s.derived_only);
+
+function partsOffer(prof, c, f) {
+  const { kind, offer = [] } = prof.columns[c];
+  const names = offer.map((op) => PART_NAMES[op]);
+  const parts = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `<li><code>${esc(c)}</code><span class="dim">${kind === 'date' ? 'Dates' : 'Free text'}${prof.excluded.includes(c)
+    ? ' that hardly repeat. Left out as they stand.' : '. Used as categories as they stand.'}</span>
+    ${parts ? `<label><input type="checkbox" data-parts="${esc(c)}" ${usesParts(f, c) ? 'checked' : ''}> Use the ${parts} instead</label>` : ''}</li>`;
+}
+
+// Turning the offer on writes ordinary feature steps, so the Features tab can edit them later.
+function setParts(f, c, on) {
+  const steps = f.review.profile.columns[c].offer.map((op) => ({ op, column: c, name: `${c} ${PART_NAMES[op]}`, derived_only: true }));
+  const names = new Set(steps.map((s) => s.name));
+  f.features ??= { name: 'Dates and text', steps: [], keep: 0 };
+  for (const recipe of [f.features, f.featureDraft?.recipe]) {
+    if (recipe) recipe.steps = [...recipe.steps.filter((s) => !names.has(s.name)), ...on ? steps : []];
+  }
+  if (f.featureDraft) f.featureDraft.preview = null;
+  if (!f.features.steps.length && !f.features.keep) f.features = null;
 }
 
 // ------------------------------------------------------------------ run
@@ -402,6 +472,7 @@ const rowOf = (run) => state.runs.find((r) => r.dir === run.dir);
 const editable = (run) => run.hasRecipe && run.config?.data;
 
 function runActions(run, interrupted, scheduledActive) {
+  if (run.waiting) return '<div class="actions"><button class="btn" data-action="cancel-queued">Remove from queue</button></div>';
   if (run.running) {
     const canPause = run.planner === 'manual' && run.profile && !run.finalizing &&
       run.experiments.length + run.queue.workers < run.queue.candidates.length;
@@ -447,7 +518,7 @@ function runTabs(run, page) {
     ${tab('ev-play', 'Try it', d?.play)}
     ${editable(run) ? `${tab('experiments', 'Experiments', page === 'studio')}
       <button data-action="code-run" title="Open this pipeline as Python">Code ↗</button>` : ''}
-    ${d?.busy ? '<span class="busy" role="status">Working…</span>' : ''}</nav>`;
+    ${d?.busy === true ? '<span class="busy" role="status">Working…</span>' : ''}</nav>`;
 }
 
 function renderRun(run) {
@@ -458,7 +529,7 @@ function renderRun(run) {
   const schedule = schedules[projectKey(run)];
   const scheduledActive = schedule?.last?.running && schedule.last.dir === run.dir;
   const interrupted = ['searching', 'finalizing'].includes(run.savedStatus);
-  const condition = run.running ? 'Running' : run.paused ? 'Paused' : interrupted ? 'Interrupted' : won ? '' : 'Stopped';
+  const condition = run.running ? 'Running' : run.waiting ? 'Waiting' : run.paused ? 'Paused' : interrupted ? 'Interrupted' : won ? '' : 'Stopped';
   const target = `Predicting <code>${esc(run.target)}</code>`;
   const facts = [row?.name ? target : '', esc(tableName(run)), prof ? `${plural(prof.n_rows, 'row')} searched` : '',
     run.validation?.holdout_rows ? `${run.validation.holdout_rows.toLocaleString()} held out` : '',
@@ -471,6 +542,10 @@ function renderRun(run) {
     ${runActions(run, interrupted, scheduledActive)}
   </header>`;
 
+  if (run.waiting) {
+    const ahead = state.queued.indexOf(run);
+    return `<div class="page">${head}<p class="status">Starts when the current run${ahead ? ` and ${plural(ahead, 'waiting run')} before it finish` : ' finishes'}. Quitting MLAgent clears the queue.</p></div>`;
+  }
   if (!prof) {
     return `<div class="page">${head}<p class="status busy">${esc(run.status)}</p>${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}</div>`;
   }
@@ -478,7 +553,7 @@ function renderRun(run) {
   const open = page === 'studio' ? renderExperiments(run) : page === 'evaluation' ? renderEvaluation(run) : '';
   if (open) return `<div class="page">${head}${runTabs(run, page)}${error}${open}</div>`;
 
-  return `<div class="page">${head}${won ? runTabs(run, page) : renderProgress(run)}${error}
+  return `<div class="page">${head}${won ? runTabs(run, page) : run.running ? renderLive(run) : renderProgress(run)}${error}
     ${schedule ? `<p class="note">Next scheduled run ${esc(when(schedule.next))}.
       ${esc(schedule.last?.text || '')}
       ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>` : ''}
@@ -494,7 +569,68 @@ function renderRun(run) {
   </div>`;
 }
 
-// The budget matters while a run is going, or when it ended without a model.
+const duration = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+
+// How many experiments are still to come and how long they should take, from the ones so far.
+function outlook(run) {
+  const { experiments: done, elapsed_s: spent } = run.budget;
+  const each = spent / Math.max(done, 1);
+  const elapsed = run.startedAt ? (Date.now() - run.startedAt) / 1000 : spent;
+  const count = Math.min(run.limits.max_experiments - done, run.next?.length ?? Infinity);
+  const left = Math.max(0, Math.min(count, done ? Math.floor((run.limits.budget_s - spent) / each) : count));
+  return { done, left, elapsed, seconds: Math.max(0, Math.min(left * each - (elapsed - spent), run.limits.budget_s - elapsed)) };
+}
+
+function liveLine(run) {
+  const { done, left, elapsed, seconds } = outlook(run);
+  const rest = run.finalizing || !left ? 'finishing up' : done < 2 ? `up to ${duration(run.limits.budget_s - elapsed)} left` : `about ${duration(seconds)} left`;
+  return `${done} of ${done + left} experiments done · ${duration(elapsed)} so far · ${rest}`;
+}
+
+// Is it still worth waiting? The leader, the trend, what is next, and a way out once the search goes flat.
+function renderLive(run) {
+  const m = run.metric, all = run.experiments, lead = leaderOf(run);
+  const { left, seconds } = outlook(run);
+  const line = `<p class="dim" data-meter="time" title="Limits: ${run.limits.max_experiments} experiments and ${duration(run.limits.budget_s)}">${liveLine(run)}</p>
+    ${run.limits.max_tokens ? `<p class="dim">${run.budget.tokens.toLocaleString()} of ${run.limits.max_tokens.toLocaleString()} planner tokens</p>` : ''}
+    <p class="status busy">${esc(run.status || 'Working')}</p>`;
+  const next = !run.next ? '<p class="dim">The planner decides after each result.</p>'
+    : run.next.length ? `<ol>${run.next.slice(0, 3).map((label) => `<li>${esc(modelName(label))}</li>`).join('')}</ol>${run.next.length > 3 ? `<p class="dim">and ${run.next.length - 3} more</p>` : ''}`
+      : '<p class="dim">Nothing. The search is complete.</p>';
+  if (!lead) return `<section class="live-run"><h2>Measuring the baseline</h2>${line}</section>`;
+  const at = all.indexOf(lead), flat = all.length - 1 - at;
+  const waste = flat >= 4 && left && !run.stopping && !run.finalizing;
+  return `<section class="live-run"><h2>${esc(candidateName(lead))} leads at ${rounded(show(lead.score, m), lead.score_std, 1)} <small>${esc(metricName(m))}</small></h2>
+    ${line}${scoreTrail(run, lead, Math.max(all.length + left, 2))}
+    <p class="live-note ${waste ? 'flat' : ''}">${waste
+      ? `<span>Nothing has beaten it in ${flat} experiments.</span><button class="btn" data-action="stop">Finish now, save about ${duration(seconds)}</button>`
+      : all.length < 2 ? '' : flat ? `Last improvement ${plural(flat, 'experiment')} ago.` : 'The last experiment took the lead.'}</p>
+    <div class="live-next"><h3>Next up</h3>${next}</div></section>`;
+}
+
+// Every score in run order, with the best so far as a line. Positions are percentages, so it needs no resize handler.
+function scoreTrail(run, lead, slots) {
+  const m = run.metric, ok = run.experiments.map((e, i) => [e, i]).filter(([e]) => e.status === 'ok');
+  let lo = Math.min(...ok.map(([e]) => e.score)), hi = Math.max(...ok.map(([e]) => e.score));
+  const pad = (hi - lo) * .12 || Math.abs(hi) * .02 || .01;
+  lo -= pad; hi += pad;
+  const x = (i) => `${(1.5 + (97 * i) / (slots - 1)).toFixed(2)}%`, y = (v) => `${(100 - (100 * (v - lo)) / (hi - lo)).toFixed(2)}%`;
+  const ticks = niceTicks(lo, hi);
+  const line = (a, b, c, d, cls) => `<line class="${cls}" x1="${a}" y1="${b}" x2="${c}" y2="${d}"/>`;
+  let best = null, trail = '';
+  for (const [e, i] of ok) {
+    if (best && e.score <= best.score) continue;
+    if (best) trail += line(x(best.i), y(best.score), x(i), y(best.score), 'best') + line(x(i), y(best.score), x(i), y(e.score), 'best');
+    best = { score: e.score, i };
+  }
+  trail += line(x(best.i), y(best.score), x(run.experiments.length - 1), y(best.score), 'best');
+  return `<svg class="trail" role="img" aria-label="${esc(`${capital(metricName(m))} of each experiment so far. Best ${fmt(show(lead.score, m))}. The list below has every score.`)}">
+    ${ticks.values.map((v) => `${line('0%', y(v), '100%', y(v), 'grid')}<text x="-8" y="${y(v)}" dy="4" text-anchor="end">${show(v, m).toFixed(ticks.decimals)}</text>`).join('')}
+    <text x="${x(0)}" y="100%" dy="18" text-anchor="middle">1</text><text x="${x(slots - 1)}" y="100%" dy="18" text-anchor="middle">${slots}</text>
+    ${trail}${ok.map(([e, i]) => `<circle class="${e === lead ? 'lead' : ''}" cx="${x(i)}" cy="${y(e.score)}" r="${e === lead ? 6 : 4.5}"><title>#${e.id} ${esc(candidateText(e))}: ${fmt(show(e.score, m))}</title></circle>`).join('')}</svg>`;
+}
+
+// The budget matters when a run ended without a model.
 function renderProgress(run) {
   const L = run.limits;
   const B = run.budget;
@@ -505,7 +641,7 @@ function renderProgress(run) {
     ${meter('Experiments', B.experiments, L.max_experiments, `${B.experiments} of ${L.max_experiments}`)}
     ${L.max_tokens ? meter('Planner tokens', B.tokens, L.max_tokens, `${B.tokens.toLocaleString()} of ${L.max_tokens.toLocaleString()}`) : ''}
   </div>
-  <p class="status ${run.running ? 'busy' : ''}">${esc(run.running ? run.status || 'Working' : stopSentence(run.stopReason))}</p>`;
+  <p class="status">${esc(stopSentence(run.stopReason))}</p>`;
 }
 
 const SORTS = {
@@ -650,6 +786,8 @@ function renderVerdict(run) {
     h && ['Held-out score', `${fmt(h.score)} on the ${plural(h.rows, 'row')} the search never saw.${h.interval ? ` 95% bootstrap interval ${h.interval.map(fmt).join(' – ')}.` : ''}`],
     ['Cross-validation', `${fmt(show(w.score, m))} ±${fmt(w.score_std)} over ${run.validation.folds} folds (${esc(run.validation.cv)}).${w.interval ? ` 95% interval ${span(w.interval, m)}.` : ''}`],
     ['Search', `${plural(run.budget.experiments, 'experiment')} in ${Math.round(run.budget.elapsed_s)} of ${run.limits.budget_s} s, planned by ${esc(plannerName(run.planner))}. ${esc(stopSentence(run.stopReason))}`],
+    run.range && ['Prediction range', `${Math.round(100 * run.range.level)}% of the ${plural(run.range.rows, 'validation row')} landed between ${brief(-run.range.low)} below and ${brief(run.range.high)} above their prediction, and each prediction carries the range of rows predicted about the same.${h?.covered != null ? ` On the held-out rows it covered ${Math.round(100 * h.covered)}%.` : ''}`],
+    run.profile.earlier?.plans?.length && ['Started from', earlierNote(run)],
     ensembleNote(run, w) && ['Ensemble', ensembleNote(run, w)],
     run.packageBytes && ['Packaged model', `${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb * 1e6 ? ', which exceeds the size goal after refitting' : ''}.`],
   ].filter(Boolean);
@@ -660,6 +798,15 @@ function renderVerdict(run) {
     ${ROUTINE_STOPS.has(run.stopReason) ? '' : `<p class="note">${esc(stopSentence(run.stopReason))}</p>`}
     <details ${run.how ? 'open' : ''}><summary data-action="how">How this was measured</summary>
       <dl>${proof.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details></div></section>`;
+}
+
+function earlierNote(run) {
+  const { plans } = run.profile.earlier;
+  const names = [...new Set(plans.map((p) => p.run))].map((dir) => {
+    const row = state.runs.find((r) => r.dir === dir);
+    return row ? `${runName(row)}, ${whenShort(row.mtime)}` : dir;
+  });
+  return `The best settings of ${names.length === 1 ? 'an earlier run' : `${names.length} earlier runs`}: ${esc(names.join('; '))}.${plans.every((p) => p.clean) ? '' : ' They drew a different holdout, so some of today’s held-out rows helped choose those settings and the held-out score leans slightly optimistic.'}`;
 }
 
 // What the ensemble step found, whether or not it changed the winner.
@@ -691,7 +838,7 @@ function renderKeptOut(prof) {
 }
 
 function renderImportances(run) {
-  const imp = run.importances.slice(0, 8);
+  const imp = (run.importances || []).slice(0, 8);
   if (!imp.length) return '<section class="imp"><h2>What the winner relies on</h2><p class="dim">No importances were recorded.</p></section>';
   const max = Math.max(...imp.map((r) => r.importance), 1e-12);
   return `<section class="imp"><h2>What the winner relies on</h2><ul>
@@ -709,7 +856,7 @@ const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ??
 const PLANNER_SHORT = { optuna:'Optuna', manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
 const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
-const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0]] ?? label;
+const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0].split(' + ')[0]] ?? label;
 const candidateName = (e) => (e.component ? e.label : modelName(e.plan.model));
 const candidateText = (e) => candidateName(e) + (e.component ? '' : ` · ${xpSettings(e.plan)}`);
 // The name you gave a run, or else what it found.
@@ -739,7 +886,9 @@ function renderRunNotice() {
 
 function renderRuns() {
   renderRunNotice();
-  const rows = projectRuns().filter((r) => r.dir !== state.live?.dir);
+  const rows = projectRuns().filter((r) => r.dir !== state.live?.dir && !queuedRun(r.dir));
+  const waits = state.queued.filter((r) => r.project === project.id);
+  rows.unshift(...waits);
   if (projectLive()) rows.unshift(state.live);
   const query = $('run-search').value.trim().toLowerCase();
   const matches = rows.filter(r => !query || [r.name, tableName(r), r.target, r.planner,
@@ -751,30 +900,34 @@ function renderRuns() {
   document.getElementById('run-count').textContent = matches.length;
 
   runList.innerHTML = [...groups.values()].map((runs) => {
-    const items = [...runs].sort((a, b) => (b === state.live) - (a === state.live) || !!b.star - !!a.star).map((r) => {
+    const items = [...runs].sort((a, b) => (b === state.live) - (a === state.live) || !!b.waiting - !!a.waiting || !!b.star - !!a.star).map((r) => {
       const planner = PLANNER_SHORT[String(r.planner ?? '').split(':')[0]] ?? '';
       if (r === state.live) {
         return `<li class="live"><button data-action="open-live" ${onScreen === r ? 'aria-current="true"' : ''}>
           <span class="t">${r.running ? 'Searching' : r.error ? 'Failed' : 'Finishing'}</span>
-          <span class="s">${esc(['Now', planner].filter(Boolean).join(' · '))}</span>
+          <span class="s">Now</span>
           <span class="v">${r.running ? r.limits ? `${r.budget.experiments} / ${r.limits.max_experiments}` : 'Starting…' : ''}</span></button></li>`;
+      }
+      if (r.waiting) {
+        return `<li class="waiting"><button data-action="open-run" data-dir="${esc(r.dir)}" ${onScreen === r ? 'aria-current="true"' : ''}>
+          <span class="t">Waiting</span><span class="s">${state.queued[0] === r ? 'Starts next' : `Number ${state.queued.indexOf(r) + 1} in the queue`}</span></button>
+          <button data-action="cancel-queued" data-dir="${esc(r.dir)}" aria-label="Remove from queue" title="Remove from queue">×</button></li>`;
       }
       const score = r.winner ? headline(r) : null;
       const current = onScreen?.dir === r.dir && onScreen !== state.live;
       const scheduled = schedules[projectKey(r)]?.last;
-      let found = r.winner ? modelName(r.winner.model) : 'No model';
-      if (['searching', 'finalizing'].includes(r.status)) found = r.paused ? 'Paused queue' : 'Interrupted run';
-      if (scheduled?.running && scheduled.dir === r.dir) found = 'Scheduled run working';
+      const unfinished = scheduled?.running && scheduled.dir === r.dir ? 'Scheduled run working'
+        : ['searching', 'finalizing'].includes(r.status) ? r.paused ? 'Paused queue' : 'Interrupted run' : '';
       return `<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
-        title="${esc(`${when(r.mtime)}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score ${fmt(score.score)}` : 'No candidate produced a score'}`)}">
-        <span class="t">${r.star ? STAR : ''}${esc(r.name || found)}</span>
-        <span class="s">${esc([r.name && found, whenShort(r.mtime), planner].filter(Boolean).join(' · '))}</span>
-        <span class="v">${score ? `${score.text}<small>${score.kind}</small>` : ''}</span></button></li>`;
+        title="${esc(`${when(r.mtime)}${planner && ', ' + planner}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score ${fmt(score.score)}` : 'No candidate produced a score'}`)}">
+        <span class="t">${r.star ? STAR : ''}${esc(unfinished && !r.name ? unfinished : runName(r))}</span>
+        <span class="s">${esc(r.name && unfinished || whenShort(r.mtime))}</span>
+        <span class="v">${score ? score.text + (r.holdout ? '' : ' CV') : ''}</span></button></li>`;
     });
     const p = runs[0];
     const s = schedules[projectKey(p)];
     const tags = s ? `<span class="sched${s.last?.moved ? ' moved' : ''}" title="${esc(s.last?.text ?? `Re-runs ${s.every}; next ${when(s.next)}`)}">${s.last?.moved ? 'score moved' : s.every}</span>` : '';
-    return `<li><h3 class="project" title="${esc(p.data ?? 'These runs did not record their data file')}"><span>${icon('table')}<span>${esc(tableName(p))}<small>Predicting ${esc(p.target ?? '?')}</small></span></span>${tags}</h3>
+    return `<li><h3 class="project" title="${esc(`${p.data ?? 'These runs did not record their data file'}. Predicting ${p.target ?? '?'}`)}">${icon('table')}<span>${esc(tableName(p))}</span><i>${esc(p.target ?? '?')}</i>${tags}</h3>
       <ul class="runs">${items.join('')}</ul></li>`;
   }).join('') || `<li class="runs-empty">${query ? 'No matching runs. Try a dataset, target or model.' : 'Finished runs appear here.'}</li>`;
 }
@@ -826,7 +979,10 @@ function updateLimits() {
       ? 'Use a time limit of 10 to 86,400 seconds.' : 'Choose 1 to 200 whole experiments.');
   }
   message.textContent = errors.join(' ');
-  main.querySelector('[data-action=start]').disabled = !!(errors.length || state.live?.running || state.form.busy);
+  const start = main.querySelector('[data-action=start]');
+  start.disabled = !!(errors.length || state.form.busy);
+  start.textContent = state.form.busy === 'start' ? 'Starting…' : state.live?.running ? 'Add to queue' : 'Start run';
+  $('setup-wait').hidden = !state.live?.running;
 }
 
 function render() {
@@ -834,10 +990,6 @@ function render() {
   document.querySelector('.navigation-toggle').setAttribute('aria-expanded', 'false');
   renderResearch();
   renderTabs();
-  for (const link of $('project-nav').children) {
-    if (link.dataset.view === state.view) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-  }
   main.classList.toggle('code-main',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
   $('lab-badge').textContent = labPending() ? 'Review' : labState().busy ? '…' : '';
@@ -932,7 +1084,7 @@ async function setData(data, { fresh = false } = {}) {
   const other = columns.find(c => c !== target) ?? '';
   const next = { ...newForm(), data, columns, nRows: n_rows, target, groupCol: other, timeCol: other, step: 1 };
   if (!fresh) {
-    for (const field of ['task','pendingSet','planner','model','budget','maxExperiments','ensemble','sourceRun','seed','folds']) {
+    for (const field of ['task','pendingSet','planner','model','budget','maxExperiments','ensemble','reuse','sourceRun','seed','folds']) {
       next[field] = f[field];
     }
   }
@@ -1035,14 +1187,13 @@ const actions = {
   async start() {
     const f = state.form;
     try {
-      if (f.busy || state.live?.running || !f.review || $('setup-limits')?.textContent) return;
+      if (f.busy || !f.review || $('setup-limits')?.textContent) return;
       f.busy = 'start';
       render();
-      const { dir } = await api.startRun({
-        project: project.id, ...runOptions(), metric:f.metric||f.review.profile.metric, features:f.features || null, planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, ensemble: f.ensemble !== false, allow: [...f.allow],
+      const { dir, queued } = await api.startRun({
+        project: project.id, ...runOptions(), metric:f.metric||f.review.profile.metric, features:f.features || null, planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, ensemble: f.ensemble !== false, reuse: f.reuse !== false, allow: [...f.allow],
       });
-      state.live = { dir, project: project.id, running: true, target: f.target, data: f.data, profile: null, status: 'Setting rows aside and profiling the data', experiments: [] };
-      state.live.threadOwner = threadOwner();
+      launched({ dir, queued, project: project.id, target: f.target, data: f.data, status: 'Setting rows aside and profiling the data' });
       recordWork('run',dir,'Training · '+basename(f.data)+' → '+f.target);
       const d = desk();
       delete d.previousSetup;
@@ -1076,14 +1227,23 @@ const actions = {
   async resume() {
     try {
       const run = state.run, owner = project.id;
-      const { dir } = await api.resumeRun(run.dir);
-      state.live = { ...run, threadOwner:threadOwner(owner), project: owner, dir, running: true, paused:false, pausing:false, stopping: false, status: 'Resuming saved experiments' };
-      if (state.run === run) state.run = state.live;
+      const { dir, queued } = await api.resumeRun(run.dir);
+      const next = launched({ ...run, queued, project: owner, dir, paused:false, pausing:false, stopping: false, status: 'Resuming saved experiments' });
+      if (state.run === run) state.run = next;
       render();
     } catch (err) { fail(err); }
   },
+  async 'cancel-queued'(el) {
+    const dir = el.dataset.dir || state.run.dir;
+    if (!await api.cancelQueued(dir)) return;   // its turn came first
+    state.queued = state.queued.filter((r) => r.dir !== dir);
+    const d = desk();
+    if (!projectRuns().some((r) => r.dir === dir) && d.tabs.includes(runKey(dir))) closeTab(runKey(dir));
+    else if (state.run?.dir === dir) await openTab(runKey(dir), false);
+    renderRuns();
+  },
   async stop() { state.live.stopping = true; state.live.status = 'Stopping after the current step, then packaging the best so far'; render(); await api.stopRun(); },
-  report() { api.openReport(state.run.dir); },
+  report() { return api.openReport(state.run.dir).catch(fail); },
   reveal() { api.reveal(state.run.dir); },
   toggle(el) {
     const id = Number(el.dataset.id);
@@ -1116,7 +1276,7 @@ const actions = {
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
-  el?.closest('#run-menu, #agent-options, #project-nav')?.hidePopover();
+  el?.closest('#run-menu, #agent-options, #tab-menu')?.hidePopover();
   if (el && !el.disabled) actions[el.dataset.action]?.(el);
 });
 
@@ -1163,10 +1323,17 @@ main.addEventListener('submit', async (e) => {
 main.addEventListener('change', (e) => {
   const f = state.form;
   const el = e.target;
+  if (el.dataset.parts) {
+    setParts(f, el.dataset.parts, el.checked);
+    render();
+    main.querySelector(`[data-parts="${CSS.escape(el.dataset.parts)}"]`).focus({ preventScroll: true });
+    return;
+  }
   if (el.dataset.allow) {
-    if (el.checked) f.allow.add(el.dataset.allow); else f.allow.delete(el.dataset.allow);
+    const allowed = el.type === 'radio' ? el.value === 'yes' : el.checked;
+    if (allowed) f.allow.add(el.dataset.allow); else f.allow.delete(el.dataset.allow);
     if (f.featureDraft) f.featureDraft.preview = null;
-    if (!el.checked && f.features?.steps.some(s => [s.column,s.other].includes(el.dataset.allow))) {
+    if (!allowed && f.features?.steps.some(s => [s.column,s.other].includes(el.dataset.allow))) {
       f.features = null;
       f.error = 'Feature set removed because an input was excluded. Edit the set in Features to use it again.';
       render();
@@ -1184,7 +1351,7 @@ main.addEventListener('change', (e) => {
   const field = el.dataset.field;
   if (!field) return;
   if (field === 'task') return chooseTask(el.value);
-  if (field === 'ensemble') { f.ensemble = el.checked; return; }
+  if (field === 'ensemble' || field === 'reuse') { f[field] = el.checked; return; }
   f[field] = el.value;
   if (field === 'metric' || field === 'planner') {
     if (field === 'planner') f.model = '';
@@ -1206,17 +1373,31 @@ main.addEventListener('change', (e) => {
   }
 });
 
-api.onRunEvent(async (ev) => {
+// One at a time: the end of a run reads files, and the next run's first events must wait for that.
+let handled = Promise.resolve();
+api.onRunEvent((ev) => { handled = handled.then(() => onRunEvent(ev)).catch(console.error); });
+
+async function onRunEvent(ev) {
+  if (ev.event === 'launch') {
+    const next = queuedRun(ev.dir);
+    if (!next) return;
+    state.queued = state.queued.filter((r) => r !== next);
+    state.live = Object.assign(next, { waiting: false, running: true });
+    if (state.run === next) render();
+    else { renderRuns(); renderTabs(); updateLimits(); }
+    return;
+  }
   const live = state.live;
   if (!live) return;
   if (ev.event === 'start') {
     Object.assign(live, {
       profile: ev.profile, metric: ev.metric, planner: ev.planner, validation: ev.validation, limits: ev.limits,
-      experiments: ev.experiments || [], budget: ev.budget || { elapsed_s: 0, experiments: 0, tokens: 0 }, startedAt: Date.now() - (ev.budget?.elapsed_s || 0) * 1000, winnerId: null,
+      next: ev.next, experiments: ev.experiments || [], budget: ev.budget || { elapsed_s: 0, experiments: 0, tokens: 0 }, startedAt: Date.now() - (ev.budget?.elapsed_s || 0) * 1000, winnerId: null,
     });
   } else if (ev.event === 'experiment') {
     live.experiments.push(ev.record);
     live.budget = ev.budget;
+    live.next = ev.next;
     live.startedAt = Date.now() - ev.budget.elapsed_s * 1000;
   } else if (ev.event === 'status') {
     if (ev.text.startsWith('Refitting')) live.finalizing = true;
@@ -1232,7 +1413,7 @@ api.onRunEvent(async (ev) => {
     }
     live.running = false;
     if (finished) {
-      state.live = null;
+      if (state.live === live) state.live = null;   // a new run may have started while this one was read
       if (state.run === live) state.run = finished;
     }
     const outcome = !finished ? 'Run failed' : finished.paused ? 'Run paused' : finished.stopReason === 'stopped_by_user' ? 'Run stopped' : 'Run finished';
@@ -1261,19 +1442,18 @@ api.onRunEvent(async (ev) => {
     }
     // Leave unrelated editors and keyboard focus intact when a background run ends.
     if (state.run?.dir === live.dir || state.view === 'project' || $('lab-decision') || $('xp-form')) return render();
-    $('setup-wait')?.remove();
     updateLimits();
   }
   if (state.run === live) render();
   else { renderRuns(); renderTabs(); }
-});
+}
 
 // Between events, keep the clock moving without re-rendering the page.
 setInterval(() => {
   const live = state.live;
   if (!live?.running || !live.startedAt || state.run !== live) return;
   const el = main.querySelector('[data-meter="time"]');
-  if (el) el.textContent = `${Math.round((Date.now() - live.startedAt) / 1000)} of ${live.limits.budget_s} s`;
+  if (el) el.textContent = liveLine(live);
 }, 1000);
 
 // ------------------------------------------------------------------ chat
@@ -1753,6 +1933,7 @@ api.onChatEvent((ev) => {
 // ------------------------------------------------------------------ scheduled re-runs
 // A separate worker owns schedules. The window refreshes status and reports completed jobs.
 const schedules = {};
+let scoring = [];   // the entries that score a table with a production model
 let schedulesLoaded = false;
 
 async function setSchedule(every) {
@@ -1768,7 +1949,15 @@ async function refreshSchedules() {
     const saved = await api.schedules();
     const previous = { ...schedules };
     for (const key of Object.keys(schedules)) delete schedules[key];
-    for (const s of saved) {
+    const before = new Map(scoring.map((s) => [s.key, s.last?.at]));
+    scoring = saved.filter((s) => s.kind === 'score');
+    for (const s of scoring) {
+      // A daily success is not news. A shift in the data or a failure is.
+      if (schedulesLoaded && (s.last?.alert || s.last?.failed) && !s.last.running && s.last.at !== before.get(s.key)) {
+        new Notification(`MLAgent · ${s.model}`, { body: s.last.text });
+      }
+    }
+    for (const s of saved.filter((s) => s.kind !== 'score')) {
       const key = projectKey(s);
       schedules[key] = { ...s, next: s.next * 1000 };
       if (schedulesLoaded && s.last && !s.last.running && s.last.at !== previous[key]?.last?.at) {
@@ -1785,7 +1974,10 @@ async function refreshSchedules() {
       remember('mlagent.schedules', {});
     }
     schedulesLoaded = true;
+    const shown = main.querySelector('.scoring'), prod = prodState();
+    if (shown && !prod.busy) shown.outerHTML = prodSchedules(prodSelected(prod.data), prod.data.versions);
     renderRuns();
+    refreshNeeds();
   } catch (error) { console.error(error); }
 }
 

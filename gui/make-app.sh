@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds MLAgent.app (default: /Applications) from the Electron runtime plus this folder's
-# GUI files. The app finds the Python checkout on its own: the one it was built from, or it
-# asks once. Re-run after changing GUI code or upgrading electron.
+# GUI files. Built here, it uses this checkout. On another Mac it offers to set up its own copy
+# of the Python engine, which it carries along with uv. Re-run after changing GUI code, the
+# engine or electron.
 set -e
 cd "$(dirname "$0")"
 APP="${1:-/Applications}/MLAgent.app"
@@ -10,8 +11,17 @@ APP_VERSION=$(node -p 'require("./package.json").version')
 rm -rf "$APP"
 cp -R node_modules/electron/dist/Electron.app "$APP"
 mkdir "$APP/Contents/Resources/app"
-cp -R compiled replay.cjs replay.css replay.js production.cjs production.css production.js developer.cjs runtime.py index.html main.js preload.js renderer.js analysis.js features.js research.js workspace.js workspace.cjs agent.cjs agent.js agent.css experiments.js experiments.css evaluation.js evaluation.css studio.js studio.cjs studio.css theme.js chat-context.cjs style.css icon.svg fonts "$APP/Contents/Resources/app/"
+cp -R compiled setup.cjs replay.cjs replay.css replay.js production.cjs production.css production.js developer.cjs runtime.py index.html main.js preload.js renderer.js analysis.js features.js research.js workspace.js workspace.cjs agent.cjs agent.js agent.css experiments.js experiments.css evaluation.js evaluation.css studio.js studio.cjs studio.css theme.js chat-context.cjs style.css icon.svg fonts "$APP/Contents/Resources/app/"
 node -e 'const fs = require("node:fs"); const pkg = require("./package.json"); fs.writeFileSync(process.argv[1], JSON.stringify({name: pkg.name, productName: "MLAgent", main: pkg.main, version: pkg.version}) + "\n");' "$APP/Contents/Resources/app/package.json"
+ENGINE="$APP/Contents/Resources/engine"
+if UV=$(command -v uv); then
+  mkdir "$ENGINE"
+  cp -R ../mlagent ../pyproject.toml ../uv.lock "$ENGINE/"
+  find "$ENGINE" -name __pycache__ -prune -exec rm -rf {} +
+  cp -L "$UV" "$ENGINE/uv" && chmod 755 "$ENGINE/uv"
+else
+  echo "uv was not found, so this build needs a source checkout on every Mac." >&2
+fi
 cp icon.icns "$APP/Contents/Resources/electron.icns"
 for key in CFBundleName CFBundleDisplayName; do plutil -replace $key -string MLAgent "$APP/Contents/Info.plist"; done
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$APP/Contents/Info.plist"

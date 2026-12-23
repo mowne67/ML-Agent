@@ -1,10 +1,9 @@
 .evaluation { font-size: 13px; }
 .evaluation h2 { margin: 24px 0 8px; }
 .ev-controls, .ev-metrics { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin: 16px 0; }
-.ev-controls label, .ev-fields label { display: grid; gap: 6px; min-width: 0; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.ev-controls label { display: grid; gap: 6px; min-width: 0; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
 .ev-controls label { max-width: min(100%, 240px); flex: 1 1 150px; }
-.ev-controls select, .ev-fields input, .ev-controls input { min-width: 0; width: 100%; font: 13px var(--sans); color: var(--fg); }
-.ev-fields input { padding: 9px; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+.ev-controls select, .ev-controls input { min-width: 0; width: 100%; font: 13px var(--sans); color: var(--fg); }
 .ev-controls input[type=range] { accent-color: var(--primary); height: 30px; }
 .ev-controls .btn { font-size: 12px; }
 .ev-metrics { border-block: 1px solid var(--rule); padding: 20px 0; align-items: start; }
@@ -20,7 +19,7 @@
 .ev-matrix td { padding: 2px 8px; }
 .ev-matrix button { border: 0; cursor: pointer; width: 100%; color: var(--fg); border-radius: 4px; padding: 12px; font: 13px var(--mono); }
 .ev-matrix button:enabled:hover { outline: 1px solid var(--signal); }
-.ev-plots, .ev-fields { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr)); margin: 24px 0; }
+.ev-plots { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr)); margin: 24px 0; }
 .ev-plots figure { margin: 0; min-width: 0; display: grid; text-align: center; gap: 8px; }
 .ev-plots svg, .ev-hist { height: 175px; width: 100%; }
 .ev-hist { display: flex; align-items: end; gap: 2px; padding: 8px; }
@@ -30,12 +29,30 @@
 .ev-output strong { font-size: 18px; color: var(--signal); }
 .ev-controls label.ev-check { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; height: 30px; }
 .ev-controls label.ev-check input { width: auto; }
-.ev-why { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 6px; font: 12px var(--mono); }
-.ev-why li { display: grid; grid-template-columns: minmax(0,1fr) 60% 70px; gap: 10px; align-items: center; }
+.ev-why { list-style: none; padding: 0; margin: 10px 0 14px; display: grid; gap: 8px; }
+.ev-why li { display: grid; grid-template-columns: minmax(0,1fr) 45% 74px; gap: 12px; align-items: center; }
+.ev-why li:only-child:not(:has(i)) { display: block; color: var(--dim); }
 .ev-why span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ev-why i { height: 10px; border-radius: 3px; background: var(--signal); }
-.ev-why i.down { background: var(--slate); }
+/* Right of the centre line pushes the prediction up, left pulls it down. */
+.ev-why i { position: relative; height: 14px; background: linear-gradient(var(--rule),var(--rule)) center/1px 100% no-repeat; }
+.ev-why i::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: calc(50% + 1px); width: var(--w); min-width: 2px; border-radius: 0 4px 4px 0; background: var(--signal); }
+.ev-why i.down::before { left: auto; right: calc(50% + 1px); border-radius: 4px 0 0 4px; background: var(--amber); }
 .ev-why b { text-align: right; font-weight: 500; }
+
+/* Try it: inputs on the left, the answer beside them. */
+.whatif { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px 52px; align-items: start; margin: 8px 0 24px; }
+.whatif h2 { margin: 8px 0 2px; }
+.what-input { margin-top: 14px; }
+.what-input label { display: grid; grid-template-columns: minmax(0,1fr) minmax(90px,38%); gap: 12px; align-items: center; overflow-wrap: anywhere; }
+.what-input label.wide { grid-template-columns: minmax(0,1fr); gap: 6px; }
+.what-input :is(input:not([type=range]),select) { width: 100%; min-width: 0; min-height: 32px; padding: 5px 9px; font: 13px var(--sans); color: var(--fg); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+.what-input input[type=range] { display: block; width: 100%; margin: 6px 0 0; accent-color: var(--signal); }
+.whatif details { margin-top: 18px; }
+.whatif summary { cursor: pointer; color: var(--dim); }
+.whatif form > .dim:last-of-type { margin-top: 16px; }
+#what-now { position: sticky; top: 0; border: 1px solid var(--rule); border-radius: 10px; padding: 18px 20px; }
+.what-big { font-size: 44px; font-weight: 600; line-height: 1.15; letter-spacing: -.035em; color: var(--signal); margin: 2px 0 8px; overflow-wrap: anywhere; }
+@container (max-width: 700px) { .whatif { grid-template-columns: minmax(0,1fr); } #what-now { position: static; order: -1; } }
 
 /* Cut-off: costs above, the cost of every choice, and a slider lined up under it. */
 .cutoff { margin: 18px 0; padding: 4px 18px 14px; border: 1px solid var(--rule); border-radius: 10px; }

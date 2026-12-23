@@ -207,3 +207,49 @@ def test_checks_gate_promotion_and_decisions_stick(registry, training, tmp_path)
     r.transition(key, "approve", "")
     with pytest.raises(ValueError, match="threshold"):
         r.request(dict(action="onnx", id=key, output=str(tmp_path / "model.onnx")))
+
+
+def test_scheduled_scoring_follows_production_and_reports_drift(registry, training, tmp_path):
+    from mlagent import cli, scheduler
+    root, table, output = tmp_path / "runs", tmp_path / "new.csv", tmp_path / "scored.csv"
+    frame = pd.read_parquet(training / "train.parquet")
+    frame.to_csv(table, index=False)
+    args = ["schedule", "score", f"--root={root}", f"--registry={registry.root}", "--model=Example", f"--data={table}"]
+    assert cli.main([*args, f"--output={output}", "--every=daily"]) == 0
+
+    assert scheduler.tick(root)
+    first = scheduler.entries(root)[0]
+    assert first["last"]["failed"] and "No version of Example is in production" in first["last"]["text"]
+    key = registry.versions()[0]["id"]
+    registry.transition(key, "approve", "")
+    registry.transition(key, "promote", "")
+    assert scheduler.tick(root, now=first["next"])
+    last = scheduler.entries(root)[0]["last"]
+    assert last["text"].startswith("Scored 180 rows with Example v1. Accuracy") and not last["alert"]
+    assert len(pd.read_csv(output)) == 180
+
+    frame.assign(a=2.0).to_csv(table, index=False)
+    assert scheduler.tick(root, now=scheduler.entries(root)[0]["next"])
+    last = scheduler.entries(root)[0]["last"]
+    assert last["alert"] and "shifted in a" in last["text"]
+    with pytest.raises(ValueError, match="separate CSV"):
+        cli.main([*args, f"--output={table}"])
+    cli.main([*args, "--every=off"])
+    assert scheduler.entries(root) == []
+
+
+def test_regression_versions_return_a_range(tmp_path):
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame({"x": rng.normal(size=200), "seen": pd.date_range("2024-01-01", periods=200).astype(str)})
+    frame["y"] = frame.x * 3 + rng.normal(size=200)
+    folder, data = tmp_path / "run", tmp_path / "data.parquet"
+    frame.to_parquet(data)
+    recipe = {"name": "parts", "steps": [{"op": "month", "column": "seen", "name": "month", "derived_only": True}]}
+    run(frame, RunConfig(target="y", data=str(data), max_experiments=1, features=recipe), FakePlanner(), folder)
+    registry = Registry(tmp_path / "registry")
+    key = registry.register(folder, "Y", "")
+    v = registry.find(registry.versions(), key)
+    out, warnings, counts = registry.runtime(v).score(frame[["x", "seen"]])
+    assert ((out.low < out.prediction) & (out.prediction < out.high)).all()
+    # Dates are always new, so they are neither compared for drift nor warned about.
+    assert not warnings and len(counts) == 2

@@ -19,7 +19,8 @@ function experimentProgress(run) {
 }
 
 const xpSettings = plan => plan.members ? plan.members.map(m=>Math.round(100*m.weight)+'% '+xpModel(m.plan.model)).join(' + ')
-  : Object.entries(plan.hyperparams).map(([k,v])=>k+'='+(Number.isInteger(v) ? v : +Number(v).toPrecision(3))).join(', ') || 'Defaults';
+  : (Object.entries(plan.hyperparams).map(([k,v])=>k+'='+(Number.isInteger(v) ? v : +Number(v).toPrecision(3))).join(', ') || 'Defaults')
+    + (plan.features?.length ? ' · with '+plan.features.map(f=>f.name).join(', ') : '');
 
 function xpEditor(run,d) {
   const item = d.queue.candidates[d.index], p = item.plan;
@@ -47,6 +48,7 @@ function xpEditor(run,d) {
     <details><summary>Excluded features · <span id="xp-count">${p.drop_columns.length}</span></summary>
       <p class="dim">Checked columns are dropped. Required exclusions come from the parent’s data review.</p>
       <div class="xp-columns">${Object.keys(run.profile.columns).map(c=>`<label><input type="checkbox" data-drop-col="${esc(c)}" ${p.drop_columns.includes(c)?'checked':''} ${run.profile.excluded.includes(c)?'disabled':''}>${esc(c)}</label>`).join('')}</div></details>
+    ${p.features?.length ? `<p class="dim">Also computes ${p.features.map(f=>esc(f.name+' ('+featureLabel(f)+')')).join(', ')}.</p>` : ''}
     <label>Hypothesis<textarea data-xp="rationale" rows="2">${esc(p.rationale)}</textarea></label>
     <div class="xp-fields"><label>Tags<input data-xp="tags" maxlength="500" value="${esc(item.tags)}" placeholder="e.g. fast, linear"></label>
     <label>Notes<input data-xp="notes" maxlength="4000" value="${esc(item.notes)}"></label></div></section>`;
@@ -81,7 +83,7 @@ function pythonExperiments(d) {
     const signed=v=>fmt(r.reference==null?v:show(v,r.metric));
     return [esc(r.module)+'<small>'+esc(r.version.slice(0,10))+'</small>',esc(r.components.join(', ')),
       esc(r.metric),signed(r.score),r.reference==null?'—':signed(r.reference),r.fold_scores.map(signed).join(' · '),
-      xpButton('component-files','Files',false,r.key)+xpButton('component-package','Package as run',!r.components.some(k=>k!=='scorer')||!!state.live?.running,r.key)];
+      xpButton('component-files','Files',false,r.key)+xpButton('component-package','Package as run',!r.components.some(k=>k!=='scorer'),r.key)];
   });
   return `<section class="xp-local"><header><h2>Local Python experiments</h2>
     ${xpButton('template','New component in Code',d.testing)}</header>
@@ -114,8 +116,8 @@ function renderExperiments(run) {
         ${xpNumber('Max ms per 1,000 rows','latency_ms',q.latency_ms,0.000001,1000000,'any')}
         ${xpNumber('Max model size in MB','size_mb',q.size_mb,0.000001,1000000,'any')}</div>
       <p class="dim">The best score within size and speed limits wins. The CV target stops the queue after a qualifying batch. Estimates use the first fold and can vary with parallelism. If none qualify, the best score wins. This branch reuses the parent’s holdout.</p>
-      <div class="ev-controls"><button class="btn primary" ${state.live?.running || d.busy ? 'disabled':''}>Run queue as branch</button>
-      <span class="dim">${state.live?.running ? 'Another run is active' : 'Parent · '+esc(run.dir)}</span></div>
+      <div class="ev-controls"><button class="btn primary" ${d.busy ? 'disabled':''}>Run queue as branch</button>
+      <span class="dim">${state.live?.running ? 'Starts when the current run finishes' : 'Parent · '+esc(run.dir)}</span></div>
     </form>
     ${pythonExperiments(d)}
     <header><h2>Candidate history</h2><input type="search" id="xp-search" placeholder="Search models, tags or notes" value="${esc(d.search)}"></header>
@@ -210,10 +212,9 @@ function bindExperiments() {
       if(!confirm('Train this saved Python file as a new run with your local permissions? Only package code you trust.')) return;
       d.localError='';
       try {
-        const {dir,queue}=await api.experimentPackage(owner,run.dir,el.dataset.index);
+        const {dir,queue,queued}=await api.experimentPackage(owner,run.dir,el.dataset.index);
         recordWork('run',dir,'Packaged local Python · '+queue.candidates[0].source,threadOwner(owner));
-        state.live={dir,threadOwner:threadOwner(owner),project:owner,running:true,planner:'manual',queue,target:run.target,data:run.data,
-          profile:null,status:'Checking the parent dataset',experiments:[]};
+        launched({dir,queued,project:owner,planner:'manual',queue,target:run.target,data:run.data,status:'Checking the parent dataset'});
         if(state.run===run) await openTab(runKey(dir));
         else renderRuns();
       } catch(err) { d.localError=errText(err); if(state.run===run) render(); }
@@ -308,7 +309,7 @@ function bindExperiments() {
     if (e.target.id!=='xp-form') return;
     e.preventDefault();
     const run = state.run, d = current(), owner = project.id;
-    if (d.busy || state.live?.running) return;
+    if (d.busy) return;
     for (const [i,{plan}] of d.queue.candidates.entries()) {
       const bad = Object.entries(plan.hyperparams).find(([key,v])=>{
         const [lo,hi,int] = experimentBounds[plan.model][key];
@@ -323,10 +324,9 @@ function bindExperiments() {
     d.busy=true;
     render();
     try {
-      const {dir} = await api.experimentStart(owner,run.dir,d.queue,d.budget);
+      const {dir,queued} = await api.experimentStart(owner,run.dir,d.queue,d.budget);
       recordWork('run',dir,'Experiment branch · '+plural(d.queue.candidates.length,'candidate'),threadOwner(owner));
-      state.live = {dir,threadOwner:threadOwner(owner),project:owner,running:true,planner:'manual',queue:d.queue,target:run.target,data:run.data,
-        profile:null,status:'Checking the parent dataset',experiments:[]};
+      launched({dir,queued,project:owner,planner:'manual',queue:d.queue,target:run.target,data:run.data,status:'Checking the parent dataset'});
       if (state.run===run) await openTab(runKey(dir));
       else renderRuns();
     } catch (err) { d.error=errText(err); }

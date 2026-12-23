@@ -45,6 +45,42 @@ def update(root: Path, source: Path, every: str) -> dict:
         return entry
 
 
+def update_scoring(root: Path, registry: Path, model: str, source: str, output: str, every: str) -> dict:
+    """Score one table with whatever version of a model is in production, starting now."""
+    folder = root / '.schedules'
+    folder.mkdir(parents=True, exist_ok=True)
+    key = schedule_key(f'score\n{registry}\n{model}', source)
+    with run_lease(folder):
+        path = folder / f'{key}.json'
+        if every == 'off':
+            path.unlink(missing_ok=True)
+            return {}
+        entry = {'key': key, 'kind': 'score', 'project': registry.name, 'registry': str(registry), 'model': model,
+                 'data': source, 'output': output, 'every': every, 'next': time.time(), 'last': None}
+        write_json(path, entry)
+        return entry
+
+
+def _score(due: dict) -> dict:
+    """One scoring job in its own process, through the same door the app uses."""
+    request = {'action': 'batch', 'model': due['model'], 'input': due['data'], 'output': due['output']}
+    done = subprocess.run([sys.executable, '-m', 'mlagent.production', due['registry']],
+                          input=json.dumps(request), capture_output=True, text=True)
+    answer = json.loads(done.stdout.splitlines()[-1]) if done.stdout.strip() else {'error': done.stderr.strip()[-300:]}
+    if 'error' in answer:
+        return {'text': f"Scoring failed. {answer['error']}", 'failed': True}
+    data = answer['data']
+    batch = data['batch']
+    version = next(v['version'] for v in data['versions'] if v['id'] == data['id'])
+    text = f"Scored {batch['rows']:,} rows with {due['model']} v{version}."
+    if batch.get('score'):
+        text += f" {batch['score']['metric']} {batch['score']['value']:.4g}."
+    if batch['alert']:
+        moved = [c['name'] or 'Predictions' for c in batch['changes'] if c['shift'] >= .2 or c['missing'] - c['prior'] >= .1]
+        text += f" The data has shifted in {', '.join(moved[:3])}{' and more' if len(moved) > 3 else ''}."
+    return {'text': text, 'alert': batch['alert'], 'rows': batch['rows']}
+
+
 def entries(root: Path) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted((root / '.schedules').glob('*.json'))]
 
@@ -60,12 +96,16 @@ def tick(root: Path, now=None) -> bool:
         key = due['key']
         due['next'] += (int((now - due['next']) // PERIODS[due['every']]) + 1) * PERIODS[due['every']]
         name = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f') + '-scheduled'
-        due['last'] = {'at': now * 1000, 'dir': name, 'text': 'Scheduled run started', 'running': True}
+        scoring = due.get('kind') == 'score'
+        due['last'] = {'at': now * 1000, 'dir': name, 'text': f"Scheduled {'scoring' if scoring else 'run'} started", 'running': True}
         write_json(folder / f'{key}.json', due)
         recipe_path = folder / f'{key}.recipe'
-        write_json(recipe_path, due['recipe'])
+        if not scoring:
+            write_json(recipe_path, due['recipe'])
     out = root / name
     try:
+        if scoring:
+            return _finish(folder, key, name, {'at': time.time() * 1000, 'dir': name, 'running': False, **_score(due)})
         with (folder / f'{key}.log').open('w') as log:
             result = subprocess.run([sys.executable, '-m', 'mlagent.cli', 'run',
                 *([f"--parent-run={due['source_run']}"] if due.get('source_run') else []),
@@ -84,16 +124,17 @@ def tick(root: Path, now=None) -> bool:
         last = {'at': time.time() * 1000, 'dir': name, 'text': text, 'moved': moved, 'running': False}
     except Exception as exc:
         last = {'at': time.time() * 1000, 'text': f'Scheduled run failed: {exc}', 'running': False}
+    return _finish(folder, key, name, last, **({'previous': due['previous']} if 'previous' in due else {}))
+
+
+def _finish(folder: Path, key: str, name: str, last: dict, **changes) -> bool:
+    """Record the outcome, unless the schedule was changed or removed while the job ran."""
     with run_lease(folder):
         path = folder / f'{key}.json'
         if path.exists():
             latest = json.loads(path.read_text())
-            if (latest.get('last') or {}).get('dir') != name:
-                return True
-            latest['last'] = last
-            if 'previous' in due:
-                latest['previous'] = due['previous']
-            write_json(path, latest)
+            if (latest.get('last') or {}).get('dir') == name:
+                write_json(path, {**latest, 'last': last, **changes})
     return True
 
 
@@ -105,7 +146,8 @@ def serve(root: Path):
             for entry in entries(root):
                 if (entry.get('last') or {}).get('running'):
                     entry['last'] = {**entry['last'], 'at': time.time() * 1000,
-                        'text': 'Worker interrupted. Resume the saved run from the sidebar.', 'running': False}
+                        'text': 'Scoring was interrupted. It runs again at the next time.' if entry.get('kind') == 'score'
+                        else 'Worker interrupted. Resume the saved run from the sidebar.', 'running': False}
                     write_json(folder / f"{entry['key']}.json", entry)
         while True:
             try:

@@ -88,6 +88,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="fraction of rows the search never sees, scored once at the end (0 disables)")
     r.add_argument("--ensemble", action=argparse.BooleanOptionalAction, default=True,
                    help="average the leaders when weights learned on the other folds beat the best single model")
+    r.add_argument("--screen-rows", type=int, default=10_000,
+                   help="on tables five times this size, try each candidate on a sample first (0 disables)")
+    r.add_argument("--reuse", action=argparse.BooleanOptionalAction, default=True,
+                   help="start from the best plans of earlier runs on the same table")
     r.add_argument("--manual-stdin", action="store_true", help="read an experiment queue as JSON from stdin")
     r.add_argument("--planner", choices=("manual", "llm", "codex", "claude", "opencode", "fake", "optuna"), default="llm",
                    help="use the OpenAI API, a logged-in agent CLI, or the offline sequence")
@@ -136,17 +140,25 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("action", choices=("search", "tables"))
     k.add_argument("query", help="search words, or owner/dataset for tables")
 
-    scheduler = sub.add_parser("schedule", help="manage persistent background reruns")
-    scheduler.add_argument("action", choices=("list", "set", "worker"))
+    scheduler = sub.add_parser("schedule", help="manage persistent background reruns, batch scoring and drift checks")
+    scheduler.add_argument("action", choices=("list", "set", "score", "worker"))
+    scheduler.add_argument("--registry", help="score: the project's production folder")
+    scheduler.add_argument("--model", help="score: registered model name; its production version is used")
+    scheduler.add_argument("--data", help="score: table to read each time")
+    scheduler.add_argument("--output", help="score: CSV to replace each time")
     scheduler.add_argument("--root", default="runs")
     scheduler.add_argument("--run-dir")
     scheduler.add_argument("--every", choices=("daily", "weekly", "off"), default="daily")
+
+    page = sub.add_parser("report", help="write report.html for a completed run")
+    page.add_argument("run_dir")
 
     p = sub.add_parser("predict", help="score rows against a packaged run")
     p.add_argument("run_dir")
     p.add_argument("data")
     p.add_argument("--out", default=None, help="write predictions here instead of stdout")
     p.add_argument("--proba", action="store_true", help="add one probability column per class")
+    p.add_argument("--range", action="store_true", help="add the low and high end that hold 90%% of validation rows")
 
     args = parser.parse_args(argv)
     if args.command == "analyze":
@@ -171,6 +183,10 @@ def main(argv: list[str] | None = None) -> int:
             signal.signal(signal.SIGTERM, previous)
         print(json.dumps(result, allow_nan=False))
         return 0
+    if args.command == "report":
+        from .report import write
+        print(write(args.run_dir))
+        return 0
     if args.command == "experiment-options":
         print(json.dumps(HYPERPARAM_BOUNDS))
         return 0
@@ -190,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             if explicit_planner and args.planner != provider:
                 defaults.update(model=None, reasoning=None)
             defaults.pop("parent_run", None)
+            defaults.pop("earlier", None)
             r.set_defaults(**defaults)
             args = parser.parse_args(argv)
         if args.manual_stdin:
@@ -245,6 +262,14 @@ def _schedule(args):
         scheduler.serve(root)
     elif args.action == "list":
         print(json.dumps(scheduler.entries(root)))
+    elif args.action == "score":
+        if not (args.registry and args.model and args.data and (args.output or args.every == "off")):
+            raise ValueError("--registry, --model, --data and --output are required")
+        source, output = Path(args.data).resolve(), args.output and Path(args.output).resolve()
+        if output and (output == source or output.suffix.lower() != ".csv"):
+            raise ValueError("Choose a separate CSV output.")
+        print(json.dumps(scheduler.update_scoring(root, Path(args.registry).resolve(), args.model, str(source),
+                                                  str(output or ""), args.every)))
     else:
         if not args.run_dir:
             raise ValueError("--run-dir is required")
@@ -285,7 +310,13 @@ def _run(args) -> int:
         folds=args.folds, seed=args.seed, holdout=args.holdout,
         group_col=args.group_col or None, time_col=args.time_col or None, allow=tuple(args.allow),
         max_tokens=args.max_tokens, data=args.data, features=args.features, ensemble=args.ensemble,
+        screen_rows=args.screen_rows, reuse=args.reuse,
     )
+    if cfg.reuse and args.planner != "manual" and cfg.target in df:
+        from .persistence import dataset_id, earlier_runs
+        y = df[cfg.target]
+        metric = cfg.metric or tools.default_metric(tools.infer_task(y), y)
+        cfg.earlier = earlier_runs(out_dir.resolve().parent, cfg, metric, dataset_id(df))
     planner = make_planner(args)
     return _execute(df, cfg, planner, out_dir, args.events)
 
@@ -306,6 +337,8 @@ def _execute(df, cfg, planner, out_dir, events, *, resume=False):
           f"planner={record['planner']}")
     print(f"stopped={record['stop_reason']} in {record['elapsed_s']}s"
           + (f", {record['planner_tokens']} planner tokens" if record["planner_tokens"] else ""))
+    if record["profile"].get("earlier"):
+        print("started from: " + ", ".join(sorted({p["run"] for p in record["profile"]["earlier"]["plans"]})))
     if record["profile"]["excluded"]:
         print(f"excluded before training: {', '.join(record['profile']['excluded'])}")
     print(f"\nwinner: {winner['model']}  cv={winner['score']:.6g} (±{winner['score_std']:.4g})"
@@ -313,8 +346,8 @@ def _execute(df, cfg, planner, out_dir, events, *, resume=False):
     for row in record["experiments"]:
         if row["status"] == "rejected":
             print(f"rejected {row['label']}: {row['rejection_reasons'][0]}")
-        elif row["status"] == "error":
-            print(f"failed  {row['label']}: {row['error']}")
+        elif row["status"] in ("error", "pruned"):
+            print(f"{'failed ' if row['status'] == 'error' else 'stopped'} {row['label']}: {row['error']}")
     print(f"\nartifacts in {out_dir}/")
     return 0
 
@@ -359,6 +392,12 @@ def _predict(args) -> int:
             raise SystemExit("This model returns no class probabilities. Run without --proba.")
         for label, p in zip(predictor.classes_, predictor.predict_proba(df).T):
             out[f"P({label})"] = p
+    if args.range:
+        spread = tools.run_range(run_dir, json.loads((run_dir / "run.json").read_text()), schema)
+        if not spread:
+            raise SystemExit("Ranges need a regression run with saved validation predictions. Run without --range.")
+        from .serving import with_range
+        out["low"], out["high"] = with_range(out[schema["target"]], spread)
     if args.out:
         out.to_csv(args.out, index=False)
         print(f"wrote {len(out)} predictions to {args.out}")
