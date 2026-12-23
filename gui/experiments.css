@@ -44,3 +44,4 @@
 .cluster-sizes > div > div { background:var(--tint); }
 .cluster-sizes i { height:9px; background:var(--signal); display:block; }
 .cluster-sizes span:last-child { text-align:right; }
+.xp-intro { margin-bottom: 14px; }

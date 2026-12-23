@@ -17,6 +17,14 @@ from .cli import load_frame
 from .persistence import dataset_id
 
 
+def cutoffs(positive, p):
+    """[threshold, caught, false alarms, missed, correctly left alone] at every 0.01."""
+    at = np.linspace(0, 1, 101).round(2)
+    yes, no = np.sort(p[positive]), np.sort(p[~positive])
+    tp, fp = len(yes) - np.searchsorted(yes, at), len(no) - np.searchsorted(no, at)
+    return [[float(t), int(a), int(b), int(len(yes) - a), int(len(no) - b)] for t, a, b in zip(at, tp, fp)]
+
+
 def points(x, y, limit=240):
     ix = np.linspace(0, len(x) - 1, min(limit, len(x)), dtype=int)
     return np.column_stack((x, y))[ix].tolist()
@@ -186,7 +194,7 @@ class Evaluation:
         cfg = self.run["config"]
         metric = cfg["metric"]
         X, y, folds, pipe = self.rebuilt(opts["id"])
-        sizes, train, valid = learning_curve(pipe, X, y, cv=folds[:3], scoring=metric, error_score=np.nan,
+        sizes, train, valid = learning_curve(pipe, X, y, cv=folds[:3], scoring=tools.scorer(metric), error_score=np.nan,
                                              train_sizes=[.1, .25, .5, .75, 1.0], shuffle=not cfg.get("time_col"),
                                              random_state=cfg["seed"])
         keep = ~np.isnan(valid).all(axis=1)
@@ -220,6 +228,10 @@ class Evaluation:
                 inside = (df.fold == fold).to_numpy()
                 fixed[inside] = isotonic(scores[~inside], positive[~inside]).predict(scores[inside])
             df["p1"], df["p0"] = fixed, 1 - fixed
+        info = {"labels": labels, "total": len(raw)}
+        if self.classify and len(labels) == 2 and "p1" in df and df.actual.nunique() == 2:
+            # Every row counts here, whatever is filtered below: a cut-off belongs to the model, not to a view.
+            info["cutoffs"] = cutoffs((df.actual == labels[1]).to_numpy(), df.p1.to_numpy())
         for name, value in opts.get("where") or []:
             df = df[bucket(self.inputs(raw.row, [name])[name])[raw.row.isin(df.row)] == value]
         compare = opts.get("compare")
@@ -232,7 +244,7 @@ class Evaluation:
             df = df[df.fold == int(opts["fold"])].copy()
         if df.empty:
             raise ValueError("No validation rows in this fold.")
-        info = {"labels": labels, "count": len(df), "total": len(raw)}
+        info["count"] = len(df)
         mode = opts.get("filter")
         if self.classify:
             if "p0" in df:

@@ -37,11 +37,11 @@ function prodSetup(d) {
   return `<form id="prod-form">
     <h2>Register a winner</h2>
     <p class="dim">Save a snapshot of the packaged predictor. Reuse a model name to add another version.</p>
-    <label>Completed run<select name="dir">${studioOptions(runs.map(row=>[row.dir,tableName(row)+' · '+row.target+' · '+modelName(row.winner.model)+' · '+when(row.mtime)]),d.dir)}</select></label>
+    <label>Completed run<select name="dir">${studioOptions(runs.map(row=>[row.dir,tableName(row)+' · '+row.target+' · '+runName(row)+' · '+when(row.mtime)]),d.dir)}</select></label>
     <label>Model name<input name="name" required maxlength="80" value="${esc(d.name || r.target)}" list="prod-names"></label>
     <datalist id="prod-names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
     <label>Version notes<input name="note" maxlength="500" value="${esc(d.note)}" placeholder="What changed in this run?"></label>
-    ${d.decision?.dir===d.dir?`<p>Registers the operating point reviewed in Evaluation: threshold <b>${fmt(d.decision.threshold)}</b>${d.decision.calibrate?' on calibrated probabilities':''}. ${prodButton('decision-drop','Use the model’s own')}</p>`:''}
+    ${d.decision?.dir===d.dir?`<p>Registers the cut-off reviewed in Diagnose: <b>${fmt(d.decision.threshold)}</b>${d.decision.calibrate?' on calibrated probabilities':''}. ${prodButton('decision-drop','Use the model’s own')}</p>`:''}
     ${d.assessed?.dir===d.dir?prodResults(d.assessed.list):''}
     <button class="btn primary">Register candidate</button>${d.data.rules.length?prodButton('assess','Preview checks'):''}${d.data.id?prodButton('cancel','Cancel'):''}</form>`;
 }

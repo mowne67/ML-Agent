@@ -65,6 +65,13 @@ function workspace(root) {
     data.assignments = { ...data.assignments, [dir]: id };
     write(data);
   }
+  // A run's own name and star live here, so its files stay exactly as they were recorded.
+  function label(dir, { name, star }) {
+    if (typeof name !== 'string' || name.length > 80 || typeof star !== 'boolean') throw new Error('Use a run name of up to 80 characters.');
+    const data = read();
+    data.labels = { ...data.labels, [dir]: { name: name.trim(), star } };
+    write(data);
+  }
   function group(rows) {
     const data = read();
     const ids = new Map(Object.entries(data.assignments));
@@ -76,9 +83,10 @@ function workspace(root) {
       const seen = new Set();
       while (r && !ids.has(r.dir) && r.parent && !seen.has(r.dir)) {
         seen.add(r.dir);
-        r = byDir.get(r.parent);
+        r = byDir.get(r.parent) ?? { dir: r.parent };   // a parent in the Trash still says whose run this is
       }
       row.project = ids.get(r?.dir) ?? 'local';
+      Object.assign(row, data.labels?.[row.dir]);
       if (!ids.has(row.dir)) {
         ids.set(row.dir, row.project);
         changed = true;
@@ -113,7 +121,7 @@ function workspace(root) {
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, id + (key.startsWith('draft:') ? '.draft.json' : '.chat.json'));
   }
-  return { read, project, save, saveFeatures, assign, group, createThread, chatFile };
+  return { read, project, save, saveFeatures, assign, label, group, createThread, chatFile };
 }
 
 module.exports = { workspace };

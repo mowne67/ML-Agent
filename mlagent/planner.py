@@ -131,6 +131,10 @@ def _sequence(prof: dict) -> list[ExperimentPlan]:
     drop = sorted(prof["excluded"])
     linear: Model = "logreg" if prof["task"] == "classification" else "ridge"
     linear_hp = {"C": 1.0} if linear == "logreg" else {"alpha": 1.0}
+    # The gate rejects a classifier without probabilities when log loss is the metric.
+    margin = [] if prof["task"] == "classification" and prof.get("metric") == "neg_log_loss" else [
+        ExperimentPlan(model="linear_svc", hyperparams={"C": 0.5}, scale="standard", drop_columns=drop,
+                       rationale="Large-margin linear baseline.")]
     return [
         ExperimentPlan(model="rf", hyperparams={"n_estimators": 200}, drop_columns=drop,
                        rationale="Random forest at defaults, a different inductive bias to the baseline."),
@@ -140,9 +144,7 @@ def _sequence(prof: dict) -> list[ExperimentPlan]:
                        rationale="Regularised linear model on scaled features, as a bias/variance contrast."),
         ExperimentPlan(model="hist_gbdt", hyperparams={"learning_rate": 0.2, "max_depth": 4},
                        drop_columns=drop, rationale="Shallower trees, faster learning rate."),
-        ExperimentPlan(model="linear_svc", hyperparams={"C": 0.5}, scale="standard", drop_columns=drop,
-                       rationale="Large-margin linear baseline."),
-    ] + [ExperimentPlan(model=name, drop_columns=drop, scale="standard" if name in
+    ] + margin + [ExperimentPlan(model=name, drop_columns=drop, scale="standard" if name in
                          ("knn", "stacking", "blending", "voting") else "none",
                          rationale=f"Compare {name} on the same validation rows.")
          for name in ("xgboost", "lightgbm", "catboost", "extra_trees", "knn", "voting", "stacking", "blending")

@@ -1,7 +1,7 @@
 // A project can keep a reference run selected while new experiments finish.
 const workflowKey = () => sessionKey+'.workflow.'+project.id+'.'+researchId();
 const workflowRuns = () => projectRuns().filter(r=>r.status==='completed' && r.winner);
-const workflowLabel = r => [tableName(r),r.target,modelName(r.winner.model),when(r.mtime),r.replay?'Replay':''].filter(Boolean).join(' · ');
+const workflowLabel = r => [tableName(r),r.target,runName(r),when(r.mtime),r.replay?'Replay':''].filter(Boolean).join(' · ');
 const workflowLink = (action,dir,title) =>
   `<button class="link" data-action="workflow" data-step="${action}" data-dir="${esc(dir)}">${esc(title)} ↗</button>`;
 
@@ -25,7 +25,7 @@ function workflowPanel() {
   const stages = [
     ['table', 'Data', dataset ? studioName(dataset) : tableName(row), plural(row.rows, 'row'), dataset ? 'dataset' : 'run'],
     ['cube', 'Winner', modelName(row.winner.model), row.target, 'run'],
-    ['bars', 'Validation', fmt(row.winner.score) + ' ' + metricName(row.metric), row.folds ? row.folds + ' folds' : 'Cross-validation', 'evaluation'],
+    ['bars', 'Score', headline(row).text + ' ' + metricName(row.metric), row.holdout ? 'On held-out rows' : row.folds ? row.folds + ' folds' : 'Cross-validation', 'evaluation'],
     ['replay', 'Reproduce', verification?.replay.status || (row.hasRecipe ? 'Check run' : 'No recipe'), verification ? 'View comparison' : row.hasRecipe ? 'Offline rebuild' : 'Open original run', row.hasRecipe ? 'replay' : 'run'],
     ['production', 'Production', version ? prodLabel(version) : 'Register model', version ? version.stage + (version.checked ? ' · monitored' : '') : 'Review required', version ? 'version' : 'register'],
   ];

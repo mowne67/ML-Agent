@@ -22,7 +22,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
-from sklearn.metrics import get_scorer
+from sklearn.metrics import average_precision_score, get_scorer, log_loss
 from sklearn.linear_model import LogisticRegression, Ridge, RidgeClassifier
 from sklearn.model_selection import (
     GroupKFold,
@@ -55,6 +55,8 @@ def load_data(path: str | Path) -> pd.DataFrame:
     path = Path(path)
     if path.suffix.lower() in {".parquet", ".pq"}:
         return pd.read_parquet(path)
+    if path.suffix.lower() == ".xlsx":
+        return pd.read_excel(path)
     return pd.read_csv(path)
 
 
@@ -70,6 +72,25 @@ def default_metric(task: str, y: pd.Series) -> str:
     if task == "regression":
         return "neg_root_mean_squared_error"
     return "roc_auc" if y.nunique(dropna=True) == 2 else "accuracy"
+
+
+def scorer(metric: str):
+    """scikit-learn's scorer for a metric name, repaired where ordinary labels break it."""
+    base = get_scorer(metric)
+
+    def average_precision(model, X, y):
+        # The stock scorer only accepts a positive class called 1.
+        if len(model.classes_) != 2:
+            return base(model, X, y)
+        ranked = hasattr(model, "decision_function")
+        p = model.decision_function(X) if ranked else model.predict_proba(X)[:, 1]
+        return average_precision_score(np.asarray(y) == model.classes_[1], p)
+
+    def neg_log_loss(model, X, y):
+        # The stock scorer fails on a fold that happens to miss a class.
+        return -log_loss(y, model.predict_proba(X), labels=model.classes_)
+
+    return {"average_precision": average_precision, "neg_log_loss": neg_log_loss}.get(metric, base)
 
 
 # ------------------------------------------------------------------------ profile
@@ -129,7 +150,7 @@ def score_holdout(pipe, X, y, hold: pd.DataFrame, target: str, metric: str, seed
     """Fit on the dev rows, score once on the holdout. Raw scorer values (higher is better)."""
     fitted = clone(pipe).fit(X, y)
     rows = hold.drop(columns=[target])
-    score = float(get_scorer(metric)(fitted, rows, hold[target]))
+    score = float(scorer(metric)(fitted, rows, hold[target]))
     try:
         proba = fitted.predict_proba(rows) if hasattr(fitted, "predict_proba") else None
         span = bootstrap(metric, hold[target], fitted.predict(rows), proba, getattr(fitted, "classes_", None), seed=seed)
@@ -174,12 +195,12 @@ def bootstrap(metric, y, pred, proba=None, classes=None, draws=200, seed=0):
         y, pred, proba = y[keep], pred[keep], None if proba is None else np.asarray(proba)[keep]
     saved = (_SavedRegressor(pred) if classes is None
              else _SavedClassifier(pred, None if proba is None else np.asarray(proba), np.asarray(classes)))
-    scorer = get_scorer(metric)
+    measure = scorer(metric)
     scores = []
     for _ in range(draws):
         rows = rng.integers(0, len(y), len(y))
         try:
-            scores.append(float(scorer(saved, rows, y[rows])))
+            scores.append(float(measure(saved, rows, y[rows])))
         except Exception:  # a draw can miss a class, or the metric needs more than predictions
             continue
     scores = [s for s in scores if np.isfinite(s)]
@@ -424,17 +445,16 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
     if splits is None:
         splits = _cv(task, folds, seed, y, groups, ordered)
     if prune is None:
-        out = cross_validate(pipe, X, y, cv=splits, scoring=metric, return_estimator=True, error_score="raise")
+        out = cross_validate(pipe, X, y, cv=splits, scoring=scorer(metric), return_estimator=True, error_score="raise")
     else:
-        from sklearn.metrics import get_scorer
-        scorer = get_scorer(metric)
+        measure = scorer(metric)
         out = {"test_score": [], "fit_time": [], "estimator": []}
         for train_rows, test_rows in splits:
             started = time.perf_counter()
             model = train(pipe, X.iloc[train_rows], y.iloc[train_rows])
             out["fit_time"].append(time.perf_counter() - started)
             out["estimator"].append(model)
-            score = float(scorer(model, X.iloc[test_rows], y.iloc[test_rows]))
+            score = float(measure(model, X.iloc[test_rows], y.iloc[test_rows]))
             if not np.isfinite(score):
                 raise ValueError("Non-finite validation score")
             out["test_score"].append(score)
@@ -508,7 +528,7 @@ def explain(pipe, X, y, task, metric, seed=0, top=15, groups=None, ordered=False
     X_te, y_te = X.iloc[te], y.iloc[te]
     fitted = clone(pipe).fit(X.iloc[tr], y.iloc[tr])
     result = permutation_importance(
-        fitted, X_te, y_te, scoring=metric, n_repeats=5, random_state=seed, n_jobs=1
+        fitted, X_te, y_te, scoring=scorer(metric), n_repeats=5, random_state=seed, n_jobs=1
     )
     ranked = sorted(
         (

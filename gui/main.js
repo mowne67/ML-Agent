@@ -26,6 +26,7 @@ if (process.platform === 'darwin' && !process.env.TERM) {
 
 // The checkout holding mlagent/ and .venv. `npm start` runs inside it; the packaged app
 // does not, so it asks once and remembers the folder.
+const TABLES = ['csv', 'parquet', 'pq', 'xlsx'];
 let ROOT, RUNS, PYTHON, projects, studio, evaluation, lab, developer, production, replays;
 ipcMain.handle('evaluate', async (_e, dir, options) => {
   const folder = insideRuns(dir);
@@ -36,7 +37,7 @@ ipcMain.handle('evaluate', async (_e, dir, options) => {
   const { input, output, ...request } = options;
   if (request.action === 'batch') {
     const file = await dialog.showOpenDialog(win, { properties: ['openFile'],
-      filters: [{ name: 'Tables', extensions: ['csv', 'pq', 'parquet'] }] });
+      filters: [{ name: 'Tables', extensions: TABLES }] });
     if (file.canceled) return null;
     const save = await dialog.showSaveDialog(win, { defaultPath: 'predictions.csv',
       filters: [{ name: 'Predictions', extensions: ['csv', 'parquet'] }] });
@@ -54,7 +55,7 @@ ipcMain.handle('studio', (_e, id, options) => {
 ipcMain.handle('studio-cancel', () => studio?.close());
 ipcMain.handle('studio-pick', async () => {
   const result = await dialog.showOpenDialog(win, { properties: ['openFile'],
-    filters: [{ name: 'Tables', extensions: ['csv', 'parquet', 'pq', 'xlsx'] }] });
+    filters: [{ name: 'Tables', extensions: TABLES }] });
   return result.canceled ? null : result.filePaths[0];
 });
 const studioFolder = id => path.join(RUNS, '.workspace', 'datasets', id);
@@ -102,8 +103,29 @@ ipcMain.handle('workspace', () => {
 ipcMain.handle('save-features', (_e, id, recipe, parent) => projects.saveFeatures(id, recipe, parent));
 ipcMain.handle('save-project', (_e, fields) => projects.save(fields));
 ipcMain.handle('move-run', (_e, dir, id) => {
-  if (!fs.existsSync(path.join(insideRuns(dir), 'run.json'))) throw new Error('Run not found');
+  savedRun(dir);
   projects.assign(dir, id);
+});
+function savedRun(dir) {
+  const folder = insideRuns(dir);
+  if (!fs.existsSync(path.join(folder, 'run.json'))) throw new Error('Run not found');
+  return folder;
+}
+ipcMain.handle('label-run', (_e, dir, label) => {
+  savedRun(dir);
+  projects.label(dir, label);
+});
+ipcMain.handle('trash-run', async (_e, dir) => {
+  const folder = savedRun(dir);
+  if (dir === activeDir) throw new Error('Stop this run before moving it to the Trash.');
+  if (JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed') {
+    // A schedule or a terminal can still be training into it. Python holds this lock while it does.
+    await new Promise((resolve, reject) => execFile(PYTHON, ['-c',
+      'import sys, pathlib; from mlagent.persistence import run_lease\nwith run_lease(pathlib.Path(sys.argv[1])): pass', folder],
+    { cwd: ROOT }, (error, _out, err) => (error ? reject(new Error(lastLine(err))) : resolve())));
+  }
+  await shell.trashItem(folder);   // its name and project stay in the index, so putting it back restores them
+  threads.delete(dir);
 });
 const isCheckout = (dir) => !!dir && fs.existsSync(path.join(dir, 'mlagent', 'cli.py'));
 
@@ -242,7 +264,7 @@ ipcMain.handle('set-schedule', async (_e, dir, every) => {
 ipcMain.handle('pick-data', async () => {
   const res = await dialog.showOpenDialog(win, {
     properties: ['openFile'],
-    filters: [{ name: 'Tables', extensions: ['csv', 'parquet', 'pq'] }],
+    filters: [{ name: 'Tables', extensions: TABLES }],
   });
   return res.canceled ? null : res.filePaths[0];
 });
@@ -919,7 +941,7 @@ app.whenReady().then(() => {
     || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   lab = require('./agent.cjs').agentLab({root:ROOT,projects,python:PYTHON,runs:RUNS,start:startExperiments});
   studio = require('./studio.cjs').studioWorker(ROOT, PYTHON);
-  evaluation = require('./studio.cjs').studioWorker(ROOT, PYTHON, 'mlagent.evaluation', 'Evaluation Studio');
+  evaluation = require('./studio.cjs').studioWorker(ROOT, PYTHON, 'mlagent.evaluation', 'Evaluation');
   if (fs.existsSync(path.join(RUNS, '.schedules'))) startScheduler();
   win = new BrowserWindow({
     width: 1440,

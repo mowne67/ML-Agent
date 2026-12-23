@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('mlagent', {
   saveFeatures: (id, recipe, parent) => ipcRenderer.invoke('save-features', id, recipe, parent),
   saveProject: (fields) => ipcRenderer.invoke('save-project', fields),
   moveRun: (dir, id) => ipcRenderer.invoke('move-run', dir, id),
+  labelRun: (dir, label) => ipcRenderer.invoke('label-run', dir, label),
+  trashRun: (dir) => ipcRenderer.invoke('trash-run', dir),
   listRuns: () => ipcRenderer.invoke('list-runs'),
   readRun: (dir) => ipcRenderer.invoke('read-run', dir),
   openReport: (dir) => ipcRenderer.invoke('open-report', dir),

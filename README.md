@@ -38,7 +38,7 @@ Requires Python 3.10+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 uv run mlagent run demo:breast_cancer --target target --planner fake   # offline, no account
-uv run mlagent predict runs/<timestamp> new_rows.csv --out predictions.csv
+uv run mlagent predict runs/<timestamp> new_rows.csv --out predictions.csv   # --proba adds class probabilities
 ```
 
 On macOS, if loading `libomp.dylib` fails, run `brew install libomp`.
@@ -88,8 +88,9 @@ The app drives the same CLI and adds a workspace around it:
 | **Data Studio** | Import files or a database query, explore quality, transform with SQL, save and compare versions |
 | **Features** | Build feature recipes (interactions, bins, dates, lags) that fit inside CV folds |
 | **New run** | Predict, forecast or cluster. Flags leaky columns before any training |
-| **Evaluation Studio** | Compare candidates row by row, find weak groups, learning curves, explain and calibrate predictions |
-| **Experiment Studio** | Hand-edit and queue candidates, set latency and size goals, package custom Python as a run |
+| **Diagnose** | Compare a run's candidates row by row, pick a cut-off from what mistakes cost, find weak groups, learning curves, calibration |
+| **Try it** | Score edited inputs or a file with the winner, and explain a prediction |
+| **Experiments** | Hand-edit and queue candidates, set latency and size goals, package custom Python as a run |
 | **Agent Lab** | Give a goal, review the agent's proposed experiments, approve and autopilot |
 | **Code** | Open the winner as a Python pipeline, kernel-aware notebooks and console, project environments |
 | **Reproduce** | Rebuild a winner offline and check that fold scores match. Export replay ZIPs |

@@ -6,7 +6,7 @@
 .prod-line { margin:12px 0; }
 .prod-stage { background:var(--band); color:var(--signal); padding:4px 9px; border-radius:5px; text-transform:capitalize; font-size:12px; font-weight:600; }
 .prod-stage.production,.prod-stage.approved,#prod-badge,.production [role=status] { color:var(--success); }
-#prod-badge { margin-left:auto; font-size:11px; }
+#prod-badge { margin-left:auto; font-size:12px; }
 .prod-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr)); background:var(--tint); border:1px solid var(--rule); border-radius:10px; padding:16px; gap:15px; color:var(--dim); font-size:12px; }
 .prod-metrics strong { display:block; font-size:17px; font-weight:600; margin-top:5px; color:var(--fg); }
 .prod-event,.prod-drift>div { padding:10px 0; border-top:1px solid var(--rule); font-size:13px; line-height:1.5; }

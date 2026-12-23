@@ -19,7 +19,7 @@ function production({root, runs, python, projects, dialog}) {
       params.run=path.join(runs,dir);
     }
     if(action==='batch') {
-      const input=await dialog.showOpenDialog({properties:['openFile'], filters:[{name:'Tables',extensions:['csv','parquet','pq']}]});
+      const input=await dialog.showOpenDialog({properties:['openFile'], filters:[{name:'Tables',extensions:['csv','parquet','pq','xlsx']}]});
       if(input.canceled) return null;
       params.input=input.filePaths[0];
     }

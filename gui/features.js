@@ -20,7 +20,7 @@ function featureSummary(run) {
   const others = projectRuns().filter(r => r.dir !== run.dir && r.winner && r.datasetId && r.datasetId === run.datasetId &&
     r.target === run.target && r.metric === run.metric && r.partitions?.validation && r.partitions.validation === run.partitions?.validation);
   const compare = run.importances?.length && others.length ? `<label>Compare input importance
-    <select id="fe-compare"><option value="">Select a matching run…</option>${studioOptions(others.map(r=>[r.dir, when(r.mtime)+' · '+r.winner.model]),'')}</select></label>
+    <select id="fe-compare"><option value="">Select a matching run…</option>${studioOptions(others.map(r=>[r.dir, when(r.mtime)+' · '+runName(r)]),'')}</select></label>
     <div id="fe-comparison"></div>` : '';
   if (!recipe && !compare) return '';
   return `<details class="xp-progress"><summary>${recipe ? esc(recipe.name)+' · '+plural(recipe.steps.length,'derived feature') : 'Compare input importance'}</summary>

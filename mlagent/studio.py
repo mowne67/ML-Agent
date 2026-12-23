@@ -172,7 +172,7 @@ def read_source(source):
         raise ValueError("Select a local CSV, Parquet or XLSX file.")
     if path.stat().st_size > 500_000_000:
         raise ValueError("Choose a file smaller than 500 MB.")
-    return pd.read_excel(path) if path.suffix.lower() == ".xlsx" else load_frame(str(path))
+    return load_frame(str(path))
 
 
 def quote(text):

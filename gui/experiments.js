@@ -2,7 +2,7 @@
 let experimentBounds;
 const xpKey = run => sessionKey + '.experiments.' + project.id + '.' + run.dir + (researchId()==='main'?'':'.'+researchId());
 const xpItem = (dir, e) => ({ plan: structuredClone(e.plan), source: dir + ' #' + e.id, tags:e.tags || '', notes:e.notes || '' });
-const xpModel = key => key === 'ridge' ? 'Ridge' : modelName(key);
+const xpModel = key => modelName(key);
 const xpSelect = (label, key, value, options) => `<label>${label}<select data-xp="${key}">${studioOptions(options, String(value))}</select></label>`;
 const xpButton = (action, text, disabled=false, i='') => `<button type="button" class="btn" data-action="xp-${action}" data-index="${i}" ${disabled?'disabled':''}>${text}</button>`;
 const xpNumber = (label, key, value, min, max, step, placeholder='Optional') => `<label>${esc(label)}<input type="number" data-xp="${key}" min="${min}" max="${max}" step="${step}" value="${esc(value)}" placeholder="${placeholder}" ${key === 'budget' ? 'required':''}></label>`;
@@ -19,7 +19,7 @@ function experimentProgress(run) {
 }
 
 const xpSettings = plan => plan.members ? plan.members.map(m=>Math.round(100*m.weight)+'% '+xpModel(m.plan.model)).join(' + ')
-  : Object.entries(plan.hyperparams).map(([k,v])=>k+'='+v).join(', ') || 'Defaults';
+  : Object.entries(plan.hyperparams).map(([k,v])=>k+'='+(Number.isInteger(v) ? v : +Number(v).toPrecision(3))).join(', ') || 'Defaults';
 
 function xpEditor(run,d) {
   const item = d.queue.candidates[d.index], p = item.plan;
@@ -53,9 +53,9 @@ function xpEditor(run,d) {
 }
 
 function xpHistory(run,d) {
-  const matches = d.history.filter(e => [e.label,e.tags,e.notes,e.plan.rationale,e.dir].join(' ').toLowerCase().includes(d.search.toLowerCase()));
-  const row = (e,i) => `<tr><td><b>${esc(e.label)}</b><small>${esc(e.dir)} #${e.id}${e.tags ? ' · '+esc(e.tags) : ''}</small></td>
-    <td>${fmt(show(e.score,run.metric))}</td><td>${e.predict_ms_per_1k_rows}</td><td>${e.fold_bytes ? size(e.fold_bytes):'—'}</td>
+  const matches = d.history.filter(e => [e.label,candidateName(e),e.tags,e.notes,e.plan.rationale,e.dir].join(' ').toLowerCase().includes(d.search.toLowerCase()));
+  const row = (e,i) => `<tr><td><b>${esc(candidateText(e))}</b><small>${esc(e.dir)} #${e.id}${e.tags ? ' · '+esc(e.tags) : ''}</small></td>
+    <td title="${fmt(show(e.score,run.metric))}">${rounded(show(e.score,run.metric),leaderOf(run).score_std,1)}</td><td>${e.predict_ms_per_1k_rows}</td><td>${e.fold_bytes ? size(e.fold_bytes):'—'}</td>
     <td>${xpButton('copy','Queue',false,i)} ${xpButton('reference',e===d.ref?'Reference':'Pin',e===d.ref,i)} ${xpButton('compare','Compare',e===d.ref,i)}</td></tr>`;
   return `<p class="dim">Same project, dataset, target, metric and validation split. Pin a reference to compare paired folds.</p>
     <div class="ev-scroll"><table><thead><tr><th>Candidate</th><th>${esc(metricName(run.metric))}</th><th>ms/1k</th><th>Fold size</th><th>Actions</th></tr></thead>
@@ -96,10 +96,8 @@ function pythonExperiments(d) {
 
 function renderExperiments(run) {
   const d = run.studio, q = d.queue;
-  return `<div class="page evaluation xp"><header class="head"><div><h1>Experiment Studio</h1>
-    <p class="dim">${esc(tableName(run))} · ${esc(run.target)} · ${esc(metricName(run.metric))} · ${run.validation.folds} folds</p></div>
-    ${xpButton('close','Back to run')}</header>
-    <p class="dim">Branch path · ${experimentAncestry(run)}</p>
+  return `<div class="evaluation xp">
+    <p class="dim xp-intro">Edit and queue candidates, then run them as a branch of this run. ${esc(capital(metricName(run.metric)))} · ${run.validation.folds} folds · Branch path · ${experimentAncestry(run)}</p>
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     ${d.loading ? '<p class="busy">Loading experiments…</p>' : !experimentBounds ? '' : `
     <form id="xp-form" ${d.busy ? 'inert':''}>
@@ -151,13 +149,15 @@ function bindExperiments() {
   Object.assign(actions, {
     async experiments() {
       const run = state.run;
+      run.page = 'studio';
+      main.scrollTop = 0;
+      // Work in flight reports back to this object. Otherwise reload, so sibling runs that finished since are listed.
+      if (run.studio?.loading || run.studio?.busy || run.studio?.testing) return render();
       // Local Python enters a queue only through Package as run, so the editor starts from managed plans.
       const initial = run.queue && !run.queue.candidates.some(c=>c.component) ? run.queue : {candidates:[xpItem(run.dir,leaderOf(run))],workers:1};
       const d = run.studio = {queue:structuredClone(initial), index:0, budget:Math.max(10,Math.ceil(run.config.budget_s)),
         ...remembered(xpKey(run),{}),loading:true,search:'',history:[]};
-      delete run.evaluation;
       render();
-      main.scrollTop = 0;
       try {
         const runs = projectRuns().filter(r=>r.dir !== run.dir && r.status==='completed' && r.datasetId===run.datasetId && r.target===run.target && r.metric===run.metric && r.split===run.split && r.folds===run.config.folds &&
           (!r.partitions || !run.partitions || r.partitions.validation===run.partitions.validation));
@@ -234,7 +234,6 @@ function bindExperiments() {
       catch(err) { d.localError=errText(err); }
       finally {d.testing=false;updateLocal();}
     },
-    'xp-close'() { delete state.run.studio; render(); main.scrollTop=0; },
     'xp-edit': el => update(Number(el.dataset.index)),
     'xp-pin': () => move(0),
     'xp-up': () => move(current().index-1),

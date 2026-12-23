@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import get_scorer
 
+from . import tools
 from .planner import ExperimentPlan, Member
 from .policy import NO_PROBABILITIES
 from .tools import _SavedClassifier, _SavedRegressor
@@ -77,7 +77,7 @@ def propose(experiments: list[dict], out_dir: Path, metric: str, prof: dict, see
     folds = [np.flatnonzero(fold == k) for k in np.unique(fold)]
     classes = np.asarray(pool[0]["oof"]["labels"]) if classify else None
     columns = [f"p{i}" for i in range(len(classes))] if classify else "pred"
-    scorer = get_scorer(metric)
+    scorer = tools.scorer(metric)
     try:
         preds = [t[columns].to_numpy(float) for t in tables]
         single = {e["id"]: _mean(scorer, y, p, classes, folds) for e, p in zip(pool, preds)}

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.21.0
+
+- Open a finished run on its answer: the winner, its score and the likely range,
+  then every experiment ranked, with those too close to call grouped first. Sort by
+  speed, size or run order. Evaluation Studio, Playground and Experiment Studio are
+  now the **Diagnose**, **Try it** and **Experiments** tabs of the same page.
+- Pick a two-class cut-off from what mistakes cost. Enter the cost of a missed case
+  and of a false alarm in Diagnose, and register the winner with the result.
+- Rename, star and delete runs from **More actions**. Deleting moves the folder to the
+  system Trash. Putting it back restores its name and project.
+- Read Excel files in New run, batch predictions, monitoring and the command line.
+- Optimise for average precision (two classes) or log loss.
+- Add class probabilities to command-line predictions with `mlagent predict --proba`.
+- Show a desktop notification when a run finishes while another app is active.
+- Use one score per run on every screen, round it to what its uncertainty supports
+  and show plain model names. The smallest text is now 12 px.
+- Fix **Next** in the row inspector, which was disabled when more rows existed.
+
 ## 0.20.0
 
 - Try an ensemble of the leaders at the end of every search. Weights come from

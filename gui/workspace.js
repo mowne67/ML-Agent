@@ -151,10 +151,7 @@ function pinnedTab(k) {
 function renderTabs() {
   $('tabs').innerHTML = pinnedTabs.map(pinnedTab).join('') + desk().tabs.filter(k => !pinnedTabs.includes(k)).map(k => {
     const r = k.startsWith('run:') && (projectLive()?.dir === k.slice(4) ? state.live : projectRuns().find(r => r.dir === k.slice(4)));
-    const session = k === currentTab() ? state.run : desk().views.get(k)?.run;
-    const studio = session?.studio ? 'Experiments' : session?.evaluation ? (session.evaluation.play ? 'Playground' : 'Evaluation') : '';
-    const label = projectTools[k]?.name || (studio ? studio + ' · ' + tableName(session)
-      : r ? `${r.running ? 'Training' : r.winner ? modelName(r.winner.model) : tableName(r)} · ${r.mtime ? whenShort(r.mtime) : r.target}` : k.slice(4));
+    const label = projectTools[k]?.name || (r ? r.name || `${r.running ? 'Training' : r.winner ? modelName(r.winner.model) : tableName(r)} · ${r.mtime ? whenShort(r.mtime) : r.target}` : k.slice(4));
     const title = r ? `${tableName(r)} · ${r.target} · ${r.dir}` : label;
     return `<div class="tab" ${k === currentTab() ? 'aria-current="page"' : ''}>
       <button data-action="tab" data-key="${esc(k)}" title="${esc(title)}">${icon(projectTools[k]?.glyph || 'bars')}<span>${esc(label)}</span></button>
@@ -223,11 +220,11 @@ function overview() {
     <div class="project-content">
       <section class="history">
         ${rows.length ? `<h2>Recent runs</h2>
-          <div class="history-head"><span>Dataset / target</span><span>Model</span><span>CV score</span><span>Updated</span></div>
+          <div class="history-head"><span>Dataset / target</span><span>Model</span><span>Score</span><span>Updated</span></div>
           ${rows.slice(0, 12).map(r => `<button class="recent" data-action="open-run" data-dir="${esc(r.dir)}">
             <span title="${esc(tableName(r))}">${esc(tableName(r))}<small>${esc(r.target)}</small></span>
-            <span>${esc(r.winner ? modelName(r.winner.model) : r.status || 'No model')}<small>${esc(r.replay ? 'Replay' : PLANNER_SHORT[plannerParts(r.planner || '').kind] || r.planner)}</small></span>
-            <span>${r.winner ? fmt(r.winner.score) : '—'}<small>${r.metric ? esc(metricName(r.metric)) : ''}</small></span>
+            <span>${r.star ? STAR : ''}${esc(r.name || (r.winner ? modelName(r.winner.model) : r.status || 'No model'))}<small>${esc(r.name && r.winner ? modelName(r.winner.model) + ' · ' : '')}${esc(r.replay ? 'Replay' : PLANNER_SHORT[plannerParts(r.planner || '').kind] || r.planner)}</small></span>
+            <span>${r.winner ? headline(r).text : '—'}<small>${r.metric ? esc(metricName(r.metric)) : ''}${r.winner ? ' · ' + headline(r).kind : ''}</small></span>
             <time title="${esc(when(r.mtime))}">${esc(whenShort(r.mtime))}</time>${icon('next')}</button>`).join('')}` : ''}
         ${!rows.length && !analyses ? `<h2>Sample datasets</h2>${sampleChoices(state.form.busy)}` : ''}
         ${analysisHistory()}
@@ -247,7 +244,7 @@ function overview() {
 
 function projectBrief() {
   const recent = projectRuns().slice(0, 8).map(r => JSON.stringify({
-    run: r.dir, dataset: tableName(r), target: r.target, status: r.status,
+    run: r.dir, name: r.name || undefined, dataset: tableName(r), target: r.target, status: r.status,
     model: r.winner?.model, metric: r.metric, cv: r.winner?.score,
   }).slice(0, 350));
   return [`Project: ${project.name}`, `Goal: ${project.goal}`, `Notes: ${project.notes}`,
@@ -264,11 +261,38 @@ function editProject(create) {
   $('editor').showModal();
 }
 
+const runInChat = () => chat.working === state.run.dir || chat.queue.some(q => q.thread === state.run.dir);
+
+function renameRun() {
+  const { name, winner } = rowOf(state.run), form = $('rename-form');
+  form.elements.name.value = name || '';
+  form.elements.name.placeholder = runName({ winner });
+  form.querySelector('.error').textContent = '';
+  $('rename').showModal();
+}
+
+async function labelRun(change) {
+  const { dir, name = '', star = false } = rowOf(state.run);
+  await api.labelRun(dir, { name, star, ...change });
+  await refreshRuns();
+  render();
+}
+
+async function trashRun() {
+  const { dir } = state.run;
+  if (runInChat()) return alert('Finish or stop the agent conversation before deleting this run.');
+  if (!confirm(`Move “${runName(rowOf(state.run))}” and its files to the Trash? Models you registered from it keep working. Put the folder back to undo this.`)) return;
+  try {
+    await api.trashRun(dir);
+    if (state.lastRun?.dir === dir) state.lastRun = null;
+    closeTab(runKey(dir));
+    await refreshRuns();
+  } catch (err) { alert(errText(err)); }
+}
+
 function moveRun() {
   if (state.form.busy) return alert('Wait for the current setup step to finish.');
-  if (chat.working === state.run.dir || chat.queue.some(q => q.thread === state.run.dir)) {
-    return alert('Finish or stop the agent conversation before moving this run.');
-  }
+  if (runInChat()) return alert('Finish or stop the agent conversation before moving this run.');
   const form = $('move-form');
   form.elements.destination.innerHTML = projectOptions(projects.filter(p => p !== project));
   form.querySelector('.error').textContent = '';
@@ -301,6 +325,13 @@ function bindWorkspace() {
     } catch (err) { form.querySelector('.error').textContent = errText(err); }
     finally { $('save-project').disabled = false; }
   };
+  $('rename-form').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await labelRun({ name: e.target.elements.name.value });
+      $('rename').close();
+    } catch (err) { e.target.querySelector('.error').textContent = errText(err); }
+  };
   $('move-form').onsubmit = async e => {
     e.preventDefault();
     const dir = state.run.dir;
@@ -318,7 +349,8 @@ function bindWorkspace() {
   };
   Object.assign(actions, {
     overview: () => openTab('project'), tab: el => resumeTab(el.dataset.key),
-    'close-tab': el => closeTab(el.dataset.key), 'move-run': moveRun,
+    'close-tab': el => closeTab(el.dataset.key), 'move-run': moveRun, 'rename-run': renameRun, 'trash-run': trashRun,
+    'star-run': () => labelRun({ star: !rowOf(state.run).star }).catch(err => alert(errText(err))),
     'create-project': () => editProject(true), 'edit-project': () => editProject(false),
     'ask-project': () => { showChat(true); chatInput.focus(); },
     cancel: el => el.closest('dialog').close(), palette: openPalette,
@@ -366,19 +398,25 @@ function searchCommands() {
   if (state.live?.running) add('Go to active run', () => switchProject(projects.find(p => p.id === state.live.project), runKey(state.live.dir)));
   const r = state.run;
   if (r && !r.running) {
-    if (r.hasRecipe && r.config?.data && r.savedStatus === 'completed') add('Experiment Studio · Branch and queue candidates', actions.experiments);
+    if (r.hasRecipe && r.config?.data && r.savedStatus === 'completed') add('Experiments · Branch and queue candidates', actions.experiments);
     if (r.hasRecipe && r.planner !== 'manual' && !state.form.busy) add('Fork run', actions.fork);
     if (r.winnerId != null) {
-      if (!r.studio && !r.evaluation) add('Evaluation Studio · Debug predictions and open Playground', actions.evaluation);
+      add('Diagnose · Errors, weak groups and cut-off', actions.evaluation);
+      add('Try it · Score your own inputs', actions['ev-play']);
       add('Open report', actions.report);
       add('Show files', actions.reveal);
     }
-    if (projects.length > 1 && r !== state.live) add('Move run', moveRun);
+    if (r !== state.live && rowOf(r)) {
+      add('Rename run', renameRun);
+      add(rowOf(r).star ? 'Remove star from run' : 'Star run', actions['star-run']);
+      if (projects.length > 1) add('Move run', moveRun);
+      add('Move run to Trash', trashRun);
+    }
   }
   for (const p of projects) add(p.name, () => switchProject(p), 'Project');
   for (const row of state.runs) {
     const p = projects.find(p => p.id === row.project);
-    if (p) add(`${tableName(row)} · ${row.target} · ${row.winner ? modelName(row.winner.model) : row.status || 'No model'}`,
+    if (p) add(`${tableName(row)} · ${row.target} · ${row.name || (row.winner ? modelName(row.winner.model) : row.status || 'No model')}`,
       () => switchProject(p, runKey(row.dir)), `${p.name} · ${row.planner || ''} · ${row.dir}`);
   }
   const words = $('command').value.toLowerCase().trim().split(/\s+/);
