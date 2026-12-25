@@ -54,7 +54,7 @@ On macOS, if loading `libomp.dylib` fails, run `brew install libomp`.
 |---|---|---|
 | `fake` | nothing | Fixed offline sequence of 13 candidates. No account, and a strong default. |
 | `optuna` | nothing | Offline Bayesian search over five tree families. |
-| `claude` | `claude auth login --claudeai` | Tools disabled. Runs in an empty temp dir. |
+| `claude` | `claude auth login --claudeai` | Claude Code 2.1.169 or newer. Tools disabled. Runs in an empty temp dir. |
 | `codex` | `codex login` | Read-only sandbox. |
 | `opencode` | `opencode auth login` | Every permission denied. Pick a model with `--model provider/model`. |
 | `llm` (default) | `OPENAI_API_KEY` | OpenAI API. |

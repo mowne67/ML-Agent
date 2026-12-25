@@ -510,7 +510,7 @@ class ClaudePlanner:
 
     def propose(self, prof: dict, history: list[dict]) -> ExperimentPlan | None:
         command = [
-            "claude", "-p", "--bare", "--tools", "", "--no-session-persistence",
+            "claude", "-p", "--safe-mode", "--tools", "", "--no-session-persistence",
             "--system-prompt", INSTRUCTIONS.format(bounds=_bounds_doc()),
             "--output-format", "json", "--json-schema", json.dumps(_plan_schema()),
         ]

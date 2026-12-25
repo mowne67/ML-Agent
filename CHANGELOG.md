@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.22.1
+
+- Fix the Claude Code planner for subscription logins. It ended every run after the
+  baseline with "Not logged in", because MLAgent started Claude Code in a mode that
+  ignores `claude auth login`. The planner now needs Claude Code 2.1.169 or newer.
+
 ## 0.22.0
 
 - Let the planner propose new inputs, such as a ratio of two columns, with each
