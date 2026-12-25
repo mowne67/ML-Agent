@@ -462,6 +462,7 @@ def test_claude_planner_injects_instructions_and_parses_the_plan(monkeypatch):
     assert seen["shell"] is False and seen["cwd"] != str(Path.cwd())
     assert json.loads(seen["input"])["metric"] == "roc_auc"
     assert "--system-prompt" in seen["command"] and "--json-schema" in seen["command"]
+    assert "--bare" not in seen["command"], "--bare never reads a subscription login"
 
 
 def test_duplicate_pipeline_is_rejected_not_re_run():
