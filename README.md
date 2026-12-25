@@ -6,6 +6,10 @@ MLAgent trains classifiers and regressors, forecasts time series and clusters un
 rows. It runs on your machine from the CLI or a desktop app, and the model it packages
 is the one with the best cross-validated score, not the one the LLM liked best.
 
+[![Promo video: a customer table goes in, MLAgent runs 15 experiments, and the best model is served as an API](docs/images/promo.webp)](https://mlagent.mowne.co.in/#video)
+
+This preview is silent. [Watch the 42-second video with sound](https://mlagent.mowne.co.in/#video).
+
 ![A completed run: holdout score, winner and every experiment with its fold spread](docs/images/run.png)
 
 ## How a run works
