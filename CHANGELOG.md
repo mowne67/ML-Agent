@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.24.0
 
 - Show new users a short tour of the app. Skip it at any step, and take it again with
   **Take the tour** in the command palette.
