@@ -5,11 +5,20 @@ const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { newer, updater } = require('../gui/update.cjs');
+const { latest, newer, updater } = require('../gui/update.cjs');
 
 test('versions compare by number', () => {
   assert.ok(newer('0.10.0', '0.9.9') && newer('1.0.0', '0.99.0') && newer('0.23.1', '0.23.0'));
   assert.ok(!newer('0.23.0', '0.23.0') && !newer('0.9.0', '0.10.0'));
+});
+
+test('each system finds its own file in a release', async () => {
+  const digest = `sha256:${'a'.repeat(64)}`, mine = process.platform === 'darwin' ? `macos-${process.arch}.zip` : `linux-${process.arch}.deb`;
+  const names = ['macos-arm64.zip', 'macos-x64.zip', 'linux-arm64.deb', 'linux-x64.deb'];
+  const github = (list) => async () => Response.json({ tag_name: 'v1.1.0',
+    assets: list.map((name) => ({ name: `MLAgent-1.1.0-${name}`, state: 'uploaded', browser_download_url: name, digest })) });
+  assert.equal((await latest(github(names), '1.0.0')).url, mine);
+  assert.equal(await latest(github(names.filter((name) => name !== mine)), '1.0.0'), null, 'a release without one is not offered');
 });
 
 const electron = path.resolve(__dirname, '../gui/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron');
@@ -17,7 +26,7 @@ test('works inside Electron', { skip: !!process.versions.electron || !fs.existsS
   const { NODE_TEST_CONTEXT, ...env } = process.env;
   const inside = spawnSync(electron, ['--test', __filename], { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8' });
   assert.equal(inside.status, 0, inside.stdout + inside.stderr);
-  assert.match(inside.stdout, /pass 2/);
+  assert.match(inside.stdout, /pass 3/);
 });
 
 test('fetches, checks and swaps in a release, or leaves the app alone', { skip: process.platform !== 'darwin' }, async () => {

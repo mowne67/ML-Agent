@@ -82,11 +82,12 @@ runs/<timestamp>/
 ## Desktop app
 
 ```bash
-cd gui && npm ci && npm start      # or `npm run app` on macOS for /Applications/MLAgent.app
+cd gui && npm ci && npm start      # or `npm run app` for /Applications/MLAgent.app, or a .deb on Linux
 ```
 
-On a Mac you can also use the app without this checkout. Its first launch offers to
-fetch Python and the libraries into its own folder, and it installs new releases by itself.
+You can also use the packaged app without this checkout. Its first launch offers to
+fetch Python and the libraries into its own folder. On a Mac it installs new releases by
+itself; on Linux it links to them.
 
 ![Project overview: predict, forecast or cluster, and follow a model from data to production](docs/images/overview.png)
 
@@ -118,4 +119,6 @@ npm --prefix gui ci
 for t in replay production developer workspace; do
   env -u ELECTRON_RUN_AS_NODE gui/node_modules/.bin/electron tests/$t-electron.cjs
 done
+# All of the above on Ubuntu in Docker. Also builds the .deb into dist/, installs it and uses it.
+sh tests/linux.sh
 ```

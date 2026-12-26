@@ -1,6 +1,7 @@
 // Keeps the downloaded Mac app current with the project's GitHub releases. A new version is fetched in
 // the background and put in place as the app quits. Electron's own updater only accepts apps signed
-// with a paid Apple certificate, so this swaps the bundle itself.
+// with a paid Apple certificate, so this swaps the bundle itself. On Linux it only says that a version
+// is out, because the package manager owns the installed files.
 // ponytail: trusts whoever can publish a release, as the first download does. Sign the ZIPs with a key kept off GitHub if that stops being enough.
 const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
@@ -15,15 +16,16 @@ const { install: setUp } = require('./setup.cjs');
 const LATEST = 'https://api.github.com/repos/mowne67/ML-Agent/releases/latest';
 const newer = (a, b) => a.localeCompare(b, 'en', { numeric: true }) > 0;
 
-// The newest release this Mac can use, or null. A release whose ZIP is still uploading does not count yet.
+// The newest release this computer can use, or null. A release whose file is still uploading does not count yet.
 async function latest(fetch, version) {
   const response = await fetch(LATEST);
   if (!response.ok) throw new Error(`GitHub answered ${response.status}.`);
   const release = await response.json();
   const next = /^v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
-  const zip = release.assets.find((a) => a.name === `MLAgent-${next}-macos-${process.arch}.zip` && a.state === 'uploaded');
-  const sha256 = /^sha256:([0-9a-f]{64})$/.exec(zip?.digest)?.[1];
-  return next && sha256 && newer(next, version) ? { version: next, url: zip.browser_download_url, sha256 } : null;
+  const name = `MLAgent-${next}-${process.platform === 'darwin' ? `macos-${process.arch}.zip` : `linux-${process.arch}.deb`}`;
+  const file = release.assets.find((a) => a.name === name && a.state === 'uploaded');
+  const sha256 = /^sha256:([0-9a-f]{64})$/.exec(file?.digest)?.[1];
+  return next && sha256 && newer(next, version) ? { version: next, url: file.browser_download_url, sha256 } : null;
 }
 
 // Downloads and checks a release. The folder named after the version appears only once everything has passed.
