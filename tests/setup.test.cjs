@@ -22,6 +22,10 @@ test('sets the engine up, reports failures and leaves runs alone', { skip: proce
     await assert.rejects(install(bundled, home, '1.1.0', () => {}).done, /no connection/);
     assert.ok(!ready(home, '1.0.0') && !ready(home, '1.1.0'), 'a failed update is tried again');
 
+    uv('case "$*" in *--offline) mkdir -p .venv/bin; printf "#!/bin/sh\\nexit 0\\n" > .venv/bin/python; chmod +x .venv/bin/python;; *) exit 2;; esac');
+    await install(bundled, home, '1.1.0', () => {}).done;
+    assert.ok(ready(home, '1.1.0'), 'no connection is needed when uv has everything');
+
     const lines = [];
     uv('echo "Downloading python" >&2; mkdir -p .venv/bin; printf "#!/bin/sh\\nexit 0\\n" > .venv/bin/python; chmod +x .venv/bin/python');
     assert.equal(await install(bundled, home, '1.1.0', (line) => lines.push(line)).done, home);

@@ -26,8 +26,9 @@ for name in ("lightgbm", "xgboost", "catboost", "optuna", "duckdb", "onnxruntime
     with contextlib.suppress(Exception): __import__(name)`;
 
 // Copies the bundled engine and installs what it needs. `onLine` hears the progress.
-function install(bundled, home, version, onLine) {
-  let proc;
+// `fetchOnly` stops once the libraries are installed, which is how an update gets them ahead of time.
+function install(bundled, home, version, onLine, fetchOnly = false) {
+  let proc, cancelled = false;
   const step = (command, args) => new Promise((resolve, reject) => {
     const env = { ...process.env, UV_PROJECT_ENVIRONMENT: '.venv' };
     delete env.VIRTUAL_ENV;
@@ -47,14 +48,20 @@ function install(bundled, home, version, onLine) {
       fs.rmSync(path.join(home, part), { recursive: true, force: true });
       fs.cpSync(path.join(bundled, part), path.join(home, part), { recursive: true });
     }
-    await step(path.join(bundled, 'uv'), ['sync', '--frozen', '--no-dev', '--managed-python', '--python', '3.12']);
+    const sync = ['sync', '--frozen', '--no-dev', '--managed-python', '--python', '3.12'];
+    // Without a connection, what uv already downloaded is enough unless this version needs something new.
+    await step(path.join(bundled, 'uv'), sync).catch((error) => {
+      if (cancelled) throw error;
+      return step(path.join(bundled, 'uv'), [...sync, '--offline']).catch(() => { throw error; });
+    });
+    if (fetchOnly) return home;
     onLine('Checking the libraries. macOS scans each one the first time.');
     useOpenMP(home);
     await step(path.join(home, '.venv', 'bin', 'python'), ['-c', WARM]);
     fs.writeFileSync(path.join(home, 'version.txt'), version);
     return home;
   };
-  return { done: work(), cancel: () => proc?.kill() };
+  return { done: work(), cancel: () => { cancelled = true; proc?.kill(); } };
 }
 
 const PAGE = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><meta name="color-scheme" content="light dark"><title>MLAgent</title>

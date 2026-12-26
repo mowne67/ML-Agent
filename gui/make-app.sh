@@ -11,7 +11,7 @@ APP_VERSION=$(node -p 'require("./package.json").version')
 rm -rf "$APP"
 cp -R node_modules/electron/dist/Electron.app "$APP"
 mkdir "$APP/Contents/Resources/app"
-cp -R compiled setup.cjs replay.cjs replay.css replay.js production.cjs production.css production.js developer.cjs runtime.py index.html main.js preload.js renderer.js analysis.js features.js research.js workspace.js workspace.cjs agent.cjs agent.js agent.css experiments.js experiments.css evaluation.js evaluation.css studio.js studio.cjs studio.css theme.js chat-context.cjs style.css icon.svg fonts "$APP/Contents/Resources/app/"
+cp -R compiled setup.cjs update.cjs replay.cjs replay.css replay.js production.cjs production.css production.js developer.cjs runtime.py index.html main.js preload.js renderer.js analysis.js features.js research.js workspace.js workspace.cjs agent.cjs agent.js agent.css experiments.js experiments.css evaluation.js evaluation.css studio.js studio.cjs studio.css theme.js chat-context.cjs style.css icon.svg fonts "$APP/Contents/Resources/app/"
 node -e 'const fs = require("node:fs"); const pkg = require("./package.json"); fs.writeFileSync(process.argv[1], JSON.stringify({name: pkg.name, productName: "MLAgent", main: pkg.main, version: pkg.version}) + "\n");' "$APP/Contents/Resources/app/package.json"
 ENGINE="$APP/Contents/Resources/engine"
 if UV=$(command -v uv); then

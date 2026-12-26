@@ -86,7 +86,7 @@ cd gui && npm ci && npm start      # or `npm run app` on macOS for /Applications
 ```
 
 On a Mac you can also use the app without this checkout. Its first launch offers to
-fetch Python and the libraries into its own folder.
+fetch Python and the libraries into its own folder, and it installs new releases by itself.
 
 ![Project overview: predict, forecast or cluster, and follow a model from data to production](docs/images/overview.png)
 
