@@ -104,7 +104,7 @@ The app drives the same CLI and adds a workspace around it:
 | **Code** | Open the winner as a Python pipeline, kernel-aware notebooks and console, project environments |
 | **Reproduce** | Rebuild a winner offline and check that fold scores match. Export replay ZIPs |
 | **Production** | Register, gate promotion on checks, serve over local FastAPI, score on a schedule, monitor drift, export Docker or ONNX |
-| **Assistant** | Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP |
+| **Assistant** | Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP. Answers questions about the app from its guide |
 
 Each tool is covered step by step in the **[guide](docs/guide.md)**.
 

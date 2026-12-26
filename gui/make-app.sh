@@ -15,8 +15,9 @@ cp -R compiled setup.cjs update.cjs replay.cjs replay.css replay.js production.c
 node -e 'const fs = require("node:fs"); const pkg = require("./package.json"); fs.writeFileSync(process.argv[1], JSON.stringify({name: pkg.name, productName: "MLAgent", main: pkg.main, version: pkg.version}) + "\n");' "$APP/Contents/Resources/app/package.json"
 ENGINE="$APP/Contents/Resources/engine"
 if UV=$(command -v uv); then
-  mkdir "$ENGINE"
+  mkdir -p "$ENGINE/docs"
   cp -R ../mlagent ../pyproject.toml ../uv.lock "$ENGINE/"
+  cp ../docs/guide.md "$ENGINE/docs/"
   find "$ENGINE" -name __pycache__ -prune -exec rm -rf {} +
   cp -L "$UV" "$ENGINE/uv" && chmod 755 "$ENGINE/uv"
 else

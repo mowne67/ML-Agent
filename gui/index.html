@@ -77,7 +77,7 @@
     <form id="chat-form" class="composer">
       <ul id="chat-files" class="chips" aria-label="Attached files"></ul>
       <textarea id="chat-input" rows="3" aria-label="Message"
-                placeholder="Ask about your data or this run…"></textarea>
+                placeholder="Ask about your data, this run or the app…"></textarea>
       <div class="composer-row">
         <button class="btn icon" type="button" data-action="chat-attach" aria-label="Attach files" title="Attach files">+</button>
         <button class="link" type="button" id="chat-goal" data-action="chat-goal" title="Copy this message into an Agent Lab proposal without sending it" hidden>Use as goal</button>
@@ -127,6 +127,13 @@
     <input type="search" autofocus id="command" placeholder="Find a command, project or run…" aria-label="Find a command, project or run" role="combobox" aria-expanded="true" aria-controls="results" autocomplete="off">
     <div id="results" role="listbox" aria-label="Results"></div>
     <footer>↑ ↓ &nbsp; Navigate &emsp; ↵ &nbsp; Select &emsp; Esc &nbsp; Close</footer>
+  </dialog>
+  <dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-text">
+    <div aria-live="polite"><h2 id="tour-title"></h2><p id="tour-text"></p></div>
+    <div class="actions"><span id="tour-count" class="dim"></span>
+      <button class="btn quiet" id="tour-skip" data-action="cancel">Skip tour</button>
+      <button class="btn" id="tour-back" data-action="tour-back">Back</button>
+      <button class="btn primary" id="tour-next" data-action="tour-next" autofocus></button></div>
   </dialog>
   <script src="agent.js"></script>
   <script src="experiments.js"></script>

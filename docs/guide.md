@@ -2,9 +2,13 @@
 
 The full reference. For a quick start, see the [README](../README.md).
 
+MLAgent works on tables: CSV, Parquet and Excel files, and query results. It does not
+train models on images, audio or documents.
+
 - [Command line](#command-line)
 - [Kaggle datasets](#kaggle-datasets)
 - [Desktop app basics](#desktop-app-basics)
+- [First steps in the app](#first-steps-in-the-app)
 - [Projects, tabs and threads](#projects-tabs-and-threads)
 - [Data Studio](#data-studio)
 - [Feature Engineering Studio](#feature-engineering-studio)
@@ -128,9 +132,46 @@ trains. Queued runs start in order and wait in the sidebar, where **×** removes
 queue is kept in memory, so quitting the app drops it after asking. Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
-Use the sun/moon button in the toolbar to switch between dark and light mode. The app
+Use the sun/moon button beside the app name to switch between dark and light mode. The app
 starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
 the assistant starts closed so the dataset and experiment results have room.
+
+## First steps in the app
+
+### The tour
+
+The first time you open the app, a short tour points at each part of the window. **Next**
+and **Back** move through it, and **Skip tour** or Escape ends it. To see it again, open
+the command palette with **Cmd/Ctrl+K** and choose **Take the tour**.
+
+### Your first run
+
+1. On **Overview**, choose **Predict**, or open **New run**. Drop a CSV, Parquet or Excel
+   file, choose **Browse files**, search Kaggle, or pick a sample dataset: Breast cancer,
+   Wine or Diabetes. The samples need no account or download.
+2. Under **Prediction**, choose the **Column to predict** and where the model will be used.
+   **On new rows like these** shuffles rows at random. **On new groups** keeps all rows of
+   one customer, for example, together. **On future data** trains on earlier rows and tests
+   on the most recent ones. **Rows for final check** is the share held out until the end,
+   20% unless you change it.
+3. Select **Check the data**. Decide on each suspected leak, then set the metric, planner,
+   time limit and experiment limit under **Search settings**. The defaults are the offline
+   sequence, 300 seconds and 14 experiments.
+4. Select **Start run**. The page follows the search and opens on the winner when it ends.
+
+These planners choose what to try next:
+
+- **Offline sequence** tries a fixed list of models. It needs no account and is the default.
+- **Optuna** runs an offline Bayesian search. It needs no account either.
+- **Claude Code**, **Codex** and **OpenCode** use the login of that command-line tool.
+- **OpenAI API** needs `OPENAI_API_KEY` in the environment.
+
+### Ask about the app
+
+The assistant can answer questions about MLAgent itself, such as "How do I schedule a
+run?" or "What does Too close to call mean?". It looks the answer up in this guide, which
+comes with the app. It needs Claude Code, Codex or OpenCode installed and signed in. If it
+says that one was not found, install that tool or choose another at the top of the assistant.
 
 ## Projects, tabs and threads
 
@@ -224,6 +265,7 @@ out of project notes and scripts. Projects and threads share filesystem access.
   the agent wants beyond that appears as a card to allow or deny. OpenCode instead follows your own OpenCode
   permission settings, and *Ask first* switches it to its Plan agent, which cannot edit files but can still run commands.
 - **Model and effort** are chosen per agent in **Assistant settings** beside the permissions selector. Codex lists its own models.
+  **Assistant mode** and **Clear conversation** are there too.
 - **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
   its diff. This needs the checkout to be a git repository; your staging area is not touched.
 - **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
@@ -788,7 +830,7 @@ uv run mlagent schedule set --run-dir runs/<id> --every off
 uv run mlagent schedule score --registry runs/.workspace/production/<project-id> --model churn --data new.csv --output scored.csv --every daily
 ```
 
-The CLI `set` command saves the schedule. Run `worker` to execute due jobs. Each schedule
+`--every` takes `daily`, `weekly` or `off`. The CLI `set` command saves the schedule. Run `worker` to execute due jobs. Each schedule
 keeps its latest outcome and log. Model packaging remains automatic and deployment remains
 a human decision.
 

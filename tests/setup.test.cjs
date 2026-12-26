@@ -9,8 +9,8 @@ test('sets the engine up, reports failures and leaves runs alone', { skip: proce
   const bundled = path.join(root, 'bundled'), home = path.join(root, 'home');
   const uv = (body) => fs.writeFileSync(path.join(bundled, 'uv'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   try {
-    fs.mkdirSync(path.join(bundled, 'mlagent'), { recursive: true });
-    for (const file of ['mlagent/cli.py', 'pyproject.toml', 'uv.lock']) fs.writeFileSync(path.join(bundled, file), 'new');
+    for (const folder of ['mlagent', 'docs']) fs.mkdirSync(path.join(bundled, folder), { recursive: true });
+    for (const file of ['mlagent/cli.py', 'docs/guide.md', 'pyproject.toml', 'uv.lock']) fs.writeFileSync(path.join(bundled, file), 'new');
     fs.mkdirSync(path.join(home, 'runs'), { recursive: true });
     fs.writeFileSync(path.join(home, 'runs', 'kept'), 'mine');
     fs.mkdirSync(path.join(home, 'mlagent'));
@@ -31,6 +31,7 @@ test('sets the engine up, reports failures and leaves runs alone', { skip: proce
     assert.equal(await install(bundled, home, '1.1.0', (line) => lines.push(line)).done, home);
     assert.ok(ready(home, '1.1.0') && lines.includes('Downloading python'));
     assert.deepEqual(fs.readdirSync(path.join(home, 'mlagent')), ['cli.py'], 'files the new version dropped are gone');
+    assert.equal(fs.readFileSync(path.join(home, 'docs', 'guide.md'), 'utf8'), 'new', 'the assistant can read the guide');
     assert.equal(fs.readFileSync(path.join(home, 'runs', 'kept'), 'utf8'), 'mine');
 
     uv('exec sleep 30');

@@ -32,12 +32,12 @@ test('fetches, checks and swaps in a release, or leaves the app alone', { skip: 
   try {
     const build = (dir, version, uv = 'exit 0') => {
       const app = path.join(root, dir, 'MLAgent.app'), engine = path.join(app, 'Contents/Resources/engine');
-      fs.mkdirSync(path.join(engine, 'mlagent'), { recursive: true });
+      for (const folder of ['mlagent', 'docs']) fs.mkdirSync(path.join(engine, folder), { recursive: true });
       fs.mkdirSync(path.join(app, 'Contents/MacOS'));
       fs.copyFileSync(asar, path.join(app, 'Contents/Resources/default_app.asar'));
       fs.writeFileSync(path.join(app, 'Contents/MacOS/MLAgent'), '#!/bin/sh\n', { mode: 0o755 });
       fs.writeFileSync(path.join(app, 'Contents/Info.plist'), `<plist version="1.0"><dict><key>CFBundleExecutable</key><string>MLAgent</string><key>CFBundleIdentifier</key><string>test.mlagent</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`);
-      for (const file of ['mlagent/cli.py', 'pyproject.toml', 'uv.lock']) fs.writeFileSync(path.join(engine, file), version);
+      for (const file of ['mlagent/cli.py', 'docs/guide.md', 'pyproject.toml', 'uv.lock']) fs.writeFileSync(path.join(engine, file), version);
       fs.writeFileSync(path.join(engine, 'uv'), `#!/bin/sh\n${uv}\n`, { mode: 0o755 });
       execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'ignore' });
       return app;

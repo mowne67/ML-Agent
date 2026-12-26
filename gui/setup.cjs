@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
-const PARTS = ['mlagent', 'pyproject.toml', 'uv.lock'];
+const PARTS = ['mlagent', 'docs', 'pyproject.toml', 'uv.lock'];   // docs holds the guide the assistant answers from
 const ready = (home, version) => {
   try { return fs.readFileSync(path.join(home, 'version.txt'), 'utf8') === version; } catch { return false; }
 };
