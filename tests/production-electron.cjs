@@ -39,6 +39,8 @@ app.whenReady().then(async()=>{
     await until("!prodState().busy && !prodState().error");
   };
   await until("document.querySelector('.overview')");
+  await until("$('tour')?.open");   // a new profile starts with the tour
+  await exec("$('tour-skip').click()");
   for(const dir of ['base','second']) {
     await exec(`openTab('run:${dir}')`);
     await exec("document.querySelector('[data-action=prod-run]').click()");

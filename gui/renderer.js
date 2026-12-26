@@ -1631,7 +1631,7 @@ function renderChat() {
       forecast: ['Choose a forecast horizon', 'Explain expanding backtests', 'How do I check seasonality?'],
       cluster: ['Which inputs should I use?', 'Compare clustering algorithms', 'Explain silhouette scores'],
     }[state.form.task],
-  }[state.view] || ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'];
+  }[state.view] || (projectRuns().length ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : ['What can MLAgent do?', 'How do I start my first run?', 'Which planner should I use?']);
   chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'Set up your run'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Talk through your data and settings with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">Saved across tools in this thread.</p></li>`;
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
   updateGoalButton();
@@ -1640,7 +1640,7 @@ function renderChat() {
   $('chat-send').textContent = chat.working === null ? 'Send' : 'Queue';
   $('chat-note').textContent = AGENT_NOTES[`${chat.agent} ${prefs.access}`];
   $('chat-scope').textContent = chatScope();
-  chatInput.placeholder = inProject ? 'Ask about the project…' : 'Ask about your data or this run…';
+  chatInput.placeholder = inProject ? 'Ask about the project or the app…' : 'Ask about your data, this run or the app…';
   $('chat-files').innerHTML = chat.files.map((f, i) => `<li class="chip" title="${esc(f)}">${esc(basename(f))}
     <button class="link" data-action="chat-unattach" data-i="${i}" aria-label="Remove ${esc(basename(f))}">&#x2715;</button></li>`).join('');
 }

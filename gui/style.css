@@ -640,6 +640,23 @@ dialog input, dialog textarea { width: 100%; min-width: 0; background: var(--sur
 dialog .dim { font-size: 12px; }
 dialog .actions { margin-top: 20px; justify-content: flex-end; }
 dialog .error:empty { display: none; }
+/* The first-run tour. Its backdrop is the spotlight: it frames the part a step is about and its shadow dims the rest. */
+#tour { width: min(340px, 94vw); max-width: none; padding: 20px; }   /* a full-width card moves to where it fits instead of shrinking */
+#tour .dim { margin-right: auto; }
+[data-tour=projects] .project-switch, [data-tour=assistant] .assistant-toggle, [data-tour=palette] .side-foot, [data-tour=start] .task-choices { anchor-name: --tour-from, --tour-to; }
+[data-tour=data] #project-nav [data-view=studio], [data-tour=train] #project-nav [data-view=new], [data-tour=ship] #project-nav [data-view=replay] { anchor-name: --tour-from; }
+[data-tour=data] #project-nav [data-view=features], [data-tour=train] #project-nav [data-view=code], [data-tour=ship] #project-nav [data-view=production] { anchor-name: --tour-to; }
+:root:not([data-tour=welcome]) #tour {
+  position-anchor: --tour-from; position-area: right span-bottom; position-visibility: always; inset: auto; margin: 16px;
+  position-try-fallbacks: right span-top, bottom span-right, top span-right;
+}
+/* No fallbacks here. A fallback that fitted one step would carry over to the next until this list changes. */
+:root[data-tour=assistant] #tour { position-area: bottom span-left; position-try-fallbacks: none; }
+:root[data-tour=start] #tour { position-area: bottom span-right; position-try-fallbacks: none; }
+:root:not([data-tour=welcome]) #tour::backdrop {
+  inset: max(2px, anchor(--tour-from top) - 5px) max(2px, anchor(--tour-to right) - 5px) max(2px, anchor(--tour-to bottom) - 5px) max(2px, anchor(--tour-from left) - 5px);
+  background: none; border-radius: 10px; box-shadow: 0 0 0 2px var(--signal), 0 0 0 200vmax #0d112099;
+}
 #palette { margin: 12vh auto auto; width: min(620px, 94vw); padding: 0; max-height: 80dvh; }
 #command { border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; padding: 16px 20px; background: transparent; font-size: 16px; outline: none; }
 #results { padding: 6px; overflow-y: auto; max-height: 53dvh; }

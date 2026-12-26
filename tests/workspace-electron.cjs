@@ -46,6 +46,33 @@ app.whenReady().then(async () => {
   const loaded = () => new Promise(resolve => win.webContents.once('did-finish-load', resolve));
   if (win.webContents.isLoading()) await loaded();
   await until("document.querySelector('.overview')");
+  // Someone new gets the tour. Every step frames something on screen and keeps its card beside it.
+  await until("$('tour').open");
+  for (const wanted of [[1440, 900], [1000, 560]]) {
+    win.setSize(...wanted);
+    const size = win.getContentSize();   // a small display gives less than it was asked for
+    await until(`innerWidth === ${size[0]} && innerHeight === ${size[1]}`);
+    const steps = await exec('tourSteps.map((_, i) => i).slice(1)');
+    for (const step of [...steps, ...steps.toReversed()]) {
+      const { key, card, frame, over } = await exec(`(() => {
+        showTourStep(${step});
+        const card = $('tour').getBoundingClientRect(), back = getComputedStyle($('tour'), '::backdrop');
+        const [top, right, bottom, left] = ['top', 'right', 'bottom', 'left'].map(side => parseFloat(back[side]));
+        const frame = { top, left, right: innerWidth - right, bottom: innerHeight - bottom };
+        return { key: tourSteps[${step}][0], card: card.toJSON(), frame,
+          over: card.left < frame.right && card.right > frame.left && card.top < frame.bottom && card.bottom > frame.top };
+      })()`);
+      const seen = JSON.stringify({ size, key, card, frame });
+      assert.ok(frame.right - frame.left > 40 && frame.bottom - frame.top > 25 && frame.top >= 0 && frame.bottom <= size[1], 'frames its part: ' + seen);
+      assert.ok(!over && card.width > 330 && card.top >= 0 && card.left >= 0 && card.right <= size[0] && card.bottom <= size[1], 'card is in view beside it: ' + seen);
+    }
+  }
+  await exec("showTourStep(tourSteps.length - 1); $('tour-next').click()");
+  await until("!$('tour').open && remembered('mlagent.tour') === 'done' && !document.documentElement.dataset.tour");
+  await exec("openPalette(); $('command').value = 'take the tour'; searchCommands(); $('results').querySelector('button').click()");
+  await until("$('tour').open");
+  await exec("$('tour-skip').click()");
+  assert.equal(await exec("$('tour').open"), false);
   await exec(`
     document.querySelector('[data-action=create-project]').click();
     $('project-form').elements.name.value = 'Wine study';
@@ -62,6 +89,7 @@ app.whenReady().then(async () => {
   await exec("enqueue('Project question')");
   await until("chat.working === null && chat.items.length");
   assert.match(contexts[0], /Only pre-harvest signals/);
+  assert.match(contexts[0], /docs\/guide\.md in that folder is the complete guide/);
   assert.match(contexts[0], /project conversation[\s\S]*Identify the cultivar/);
   assert.equal(await exec("document.querySelector('#project-nav [aria-current]').dataset.view"), 'project');
   await exec("chatInput.value = 'draft for overview'; document.querySelector('[data-task=forecast]').click()");

@@ -33,6 +33,8 @@ app.whenReady().then(async()=>{
   if(win.webContents.isLoading()) await new Promise(resolve=>win.webContents.once('did-finish-load',resolve));
   const click=selector=>exec('document.querySelector('+JSON.stringify(selector)+').click()');
   await until("document.querySelector('.workflow [data-step=replay]')");
+  await until("$('tour')?.open");   // a new profile starts with the tour
+  await exec("$('tour-skip').click()");
   await click('[data-step=replay]');
   await until("document.querySelector('[data-op=export]')");
   assert.equal(await exec("$('replay-rows').checked"),false);

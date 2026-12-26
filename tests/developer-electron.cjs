@@ -28,6 +28,8 @@ app.whenReady().then(async()=>{
   };
   if(win.webContents.isLoading()) await new Promise(resolve=>win.webContents.once('did-finish-load',resolve));
   await until("document.querySelector('.overview')");
+  await until("$('tour')?.open");   // a new profile starts with the tour
+  await exec("$('tour-skip').click()");
   await exec("openTab('run:base')");
   await exec("actions['code-run']()");
   await until("document.querySelector('.cm-content')");

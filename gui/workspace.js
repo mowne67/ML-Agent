@@ -39,6 +39,8 @@ async function initWorkspace() {
   projects = workspace.projects;
   sessionKey = 'mlagent.workspace.' + workspace.root;
   const saved = remembered(sessionKey, {});
+  // Someone new gets the tour until they finish or skip it. Anyone with a saved session already knows the app.
+  if (!saved.project && !remembered('mlagent.tour')) remember('mlagent.tour', 'due');
   for (const p of projects) {
     const s = saved.sessions?.[p.id];
     const valid = new Set(['new', 'features', 'studio', 'lab', 'code', 'production', 'replay', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
@@ -448,11 +450,52 @@ function bindWorkspace() {
       main.querySelector('.needs button')?.focus();
     },
     cancel: el => el.closest('dialog').close(), palette: openPalette,
+    'tour-back': () => showTourStep(tourStep - 1),
+    'tour-next': () => tourStep < tourSteps.length - 1 ? showTourStep(tourStep + 1) : $('tour').close(),
   });
   bindPalette();
   bindStudio();
   bindAnalysis();
   bindFeatures();
+  $('tour').onclose = () => {   // finished, skipped or Escape
+    delete document.documentElement.dataset.tour;
+    document.body.classList.remove('navigation-open');
+    remember('mlagent.tour', 'done');
+  };
+  if (remembered('mlagent.tour') === 'due') startTour();
+}
+
+// The first-run tour. style.css ties each step to the part of the screen it is about, so a re-render cannot lose it.
+const tourSteps = [
+  ['welcome', 'Welcome to MLAgent', 'Bring a table. MLAgent trains and compares models on it, then helps you check and ship the best one. This tour shows where everything is. You can skip it and take it later from the command palette.'],
+  ['projects', 'Projects', 'A project keeps its datasets, runs and notes together. Switch between projects here, or add one with +.'],
+  ['data', 'Prepare your data', 'Data Studio opens a table so you can check, clean and query it. Features builds new inputs from its columns.'],
+  ['train', 'Train models', 'New run takes you from a table to ranked models. Agent Lab plans the next experiments for you to approve. Code holds your scripts and notebooks.'],
+  ['ship', 'Ship the winner', 'Reproduce rebuilds a winning model and checks that the scores match. Production registers, serves and monitors it.'],
+  ['assistant', 'Ask the assistant', 'Ask about your data, your results or how the app works. It uses your own Claude Code, Codex or OpenCode login.'],
+  ['palette', 'Find anything', 'The command palette searches every command, project and run. This tour is in there too.'],
+  ['start', 'Start here', 'Choose what you want to do with your table. If you do not have one yet, New run has sample datasets that need no account.'],
+];
+let tourStep = 0;
+
+function showTourStep(i) {
+  const [key, title, text] = tourSteps[tourStep = i], last = i === tourSteps.length - 1;
+  document.documentElement.dataset.tour = key;
+  document.body.classList.toggle('navigation-open', !['welcome', 'assistant', 'start'].includes(key));   // a narrow window hides the rail
+  $('tour-title').textContent = title;
+  $('tour-text').textContent = text;
+  $('tour-count').textContent = i ? `${i} of ${tourSteps.length - 1}` : '';
+  $('tour-skip').hidden = last;
+  $('tour-back').hidden = !i;
+  $('tour-next').textContent = !i ? 'Start tour' : last ? 'Done' : 'Next';
+  if (!i) $('tour-next').focus();   // Back has just gone
+}
+
+async function startTour() {
+  await openTab('project');
+  main.scrollTop = document.querySelector('.side').scrollTop = 0;
+  showTourStep(0);
+  $('tour').showModal();
 }
 
 let matches = [], selected = 0;
@@ -488,6 +531,7 @@ function searchCommands() {
   add('Project overview', actions.overview);
   add('Toggle assistant', actions['chat-toggle']);
   add('Switch theme', () => $('theme-toggle').click());
+  add('Take the tour', startTour, 'Help');
   if (openWork().includes(currentTab())) add('Close current tab', () => closeTab(currentTab()));
   if (state.live?.running) add('Go to active run', () => switchProject(projects.find(p => p.id === state.live.project), runKey(state.live.dir)));
   const r = state.run;

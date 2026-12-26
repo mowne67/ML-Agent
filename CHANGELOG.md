@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.0
+
+- Show new users a short tour of the app. Skip it at any step, and take it again with
+  **Take the tour** in the command palette.
+- Let the assistant answer questions about MLAgent itself. It reads the guide, which the
+  Mac app now carries, and the guide gained a section on first steps.
+
 ## 0.23.0
 
 - Update the Mac app by itself. It fetches a new release in the background, checks it
