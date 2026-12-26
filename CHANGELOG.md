@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.23.0
 
 - Update the Mac app by itself. It fetches a new release in the background, checks it
   and installs it when you quit, or right away with **Restart now** in the sidebar. An
