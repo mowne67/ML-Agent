@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.25.0
 
 - Run the desktop app on Linux, x64 and arm64. A `.deb` for Debian and Ubuntu and a `.tar.gz`
   for the rest carry the engine like the Mac app does. The app says when a new version is
