@@ -265,6 +265,13 @@ it opens. Your runs are in `engine/runs` and are left alone. **Use a source fold
 chooses a checkout instead. The app is not notarized, so macOS may ask you to allow a
 downloaded copy in **Privacy & Security**.
 
+The app keeps itself current. When it opens, and once a day after that, it asks GitHub for
+the latest release. It downloads a newer one in the background, checks it against the
+checksum GitHub publishes and installs it when you quit. **Restart now** in the sidebar
+installs it right away. An update waits while a run is training. If the app cannot replace
+itself, the sidebar links to the download. This happens when it runs from a source checkout,
+or sits in a folder your account cannot change. The check sends nothing about your projects.
+
 Opened from Finder, the app takes its `PATH` from your login shell so the planners are found.
 
 ## Data Studio

@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('mlagent', {
   setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
+  updateState: () => ipcRenderer.invoke('update-state'),
+  update: () => ipcRenderer.invoke('update'),
+  onUpdate: (fn) => ipcRenderer.on('update-event', (_e, state) => fn(state)),
   reproduce: (id,options) => ipcRenderer.invoke('reproduce',id,options),
   production: (id,options) => ipcRenderer.invoke('production',id,options),
   developer: (id,options) => ipcRenderer.invoke('developer',id,options),

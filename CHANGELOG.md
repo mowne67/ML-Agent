@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Update the Mac app by itself. It fetches a new release in the background, checks it
+  and installs it when you quit, or right away with **Restart now** in the sidebar. An
+  update never replaces the app while a run is training. An app that runs from a source
+  checkout shows a **Download** link instead. Versions up to 0.22.1 need one last
+  manual download.
+- Open the app after an update without an internet connection.
+
 ## 0.22.1
 
 - Fix the Claude Code planner for subscription logins. It ended every run after the

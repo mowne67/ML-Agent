@@ -1,5 +1,5 @@
 // Electron main process owns the window, training and developer subprocesses.
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, shell } = require('electron');
 
 nativeTheme.themeSource = 'dark';   // renderer restores the saved palette before its first paint
 ipcMain.handle('set-theme', (_e, theme) => {
@@ -1015,7 +1015,7 @@ function open(root) {
   win.webContents.on('will-prevent-unload',event=>{
     const choice=dialog.showMessageBoxSync(win,{type:'warning',buttons:['Keep editing','Discard changes'],
       defaultId:0,cancelId:0,message:'Discard unsaved code and notebook changes in all projects?'});
-    if(choice===1) event.preventDefault();
+    if(choice===1) event.preventDefault(); else restarting=false;
   });
   win.webContents.on('did-finish-load',()=>developer.close());
   win.on('closed',()=>developer.close());
@@ -1037,13 +1037,45 @@ function open(root) {
   });
   win.on('close', (event) => { if (!leaving()) event.preventDefault(); });
   win.loadFile(path.join(__dirname, 'index.html'));
+  if (__dirname.endsWith('.app/Contents/Resources/app')) keepCurrent();
 }
+
+// The packaged app follows new releases. It replaces itself only when it runs the engine it carries:
+// beside a source checkout, a newer window would drive older Python.
+let updates, restarting = false;
+function keepCurrent() {
+  const data = app.getPath('userData');
+  updates = require('./update.cjs').updater({
+    bundle: ROOT === path.join(data, 'engine') ? path.resolve(__dirname, '../../..') : null,
+    folder: path.join(data, 'update'), version: app.getVersion(), fetch: (url) => net.fetch(url),
+    onChange: (state) => { if (win && !win.isDestroyed()) win.webContents.send('update-event', state); },
+  });
+  updates.check();
+  setInterval(updates.check, 24 * 60 * 60 * 1000);
+}
+// A run outlives the window while it packages its best model, and a scheduled one needs no window at all.
+// Both would lose the engine under them, so the update waits for the next quit.
+function training() {
+  const python = PYTHON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  try { return !!execFileSync('pgrep', ['-f', `^${python}[^ ]* -m mlagent\\.cli (run|resume) `]).length; } catch (error) { return error.status !== 1; }
+}
+ipcMain.handle('update-state', () => updates?.state());
+ipcMain.handle('update', () => {
+  if (!updates?.state()?.ready) return shell.openExternal('https://github.com/mowne67/ML-Agent/releases/latest');
+  if (training()) {
+    return dialog.showMessageBox(win, { type: 'info', message: 'A run is still training.',
+      detail: 'Restart when it finishes, or keep working. MLAgent also updates the next time you quit with nothing training.' });
+  }
+  restarting = true;
+  app.quit();
+});
 
 // Quitting drops the queue, so ask once. Closing the window quits too.
 function leaving() {
   if (waiting.length && dialog.showMessageBoxSync({ type: 'warning', buttons: ['Keep running', 'Quit'], defaultId: 0, cancelId: 0,
     message: `${waiting.length === 1 ? 'A run is' : `${waiting.length} runs are`} waiting to start.`,
     detail: 'Quitting stops the current run, keeps its best model so far, and drops the runs that have not started.' }) === 0) {
+    restarting = false;
     return false;
   }
   waiting.length = 0;
@@ -1060,5 +1092,9 @@ app.on('before-quit', (event) => {
   } else if (child) child.kill('SIGINT');
   if (turn) turn.proc.kill('SIGTERM');
 });
-app.on('will-quit',()=>{production?.close();replays?.close();});
+app.on('will-quit',()=>{
+  production?.close();replays?.close();
+  if (updates?.state()?.ready && !training()) updates.install();
+  if (restarting) app.relaunch();
+});
 app.on('window-all-closed', () => app.quit());

@@ -884,6 +884,12 @@ function renderRunNotice() {
   if (notice.innerHTML !== html) notice.innerHTML = html;
 }
 
+function renderUpdate(update) {
+  if (!update) return;
+  $('update-notice').innerHTML = `<button data-action="update"><strong>MLAgent ${esc(update.version)}</strong>
+    <span>${update.ready ? 'Installs when you quit' : 'A new version is out'}</span>${update.ready ? 'Restart now' : 'Download'} →</button>`;
+}
+
 function renderRuns() {
   renderRunNotice();
   const rows = projectRuns().filter((r) => r.dir !== state.live?.dir && !queuedRun(r.dir));
@@ -1265,6 +1271,7 @@ const actions = {
     return switchProject(projects.find(p => p.id === id), runKey(dir));
   },
   'dismiss-outcome'() { state.lastRun = null; renderRunNotice(); },
+  update() { return api.update(); },
   'open-live'() { return openTab(runKey(state.live.dir)); },
   'open-run'(el) {
     const dir = el.dataset.dir;
@@ -1375,6 +1382,8 @@ main.addEventListener('change', (e) => {
 
 // One at a time: the end of a run reads files, and the next run's first events must wait for that.
 let handled = Promise.resolve();
+api.onUpdate(renderUpdate);
+api.updateState().then(renderUpdate);
 api.onRunEvent((ev) => { handled = handled.then(() => onRunEvent(ev)).catch(console.error); });
 
 async function onRunEvent(ev) {
