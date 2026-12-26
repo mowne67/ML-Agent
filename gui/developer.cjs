@@ -149,7 +149,8 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
       proc.stdin.end();
       const channel=proc.stdio[3];
       channel.on('error',()=>{});
-      createInterface({input:channel}).on('line',line=>{
+      // Linux reports a stopped session as a connection reset, which readline passes on.
+      createInterface({input:channel}).on('error',()=>{}).on('line',line=>{
         let result;
         try { result=JSON.parse(line); } catch { proc.kill(); return; }
         if (result.reply!=null) { job.asks.get(result.reply)?.(result); return; }

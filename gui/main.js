@@ -14,11 +14,11 @@ const { spawn, execFile, execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { portableHistory } = require('./chat-context.cjs');
 
-// Opened from Finder (no TERM), macOS hands the app a bare PATH; borrow the login shell's
+// Opened from Finder or a Linux app menu (no TERM), the app gets a bare PATH; borrow the login shell's
 // so the claude, codex and opencode planners are found.
-if (process.platform === 'darwin' && !process.env.TERM) {
+if (process.platform !== 'win32' && !process.env.TERM) {
   try {
-    const out = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'echo "__PATH__$PATH"'],
+    const out = execFileSync(process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh'), ['-ilc', 'echo "__PATH__$PATH"'],
       { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
     process.env.PATH = out.split('__PATH__').pop().trim() || process.env.PATH;
   } catch { /* keep the bare PATH; the fake planner still works */ }
@@ -144,8 +144,8 @@ async function firstLaunch() {
   if (isCheckout(bundled)) {
     const choice = isCheckout(home) ? 0 : dialog.showMessageBoxSync({
       type: 'question', buttons: ['Set up MLAgent', 'Use a source folder…', 'Quit'], defaultId: 0, cancelId: 2,
-      message: 'Set up MLAgent on this Mac?',
-      detail: 'MLAgent needs Python and its machine-learning libraries. It can fetch them into its own folder: about 300 MB to download and 1 GB on disk. Nothing else on this Mac changes.',
+      message: 'Set up MLAgent on this computer?',
+      detail: `MLAgent needs Python and its machine-learning libraries. It can fetch them into its own folder: about ${process.platform === 'darwin' ? '300 MB to download and 1 GB' : '600 MB to download and 1.5 GB'} on disk. Nothing else on this computer changes.`,
     });
     if (choice === 2) return {};
     if (choice === 0) return require('./setup.cjs').prepare({ BrowserWindow, dialog, bundled, home, version: app.getVersion() });
@@ -1001,6 +1001,7 @@ function open(root) {
     minWidth: 1000,
     minHeight: 560,
     title: 'MLAgent',
+    autoHideMenuBar: true,   // Linux: Alt shows it
     backgroundColor: '#191c23',   // matches the default palette before the page paints
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1038,16 +1039,16 @@ function open(root) {
   });
   win.on('close', (event) => { if (!leaving()) event.preventDefault(); });
   win.loadFile(path.join(__dirname, 'index.html'));
-  if (__dirname.endsWith('.app/Contents/Resources/app')) keepCurrent();
+  if (__dirname === path.join(fs.realpathSync(process.resourcesPath), 'app')) keepCurrent();
 }
 
 // The packaged app follows new releases. It replaces itself only when it runs the engine it carries:
-// beside a source checkout, a newer window would drive older Python.
+// beside a source checkout, a newer window would drive older Python. On Linux it only links to the download.
 let updates, restarting = false;
 function keepCurrent() {
   const data = app.getPath('userData');
   updates = require('./update.cjs').updater({
-    bundle: ROOT === path.join(data, 'engine') ? path.resolve(__dirname, '../../..') : null,
+    bundle: process.platform === 'darwin' && ROOT === path.join(data, 'engine') ? path.resolve(__dirname, '../../..') : null,
     folder: path.join(data, 'update'), version: app.getVersion(), fetch: (url) => net.fetch(url),
     onChange: (state) => { if (win && !win.isDestroyed()) win.webContents.send('update-event', state); },
   });

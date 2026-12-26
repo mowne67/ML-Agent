@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Run the desktop app on Linux, x64 and arm64. A `.deb` for Debian and Ubuntu and a `.tar.gz`
+  for the rest carry the engine like the Mac app does. The app says when a new version is
+  out and links to it.
+- Fix an error on Linux when a Python session is reset.
+
 ## 0.24.0
 
 - Show new users a short tour of the app. Skip it at any step, and take it again with

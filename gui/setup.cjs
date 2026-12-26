@@ -1,4 +1,4 @@
-// First launch on a Mac without a source checkout. The app carries the mlagent package and uv;
+// First launch on a computer without a source checkout. The app carries the mlagent package and uv;
 // uv fetches Python and the locked libraries into the app's own folder. Runs live beside them
 // and are never touched by an update.
 const fs = require('node:fs');
@@ -55,7 +55,7 @@ function install(bundled, home, version, onLine, fetchOnly = false) {
       return step(path.join(bundled, 'uv'), [...sync, '--offline']).catch(() => { throw error; });
     });
     if (fetchOnly) return home;
-    onLine('Checking the libraries. macOS scans each one the first time.');
+    onLine(`Checking the libraries.${process.platform === 'darwin' ? ' macOS scans each one the first time.' : ''}`);
     useOpenMP(home);
     await step(path.join(home, '.venv', 'bin', 'python'), ['-c', WARM]);
     fs.writeFileSync(path.join(home, 'version.txt'), version);

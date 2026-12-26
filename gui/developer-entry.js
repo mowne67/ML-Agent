@@ -45,7 +45,7 @@ function workbench(id) {
       </div>
       <button data-do="packages">Environment</button>
       <div class="dev-group" role="group" aria-label="Open project in">
-        <button data-do="folder">Finder</button><button data-do="vscode">VS Code</button><button data-do="cursor">Cursor</button>
+        <button data-do="folder">Folder</button><button data-do="vscode">VS Code</button><button data-do="cursor">Cursor</button>
       </div>
       <select class="dev-runs" aria-label="Open a winning pipeline"></select>
     </div>

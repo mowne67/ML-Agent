@@ -316,6 +316,24 @@ or sits in a folder your account cannot change. The check sends nothing about yo
 
 Opened from Finder, the app takes its `PATH` from your login shell so the planners are found.
 
+### Linux app
+
+On Debian or Ubuntu, `npm run app` (inside `gui/`) writes `MLAgent-<version>-linux-<arch>.deb` and a
+`.tar.gz` to `dist/`, for the kind of processor it runs on. Install the package and open **MLAgent**
+from the app menu:
+
+```bash
+sudo apt install ./MLAgent-<version>-linux-x64.deb
+```
+
+On another distribution, unpack the `.tar.gz` and start `MLAgent/mlagent`. It needs GTK 3, NSS and
+`libgomp`, which most desktops have. The first launch works as on a Mac, with about 600 MB to
+download and 1.5 GB on disk in `~/.config/MLAgent/engine`. Removing the package leaves that folder,
+because your runs are in it.
+
+The app checks for new releases too, but only links to the download, since the package manager owns
+the installed files. The menu bar is hidden until you press Alt.
+
 ## Data Studio
 
 Open **Data Studio** in a project and try the Wine sample, import a CSV, Parquet or
@@ -469,7 +487,7 @@ silhouette on up to 3,000 fitted rows. Cluster numbers are arbitrary. Profiles
 show original numeric means and categorical modes. Assignment rows start at 1.
 
 Project overview retains these analyses separately from supervised runs.
-**Show files in Finder** opens the result folder. Forecasts include future
+**Show files** opens the result folder. Forecasts include future
 values, individual backtests and optional seasonal means. Clustering includes
 row assignments, profiles and a fitted predictor for new inputs. Both save
 settings and dataset fingerprints. Use a fresh output directory for each run.

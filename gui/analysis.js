@@ -84,7 +84,7 @@ function seriesView(r,i) {
 
 function manySeries(r) {
   return `<div class="analysis-result xp"><div class="actions"><h3>${r.groups.length.toLocaleString()} series forecast</h3>
-    <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files in Finder</button></div>
+    <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files</button></div>
     <p class="dim">Forecasting ${esc(r.options.target)} by ${esc(r.options.time)}, for each ${esc(r.options.series)} · Lower is better. The error is the sum of all misses as a share of the actual total.</p>
     ${evTable(['Model','Error % of total'],r.scores.map(s=>[esc(s.model),studioNum(s.score)]))}
     <p class="dim">“${esc(r.winner)}” picks each winner on these same backtests, so expect a little worse in practice.</p>
@@ -100,7 +100,7 @@ function analysisResult(r) {
   const scores=r.scores.map(s=>[esc(s.model),studioNum(s.score),...(s.folds?[s.folds.map(studioNum).join(' · ')]:[])]);
   const headers=forecast?['Time','Forecast']:['Cluster','Rows',...r.columns];
   return `<div class="analysis-result xp"><div class="actions"><h3>${forecast?esc(r.winner):esc(r.winner)+' clusters'}</h3>
-    <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files in Finder</button></div>
+    <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files</button></div>
     <p class="dim">${forecast?`Forecasting ${esc(r.options.target)} by ${esc(r.options.time)} · Lower mean absolute error is better.`:
       `${r.options.algorithm==='kmeans'?'K-means':'Gaussian mixture'} · Higher silhouette is better. Scored on up to 3,000 training rows.`}</p>
     ${evTable(forecast?['Model','MAE','Backtest errors']:['Clusters','Silhouette'],scores)}
