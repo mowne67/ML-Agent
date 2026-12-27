@@ -59,6 +59,25 @@ app.whenReady().then(async()=>{
   assert.equal(await exec("prodState().data.batch.challenger.disagreement"),0);
   assert.equal(await exec("prodState().data.batch.score.rows"),178);
   assert.ok(fs.existsSync(path.join(root,'predictions.csv')));
+  assert.equal(await exec("document.querySelectorAll('.prod-trends svg').length"),0);
+  await click('batch');
+  assert.equal(await exec("document.querySelectorAll('.prod-trends svg').length"),2);
+  assert.equal(await exec("document.querySelectorAll('.prod-history tr').length"),3);
+  assert.ok(await exec("productionContext().includes('\"checks\":[{')"));
+  // A scoring that finished in the background shows up without a click, with what the schedule did before.
+  const shown=JSON.parse(await exec("JSON.stringify({id:prodState().data.id,project:project.id,model:prodSelected(prodState().data).name})"));
+  const history=path.join(root,'runs','.workspace','production',shown.project,shown.id,'history.jsonl');
+  fs.appendFileSync(history,fs.readFileSync(history,'utf8').split('\n')[0]+'\n');
+  fs.mkdirSync(path.join(root,'runs','.schedules'));
+  const last={at:Date.now(),text:'Scored 178 rows.',running:false};
+  fs.writeFileSync(path.join(root,'runs','.schedules','k.json'),JSON.stringify({key:'k',kind:'score',project:shown.project,model:shown.model,
+    data:csv,output:path.join(root,'scored.csv'),every:'daily',next:Date.now()/1000+9999,last,history:[{at:1,text:'Scoring failed. No file.',failed:true},last]}));
+  await exec("refreshSchedules()");
+  await until("document.querySelectorAll('.prod-history tr').length===4");
+  assert.ok(await exec("document.querySelector('.scoring details').textContent.includes('No file')"));
+  // An unchanged poll leaves an opened list alone.
+  await exec("document.querySelector('.scoring details').open=true;refreshSchedules()");
+  assert.ok(await exec("document.querySelector('.scoring details').open"));
   await click('deploy');
   await click('export');
   assert.ok(fs.existsSync(path.join(root,'model.zip')));

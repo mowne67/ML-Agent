@@ -95,17 +95,18 @@ def decided(run, folder, record, schema, decision):
 def report(reference, stats):
     rows = stats.get("rows", 0)
     changes = compare(reference, stats.get("counts", []))
-    alert = any(c["shift"] >= 0.2 or c["missing"] - c["prior"] >= 0.1 for c in changes)
+    moved = [c["name"] or "Predictions" for c in changes
+             if c["shift"] >= 0.2 or c["missing"] - c["prior"] >= 0.1] if rows >= 50 else []
     if not changes:
         advice = "No distribution comparison available."
     elif rows < 50:
         advice = "Collect at least 50 rows before interpreting distribution changes."
-    elif alert:
+    elif moved:
         advice = "Investigate changes and check labeled performance before retraining."
     else:
         advice = "No large distribution changes at the current thresholds."
     return {**{k: v for k, v in stats.items() if k != "counts"}, "rows": rows,
-            "changes": changes, "advice": advice, "alert": rows >= 50 and alert}
+            "changes": changes, "advice": advice, "moved": moved, "alert": bool(moved)}
 
 
 def performance(target, out, task):
@@ -298,6 +299,20 @@ class Registry:
                 v["checks"] = self.verdict(v.get("facts"), versions, v["name"], key)
             write_json(self.index, versions)
 
+    def history(self, versions, name):
+        """Every batch check of one model, oldest first, across its versions."""
+        checked = []
+        for v in versions:
+            path = self.root / v["id"] / "history.jsonl"
+            if v["name"] != name or not path.exists():
+                continue
+            for line in path.read_text().splitlines():
+                try:
+                    checked.append({**json.loads(line), "version": v["version"]})
+                except ValueError:   # a crash can cut the last line short
+                    continue
+        return sorted(checked, key=lambda c: c["at"])
+
     def runtime(self, v):
         return Runtime(self.root / v["id"], v["hashes"])
 
@@ -389,6 +404,14 @@ class Registry:
             if dest.resolve() == source.resolve() or dest.suffix.lower() != ".csv":
                 raise ValueError("Choose a separate CSV output.")
             atomic_output(dest, lambda p: out.to_csv(p, index=False))
+        # Under 50 rows a shift is noise, so only the score is kept.
+        line = json.dumps(dict(at=result["at"], file=source.name, rows=len(out), score=result.get("score"),
+                               shift=result["changes"][0]["shift"] if result["changes"] and len(out) >= 50 else None,
+                               moved=result["moved"], scheduled=bool(opts.get("model"))),
+                          default=tools._jsonable, allow_nan=False)
+        # Appended, because the scheduler and the app can check the same version at once.
+        with (self.root / v["id"] / "history.jsonl").open("a") as log:
+            log.write(line + "\n")
         write_json(self.root / v["id"] / "batch.json", result)
 
     def request(self, opts):
@@ -437,7 +460,7 @@ class Registry:
             schema = read(folder / "schema.json")
             data.update(id=v["id"], schema=schema, sample=example(schema),
                         traffic=report(read(folder / "baseline.json"), read(folder / "traffic.json", {})),
-                        batch=read(folder / "batch.json", {}))
+                        batch=read(folder / "batch.json", {}), history=self.history(versions, v["name"]))
         return data
 
 
