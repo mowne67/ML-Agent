@@ -220,6 +220,7 @@ picker to create a project. **Edit project** changes its name, goal and notes. T
 keeps projects and run membership in `runs/.workspace/projects.json`. Existing runs and
 standalone CLI runs appear in **Local workspace** by default. Open a completed run and choose
 **More actions** → **Move run** to organize it once you have a second project. Its files and legacy run chat move together. Research threads stay with their original project.
+To move several runs at once, use **Sort runs** on the **All projects** page.
 Desktop runs use the active project. CLI forks with a known `--parent-run` and newly
 configured scheduled runs inherit their source project when first indexed. Schedules
 still apply to a dataset and target across the checkout.
@@ -230,6 +231,28 @@ project itself cannot be restored. A run put back in `runs/` opens in **Local wo
 cannot be deleted. Stop the project's run and empty its queue first. Empty the Trash to free the disk space.
 To keep a run, move it to another project first. It keeps its scores and model, but its dataset
 version is deleted with the project, so it can no longer be resumed, forked or checked against its rows.
+
+### All projects
+
+**All projects**, above the project picker, opens a page with a card for every project.
+A card shows the goal, how many datasets, runs and production models the project has,
+what it is waiting for and when its latest run finished. Select a card to open the
+project. The pencil on a card edits its name, goal and notes, and holds **Delete project**.
+**New project** adds one.
+
+**Sort runs** on that page lists every run by project and table. It appears once you
+have a second project. Tick runs, or the box beside a table to take all of its runs.
+Then pick a project under **Move to** and choose the **Move** button, which says how
+many runs it will move. **Filter runs** narrows the list by table, target, model or
+planner. Ticked runs stay ticked while the filter hides them, and the bar says how many
+are hidden. The list leaves out a run that is training or waiting until it has finished.
+
+**Archive**, the box on a card, takes a project out of the project picker, the command
+palette and the **Move run** list. Archiving deletes nothing. The project's runs,
+datasets, models and conversations stay on disk, and its schedules and model server keep
+running. The page lists archived projects at the bottom, where **Restore** brings one
+back. You cannot archive **Local workspace**, or a project while one of its runs is
+training or waiting.
 
 ### Tabs
 
@@ -262,7 +285,8 @@ quit the app. If a new file fails to load, the existing setup stays in place.
 ### Command palette
 
 Use **Cmd/Ctrl+K** to search commands, projects and runs across the checkout. Navigate
-with the arrow keys, select with Enter or dismiss with Escape.
+with the arrow keys, select with Enter or dismiss with Escape. The palette leaves out
+archived projects and their runs.
 
 ### Holdout reuse warning
 

@@ -443,6 +443,55 @@ app.whenReady().then(async () => {
   await until("chat.items.some(i=>i.text==='Setup question')");
   assert.equal(await exec("state.view"), 'studio');
   assert.ok(await exec("chat.items.some(i=>i.text==='Setup question')"));
+  // Every project on one page. Runs move between them several at a time, and an archived project steps aside.
+  await exec("$('all-projects').click()");
+  await until("state.view === 'projects' && main.querySelectorAll('.project-card').length === 2");
+  assert.equal(await exec("$('all-projects').getAttribute('aria-current') + $('project-count').textContent"), 'page2');
+  assert.match(await exec("main.querySelector('.project-card.current').innerText"), /Wine study\s+Current\s+Identify the cultivar[\s\S]*2 runs/);
+  assert.match(await exec("chatScope() + threadContext()"), /Project brief[\s\S]*Identify the cultivar[\s\S]*Project overview/);
+  await exec("main.querySelector('[data-tab=runs]').click()");
+  const mine = "main.querySelector('[data-project=\"' + project.id + '\"]')";
+  await exec(`${mine}.querySelector('[data-all]').click()`);
+  assert.equal(await exec("$('sort-count').textContent"), '2 runs selected');
+  await exec(`${mine}.querySelector('[name=run]').click()`);
+  assert.ok(await exec(`${mine}.querySelector('[data-all]').indeterminate && !main.querySelector('.sort-bar').hidden`));
+  // Typing a filter keeps the page and what is ticked. A new list of runs does too.
+  await exec("window.filter = $('sort-filter'); filter.focus(); filter.value = 'no such run'; filter.dispatchEvent(new Event('input',{bubbles:true}))");
+  assert.equal(await exec("main.querySelectorAll('.sort-row:not([hidden])').length"), 0);
+  assert.equal(await exec("$('sort-count').textContent"), '1 run selected, 1 hidden by the filter');
+  await exec("filter.value = 'wine'; filter.dispatchEvent(new Event('input',{bubbles:true})); renderRuns()");
+  assert.ok(await exec("filter.isConnected && document.activeElement === filter && sorting.picked.size === 1"));
+  const sent = await exec("[...sorting.picked]");
+  await exec("$('sort-to').value = 'local'; $('sort-to').dispatchEvent(new Event('change',{bubbles:true})); main.querySelector('[data-action=sort-move]').click()");
+  await until("/Moved 1 run to Local workspace/.test($('sort-note').textContent)");
+  assert.deepEqual(await exec("[projectRuns().length, projectRuns(home()).length, main.querySelector('.sort-bar').hidden]"), [1, 2, true]);
+  const moved = await exec("projectRuns(home()).map(r => r.dir)");
+  const index = () => JSON.parse(fs.readFileSync(path.join(root, 'runs/.workspace/projects.json'), 'utf8'));
+  assert.deepEqual(moved.map(dir => index().assignments[dir]), ['local', 'local']);
+  // Archiving the project on screen puts Local workspace in its place. Only this page still names the archived one.
+  await exec("main.querySelector('[data-tab=projects]').click(); main.querySelector('.project-card.current [data-action=archive-project]').click()");
+  await until("project.id === 'local' && main.querySelector('.archived-projects')");
+  assert.equal(await exec("document.activeElement.dataset.action"), 'restore-project');
+  assert.equal(await exec("!main.querySelector('.project-card [data-action=archive-project]')"), true);
+  assert.deepEqual(await exec("[state.view, $('project-picker').options.length, main.querySelectorAll('.project-card, .studio-sections').length]"), ['projects', 1, 1]);
+  assert.equal(await exec("openPalette(); $('command').value = 'wine study'; searchCommands(); $('palette').close(); matches.length"), 0);
+  assert.equal(index().projects.find(p => p.name === 'Wine study').archived, true);
+  await exec("main.querySelector('[data-action=restore-project]').click()");
+  await until("!main.querySelector('.archived-projects') && $('project-picker').options.length === 2");
+  // Delete in a card's editor removes that card's project, whichever project is on screen.
+  await exec("actions['create-project'](); $('project-form').elements.name.value = 'Scrap'; $('project-form').requestSubmit()");
+  await until("project.name === 'Scrap' && main.querySelectorAll('.project-card').length === 3");
+  await exec("window.scrap = project.id; switchProject(home(), 'projects')");
+  await until("project.id === 'local' && state.view === 'projects'");
+  await exec("main.querySelector(`.project-card [data-action=edit-project][data-id='${scrap}']`).click(); $('delete-project').click()");
+  await until("!$('editor').open && main.querySelectorAll('.project-card').length === 2");
+  assert.deepEqual(await exec("[project.id, state.view, projects.some(p => p.id === scrap)]"), ['local', 'projects', false]);
+  assert.ok(!index().projects.some(p => p.name === 'Scrap'));
+  await exec("main.querySelector('.project-card:not(.current) [data-action=open-project]').click()");
+  await until("project.name === 'Wine study' && state.view === 'project'");
+  // The run goes back, because the steps below count what this project holds.
+  await exec(`api.moveRun(${JSON.stringify(sent)}, project.id).then(refreshRuns)`);
+  await until("projectRuns().length === 2");
   assert.deepEqual(errors, []);
   // A second run waits its turn and can be taken out of the queue.
   const prepare = async () => {
@@ -458,6 +507,7 @@ app.whenReady().then(async () => {
   assert.match(await exec('threadContext()'), /to catch 0/);
   await exec("document.querySelector('[data-action=start]').click()");
   await until("state.live?.running");
+  assert.match(await exec("api.archiveProject(project.id, true).then(() => 'archived', errText)"), /training or waiting/);
   await prepare();
   assert.equal(await exec("state.form.positive"), '');
   assert.equal(await exec("document.querySelector('[data-action=start]').textContent"), 'Add to queue');

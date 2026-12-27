@@ -37,9 +37,8 @@ function workspace(root) {
       throw new Error('Check the project name, goal and notes.');
     }
     name = name.trim();
-    if (data.projects.some(p => p.id !== id && p.name.toLowerCase() === name.toLowerCase())) {
-      throw new Error('A project with that name already exists.');
-    }
+    const twin = data.projects.find(p => p.id !== id && p.name.toLowerCase() === name.toLowerCase());
+    if (twin) throw new Error(twin.archived ? 'An archived project has that name. Restore it or choose another name.' : 'A project with that name already exists.');
     const p = id ? project(id, data) : { id: randomUUID() };
     if (!id) data.projects.push(p);
     Object.assign(p, { name, goal: goal.trim(), notes: notes.trim() });
@@ -70,10 +69,19 @@ function workspace(root) {
     write(data);
     return p.featureSets;
   }
-  function assign(dir, id) {
+  // An archived project keeps everything it has. It is only left out of the lists you choose from.
+  function archive(id, archived) {
+    const data = read(), p = project(id, data);
+    if (id === 'local') throw new Error('Local workspace cannot be archived. It holds the runs without a project.');
+    if (archived) p.archived = true;
+    else delete p.archived;
+    write(data);
+  }
+  // One run or several. They move together or not at all.
+  function assign(dirs, id) {
     const data = read();
     project(id, data);
-    data.assignments = { ...data.assignments, [dir]: id };
+    for (const dir of [].concat(dirs)) data.assignments[dir] = id;
     write(data);
   }
   // A run's own name and star live here, so its files stay exactly as they were recorded.
@@ -158,7 +166,7 @@ function workspace(root) {
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, id + (key.startsWith('draft:') ? '.draft.json' : '.chat.json'));
   }
-  return { read, project, save, saveFeatures, removeFeatures, assign, label, group, createThread, removeThread, files, removeProject, chatFile };
+  return { read, project, save, archive, saveFeatures, removeFeatures, assign, label, group, createThread, removeThread, files, removeProject, chatFile };
 }
 
 module.exports = { workspace };

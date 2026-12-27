@@ -142,3 +142,23 @@ test('deleting a project lists only its own files and frees its runs', t => {
   assert.deepEqual(store.group([{ dir: 'mine' }, { dir: 'theirs' }]).map(r => [r.project, r.name]),
     [['local', 'Weekly'], [other.id, undefined]]);
 });
+
+test('an archived project keeps what it holds, and runs move together or not at all', t => {
+  const store = workspace(fixture(t));
+  const p = store.save(brief), q = store.save({ ...brief, name: 'Churn' });
+  store.createThread(q.id, 'Trial');
+  store.assign(['a', 'b'], p.id);
+  const owners = () => store.group([{ dir: 'a' }, { dir: 'b' }]).map(r => r.project);
+  assert.deepEqual(owners(), [p.id, p.id]);
+  store.archive(q.id, true);
+  assert.equal(store.project(q.id).archived, true);
+  assert.equal(store.project(q.id).threads.length, 1);
+  assert.throws(() => store.assign(['a', 'b'], 'unknown'));
+  assert.deepEqual(owners(), [p.id, p.id]);
+  assert.throws(() => store.save({ ...brief, name: 'churn' }), /archived/);
+  assert.throws(() => store.archive('local', true), /Local workspace/);
+  store.archive(q.id, false);
+  assert.equal('archived' in store.project(q.id), false);
+  store.assign('a', q.id);
+  assert.deepEqual(owners(), [q.id, p.id]);
+});

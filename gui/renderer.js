@@ -34,6 +34,8 @@ const ICONS = {
   bars: '<path d="M5 20V10m7 10V4m7 16V8"/>',
   trend: '<path d="M3 18 8 12l5 3 8-11M3 21h18"/>',
   spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/>',
+  search: '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
+  archive: '<path d="M3 4h18v5H3zM5 9v11h14V9M10 13h4"/>',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.table}</svg>`;
 
@@ -530,7 +532,7 @@ function runActions(run, interrupted, scheduledActive) {
         ${item('second-opinion', `Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it`)}
         ${item('report', 'Open report')}` : ''}
       ${item('reveal', 'Show files')}
-      ${idle && projects.length > 1 ? item('move-run', 'Move run') : ''}
+      ${idle && openProjects().length > 1 ? item('move-run', 'Move run') : ''}
       ${idle ? item('trash-run', 'Move to Trash') : ''}
       ${won && run.config?.data ? `<label>Schedule<select id="schedule" aria-label="Re-run on a schedule">
         ${studioOptions([['', 'Do not re-run'], ['daily', 'Re-run daily'], ['weekly', 'Re-run weekly']], schedules[projectKey(run)]?.every ?? '')}
@@ -922,16 +924,19 @@ function renderUpdate(update) {
     <span>${update.ready ? 'Installs when you quit' : 'A new version is out'}</span>${update.ready ? 'Restart now' : 'Download'} →</button>`;
 }
 
+// What a search for a run looks through.
+const runText = (r) => [r.name, tableName(r), r.target, r.planner, PLANNER_SHORT[String(r.planner).split(':')[0]], modelName(r.winner?.model), r.status]
+  .join(' ').toLowerCase();
+
 function renderRuns() {
   renderRunNotice();
+  if (state.view === 'projects') paintProjects();   // it lists the same runs, for every project
   const rows = projectRuns().filter((r) => r.dir !== state.live?.dir && !queuedRun(r.dir));
   const waits = state.queued.filter((r) => r.project === project.id);
   rows.unshift(...waits);
   if (projectLive()) rows.unshift(state.live);
   const query = $('run-search').value.trim().toLowerCase();
-  const matches = rows.filter(r => !query || [r.name, tableName(r), r.target, r.planner,
-    PLANNER_SHORT[String(r.planner).split(':')[0]], modelName(r.winner?.model), r.status]
-    .join(' ').toLowerCase().includes(query));
+  const matches = rows.filter(r => runText(r).includes(query));
   const groups = new Map();
   for (const r of matches) groups.set(projectKey(r), [...(groups.get(projectKey(r)) ?? []), r]);
   const onScreen = state.view === 'run' ? state.run : null;
@@ -1036,6 +1041,7 @@ function render() {
   else if (state.view === 'replay') main.innerHTML=renderReplay();
   else if (state.view === 'production') mountProduction();
   else if (state.view === 'code') codeTools.mount();
+  else if (state.view === 'projects') paintProjects();
   else main.innerHTML = state.view === 'lab' ? renderLab() : state.view === 'studio' ? renderStudio() : state.view === 'project' ? overview() : state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
   $('project-picker').disabled = !!state.form.busy;
   document.querySelector('[data-action="create-project"]').disabled = !!state.form.busy;
@@ -1634,7 +1640,7 @@ function renderItem(m) {
 }
 
 function chatScope() {
-  const scope = state.view === 'project' ? 'Project brief and recent runs'
+  const scope = ['project', 'projects'].includes(state.view) ? 'Project brief and recent runs'
     : state.view === 'run' ? tableName(state.run)
     : state.view === 'new' ? runTasks[state.form.task].title : projectTools[state.view].name;
   return scope;
@@ -1653,7 +1659,7 @@ function renderChat() {
         <button class="link" data-action="chat-unqueue" data-i="${i}">Remove</button></li>`);
     }
   });
-  const inProject = ['project', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
+  const inProject = ['project', 'projects', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
   $('assistant-title').textContent = currentResearch().name;
   const prompts = {
     studio: ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'],
@@ -1736,7 +1742,7 @@ function threadContext() {
   if (state.view === 'code') return projectBrief() + '\nCode workspace. Only discuss code explicitly shared by the user.';
   if (state.view === 'lab') return projectBrief() + '\n' + labContext();
   if (state.view === 'studio') return projectBrief() + '\n' + studioContext();
-  return projectBrief() + '\n\n' + (state.view === 'project' ? 'Project overview' : runContext());
+  return projectBrief() + '\n\n' + (['project', 'projects'].includes(state.view) ? 'Project overview' : runContext());
 }
 
 function runContext() {
