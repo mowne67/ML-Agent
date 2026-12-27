@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.26.0
 
 - Keep every batch check and scheduled scoring of a production model. **Monitor** charts
   the score and the largest shift over time, across versions, and says how the latest
