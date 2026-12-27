@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.28.0
 
 - Use any VS Code colour theme. The new palette button beside the app name searches Open VSX,
   the open extension registry, or opens a `.vsix` or theme file. The theme colours the whole app,
