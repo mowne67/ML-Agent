@@ -15,12 +15,21 @@ import {pipelineGraph} from './pipeline-graph.js';
 import {panels,plot} from './code-panels.js';
 
 const colors = HighlightStyle.define([
-  {tag:[tags.keyword,tags.bool,tags.null], color:'var(--signal)',fontWeight:'600'},
-  {tag:[tags.string,tags.regexp], color:'var(--success)'},
-  {tag:tags.number,color:'var(--amber)'},
-  {tag:tags.comment,color:'var(--dim)',fontStyle:'italic'},
+  {tag:[tags.keyword,tags.bool,tags.null], color:'var(--code-keyword,var(--signal))',fontWeight:'600'},
+  {tag:[tags.string,tags.regexp], color:'var(--code-string,var(--success))'},
+  {tag:tags.number,color:'var(--code-number,var(--amber))'},
+  {tag:tags.comment,color:'var(--code-comment,var(--dim))',fontStyle:'italic'},
   {tag:[tags.function(tags.variableName),tags.className],color:'var(--dev-fn)'}
 ]);
+// The terminal draws on a canvas, so it needs the palette's values rather than its variables.
+function terminalTheme() {
+  const style=getComputedStyle(document.documentElement);
+  const value=name=>style.getPropertyValue('--term-'+name).trim()||undefined;
+  const ansi=['black','red','green','yellow','blue','magenta','cyan','white'].flatMap(name=>[
+    [name,value(name)],['bright'+name[0].toUpperCase()+name.slice(1),value('bright-'+name)]]);
+  return {...Object.fromEntries(ansi.filter(([,color])=>color)),background:value('bg')||'#151925',foreground:value('fg')||'#e1e7f4',
+    ...value('bg')&&{cursor:value('cursor'),selectionBackground:value('selection')}};
+}
 const asText = value => Array.isArray(value) ? value.join('') : String(value ?? '');
 const outputText = cell => (cell.outputs || []).map(o=>asText(o.text ?? o.data?.['text/plain'] ?? o.traceback?.join('\n'))).join('');
 const uid = ()=>crypto.randomUUID();
@@ -339,7 +348,8 @@ estimator = ${estimator}(n_estimators=80, random_state=42)
     show('terminal');
     if(!terminal) {
       terminal=new Terminal({fontSize:13,fontFamily:'Menlo, monospace',cursorBlink:true,
-        theme:{background:'#151925',foreground:'#e1e7f4'},scrollback:3000});
+        theme:terminalTheme(),scrollback:3000});
+      document.addEventListener('themechange',()=>{terminal.options.theme=terminalTheme();});
       fit=new FitAddon();
       terminal.loadAddon(fit);
       terminal.open(termBox);

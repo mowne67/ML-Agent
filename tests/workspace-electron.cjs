@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, dialog, shell } = require('electron');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mlagent-workspace-'));
 app.setPath('userData', path.join(root, 'profile'));
 fs.symlinkSync(path.resolve('mlagent'), path.join(root, 'mlagent'), 'dir');
@@ -58,6 +58,7 @@ app.whenReady().then(async () => {
     await until(`innerWidth === ${size[0]} && innerHeight === ${size[1]}`);
     const steps = await exec('tourSteps.map((_, i) => i).slice(1)');
     for (const step of [...steps, ...steps.toReversed()]) {
+      assert.ok(await exec("(s => s.scrollWidth <= s.clientWidth)(document.querySelector('.side'))"), 'the sidebar fits its width');
       const { key, card, frame, over } = await exec(`(() => {
         showTourStep(${step});
         const card = $('tour').getBoundingClientRect(), back = getComputedStyle($('tour'), '::backdrop');
@@ -77,6 +78,30 @@ app.whenReady().then(async () => {
   await until("$('tour').open");
   await exec("$('tour-skip').click()");
   assert.equal(await exec("$('tour').open"), false);
+  // A VS Code theme recolours the app, belongs to its own mode, survives a reload and can be removed.
+  const themeFile = path.join(root, 'plum.json'), pickFile = dialog.showOpenDialog;
+  fs.writeFileSync(themeFile, `{ // as VS Code writes them
+    "name": "Plum", "type": "dark", "colors": { "editor.background": "#2b1030", "editor.foreground": "#f0e0f4", "button.background": "#e08a2e", }, }`);
+  dialog.showOpenDialog = async () => ({ filePaths: [themeFile] });
+  const look = () => exec("(s => [s.backgroundColor, document.documentElement.dataset.theme])(getComputedStyle(document.body))");
+  const plain = await look();
+  await exec("openPalette(); $('command').value = 'any vs code theme'; searchCommands(); $('results').querySelector('button').click()");
+  assert.equal(await exec("$('themes').open"), true);
+  await exec("document.querySelector('[data-action=theme-file]').click()");
+  await until("$('theme-status').textContent === 'Now using Plum.'");
+  dialog.showOpenDialog = pickFile;
+  assert.deepEqual(await look(), ['rgb(43, 16, 48)', 'dark']);
+  assert.equal(await exec("$('theme-list').querySelector(':checked').value"), 'From a file/Plum');
+  await exec("$('themes').querySelector('[data-action=cancel]').click(); $('theme-toggle').click()");
+  assert.deepEqual(await look(), ['rgb(255, 255, 255)', 'light']);
+  await exec("$('theme-toggle').click()");
+  const reloaded = loaded();
+  win.webContents.reload();
+  await reloaded;
+  await until("document.querySelector('.overview')");
+  assert.deepEqual(await look(), ['rgb(43, 16, 48)', 'dark']);
+  await exec("actions.themes(); document.querySelector('[data-action=theme-remove]').click(); $('themes').close()");
+  assert.deepEqual(await look(), plain);
   await exec(`
     document.querySelector('[data-action=create-project]').click();
     $('project-form').elements.name.value = 'Wine study';

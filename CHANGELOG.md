@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Use any VS Code colour theme. The new palette button beside the app name searches Open VSX,
+  the open extension registry, or opens a `.vsix` or theme file. The theme colours the whole app,
+  the code editor and the terminal. Dark and light mode each remember their own theme.
+
 ## 0.27.0
 
 - See every project on one page. **All projects**, above the project picker, shows what
