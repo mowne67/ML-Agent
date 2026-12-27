@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.28.1
 
 - Fit narrow windows. In half a screen on a tiling Linux desktop, the right side of the app was
   cut off, with **Register model** and **Assistant** out of reach.
