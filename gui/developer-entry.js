@@ -347,7 +347,7 @@ estimator = ${estimator}(n_estimators=80, random_state=42)
   async function shell() {
     show('terminal');
     if(!terminal) {
-      terminal=new Terminal({fontSize:13,fontFamily:'Menlo, monospace',cursorBlink:true,
+      terminal=new Terminal({fontSize:13,fontFamily:getComputedStyle(document.documentElement).getPropertyValue('--mono'),cursorBlink:true,
         theme:terminalTheme(),scrollback:3000});
       document.addEventListener('themechange',()=>{terminal.options.theme=terminalTheme();});
       fit=new FitAddon();

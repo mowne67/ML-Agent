@@ -73,7 +73,7 @@ const PAGE = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype htm
 // Returns { root, window }: the window stays open until the app's own window replaces it.
 async function prepare({ BrowserWindow, dialog, bundled, home, version }) {
   if (ready(home, version)) return { root: home };
-  const window = new BrowserWindow({ width: 520, height: 230, useContentSize: true, resizable: false, minimizable: false, title: 'MLAgent',
+  const window = new BrowserWindow({ width: 520, height: 230, useContentSize: true, resizable: false, minimizable: false, autoHideMenuBar: true, title: 'MLAgent',
     webPreferences: { sandbox: true, contextIsolation: true } });
   window.loadURL(PAGE);
   let job, closed = false;

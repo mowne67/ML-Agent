@@ -3,6 +3,7 @@
 // turned into values for the variables in style.css.
 (() => {
   const root = document.documentElement;
+  root.dataset.os = navigator.platform.split(' ')[0].toLowerCase();
   const el = (id) => document.getElementById(id);
   const save = (key, value) => { try { localStorage.setItem(key, value); return true; } catch { return false; } };   // storage is optional
   let mode = 'dark', themes = { installed: [], dark: null, light: null };

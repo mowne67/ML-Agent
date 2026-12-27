@@ -58,7 +58,7 @@ function pipelineScript(record, root) {
   ].join('\n');
 }
 
-function developer({root,runs,projects,python,send,dialog,shell}) {
+function developer({root,runs,projects,python,send,dialog,shell,uv='uv'}) {
   const jobs = new Map();
   function stop(key) {
     const job = jobs.get(key);
@@ -94,7 +94,7 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
       updating.add(id);
       try {
         if(o.op==='create' && !env.exists) {
-          await run('uv',['sync','--locked','--no-dev','--no-install-project','--python',python],
+          await run(uv,['sync','--locked','--no-dev','--no-install-project','--python',python],
                     {UV_PROJECT_ENVIRONMENT:env.dir});
           fs.writeFileSync(env.ready,'1');
           fs.writeFileSync(env.marker,'1');
@@ -103,13 +103,13 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
         else if(['install','uninstall'].includes(o.op) && env.selected===env.exe) {
           if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}(==[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,80})?$/.test(o.spec))
             throw Error('Enter one package name or name==version.');
-          await run('uv',['pip',o.op,'--python',env.exe,o.spec]);
+          await run(uv,['pip',o.op,'--python',env.exe,o.spec]);
         } else throw Error('Choose a project environment first.');
       } finally { updating.delete(id); }
     }
     const info=envPaths(id);
     return {exists:info.exists,project:info.selected===info.exe,python:info.selected,
-      packages:JSON.parse(await run('uv',['pip','list','--format','json','--python',info.selected]))};
+      packages:JSON.parse(await run(uv,['pip','list','--format','json','--python',info.selected]))};
   }
   function launch(id,kind,cwd,name,token) {
     if(updating.has(id)) throw Error('Environment is busy.');

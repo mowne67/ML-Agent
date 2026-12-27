@@ -1,4 +1,8 @@
 """Excel input, metrics on text labels, probabilities from the command line and cut-offs."""
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -51,3 +55,9 @@ def test_cutoffs_count_rows_the_way_the_threshold_does():
     for t, tp, fp, fn, tn in table:
         chosen = p >= t
         assert [tp, fp, fn, tn] == [(chosen & yes).sum(), (chosen & ~yes).sum(), (~chosen & yes).sum(), (~chosen & ~yes).sum()]
+
+
+def test_onnx_runtime_reports_nothing_to_microsoft(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "ORT_DISABLE_TELEMETRY"} | {"HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path)}
+    subprocess.run([sys.executable, "-c", "import mlagent, onnxruntime"], env=env, check=True)
+    assert not list(tmp_path.rglob("deviceid"))
