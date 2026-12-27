@@ -686,6 +686,8 @@ function showTourStep(i) {
   const [key, title, text] = tourSteps[tourStep = i], last = i === tourSteps.length - 1;
   document.documentElement.dataset.tour = key;
   document.body.classList.toggle('navigation-open', !['welcome', 'assistant', 'start'].includes(key));   // a narrow window hides the rail
+  // In a short window, what this step points at can be below the fold.
+  [...document.querySelectorAll('.side *, .task-choices')].find(el => getComputedStyle(el).anchorName.includes('--tour-from'))?.scrollIntoView();
   $('tour-title').textContent = title;
   $('tour-text').textContent = text;
   $('tour-count').textContent = i ? `${i} of ${tourSteps.length - 1}` : '';

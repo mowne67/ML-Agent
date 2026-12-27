@@ -53,24 +53,27 @@ app.whenReady().then(async () => {
   await until("document.querySelector('.overview')");
   // Someone new gets the tour. Every step frames something on screen and keeps its card beside it.
   await until("$('tour').open");
-  for (const wanted of [[1440, 900], [1000, 560]]) {
+  for (const wanted of [[1440, 900], [699, 400], [480, 800], [1000, 560]]) {   // the middle two: tiled beside another window
     win.setSize(...wanted);
     const size = win.getContentSize();   // a small display gives less than it was asked for
+    assert.ok(size[0] <= wanted[0], 'the window can be this narrow');
     await until(`innerWidth === ${size[0]} && innerHeight === ${size[1]}`);
     const steps = await exec('tourSteps.map((_, i) => i).slice(1)');
     for (const step of [...steps, ...steps.toReversed()]) {
       assert.ok(await exec("(s => s.scrollWidth <= s.clientWidth)(document.querySelector('.side'))"), 'the sidebar fits its width');
-      const { key, card, frame, over } = await exec(`(() => {
-        showTourStep(${step});
+      await exec(`showTourStep(${step})`);
+      const read = () => exec(`(() => {
         const card = $('tour').getBoundingClientRect(), back = getComputedStyle($('tour'), '::backdrop');
         const [top, right, bottom, left] = ['top', 'right', 'bottom', 'left'].map(side => parseFloat(back[side]));
         const frame = { top, left, right: innerWidth - right, bottom: innerHeight - bottom };
         return { key: tourSteps[${step}][0], card: card.toJSON(), frame,
           over: card.left < frame.right && card.right > frame.left && card.top < frame.bottom && card.bottom > frame.top };
       })()`);
-      const seen = JSON.stringify({ size, key, card, frame });
-      assert.ok(frame.right - frame.left > 40 && frame.bottom - frame.top > 25 && frame.top >= 0 && frame.bottom <= size[1], 'frames its part: ' + seen);
-      assert.ok(!over && card.width > 330 && card.top >= 0 && card.left >= 0 && card.right <= size[0] && card.bottom <= size[1], 'card is in view beside it: ' + seen);
+      const fits = ({ card, frame, over }) => frame.right - frame.left > 40 && frame.bottom - frame.top > 25 && frame.top >= 0 && frame.bottom <= size[1]
+        && !over && card.width > 330 && card.top >= 0 && card.left >= 0 && card.right <= size[0] && card.bottom <= size[1];
+      let at = await read();   // the browser may place the card again on the next frame
+      for (let i = 0; i < 20 && !fits(at); i++) { await new Promise(resolve => setTimeout(resolve, 50)); at = await read(); }
+      assert.ok(fits(at), 'frames its part, with the card in view beside it: ' + JSON.stringify({ size, ...at }));
     }
   }
   await exec("showTourStep(tourSteps.length - 1); $('tour-next').click()");
@@ -79,6 +82,7 @@ app.whenReady().then(async () => {
   await until("$('tour').open");
   await exec("$('tour-skip').click()");
   assert.equal(await exec("$('tour').open"), false);
+  if (process.platform === 'linux') assert.equal(await exec("getComputedStyle(document.documentElement).getPropertyValue('--mono')"), 'monospace');
   // A VS Code theme recolours the app, belongs to its own mode, survives a reload and can be removed.
   const themeFile = path.join(root, 'plum.json'), pickFile = dialog.showOpenDialog;
   fs.writeFileSync(themeFile, `{ // as VS Code writes them
