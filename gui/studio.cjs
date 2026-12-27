@@ -4,8 +4,8 @@ const readline = require('node:readline');
 
 function studioWorker(root, python, moduleName = 'mlagent.studio', title = 'Data Studio') {
   let active;
-  function close() {
-    if (!active) return;
+  function close(folder) {
+    if (!active || folder && active.folder !== folder) return;
     const worker = active;
     active = null;
     worker.proc.kill('SIGKILL');

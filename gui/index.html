@@ -49,6 +49,7 @@
       <h3 class="side-title">Threads</h3>
       <button data-action="thread-create" title="New thread" aria-label="New thread">+</button>
       <button data-action="thread-branch" title="Branch this thread" aria-label="Branch this thread"></button>
+      <button data-action="thread-delete" title="Delete this thread" aria-label="Delete this thread" hidden></button>
       <nav id="thread-list" aria-label="Research threads"></nav>
     </div><button class="btn icon quiet" data-action="thread-history" aria-label="Earlier chats" title="Earlier chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg></button><button class="btn icon quiet" data-action="chat-toggle" aria-label="Hide chat" title="Hide assistant">&#x2715;</button></div>
     <header class="chat-head">
@@ -106,7 +107,7 @@
       <label>Notes and constraints<textarea name="notes" rows="4" maxlength="3000" placeholder="Available features, validation rules, decisions…"></textarea></label>
       <p class="dim">The assistant receives this brief and recent project results with every message. Leave out secrets.</p>
       <p class="error" role="alert"></p>
-      <div class="actions"><button class="btn" type="button" data-action="cancel">Cancel</button><button class="btn primary" id="save-project">Create project</button></div>
+      <div class="actions"><button class="btn" type="button" id="delete-project" data-action="delete-project">Delete project</button><button class="btn" type="button" data-action="cancel">Cancel</button><button class="btn primary" id="save-project">Create project</button></div>
     </form>
   </dialog>
   <dialog id="move" aria-labelledby="move-title"><form id="move-form">

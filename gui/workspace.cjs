@@ -54,10 +54,21 @@ function workspace(root) {
         !Array.isArray(recipe.steps) || recipe.steps.length > 32 || JSON.stringify(recipe).length > 24000)
       throw new Error('Invalid feature set');
     if (parent && !sets.some(s => s.id === parent)) throw new Error('Unknown parent set');
-    const entry = { id: randomUUID(), recipe, parent, version: sets.length + 1 };
+    const entry = { id: randomUUID(), recipe, parent, version: Math.max(0, ...sets.map(s => s.version)) + 1 };
     sets.push(entry);
     write(data);
     return entry;
+  }
+  // Runs copy the recipe they train with, so nothing else reads the entry.
+  function removeFeatures(id, set) {
+    const data = read();
+    const p = project(id, data);
+    const gone = p.featureSets?.find(s => s.id === set);
+    if (!gone) throw Error('Unknown feature set.');
+    p.featureSets = p.featureSets.filter(s => s !== gone);
+    for (const s of p.featureSets) if (s.parent === set) s.parent = gone.parent;   // what branched from it keeps its history
+    write(data);
+    return p.featureSets;
   }
   function assign(dir, id) {
     const data = read();
@@ -109,6 +120,32 @@ function workspace(root) {
     write(data);
     return item;
   }
+  function removeThread(id, thread) {
+    const data = read();
+    const p = project(id, data);
+    const gone = p.threads?.find(t => t.id === thread);
+    if (!gone) throw Error('Unknown thread.');
+    p.threads = p.threads.filter(t => t !== gone);
+    for (const t of p.threads) if (t.parent === thread) t.parent = gone.parent;   // its branches stay in the list
+    write(data);
+    return p.threads;
+  }
+  // What a project keeps besides its runs: <store>/<id> folders and <id>.* files.
+  function files(id) {
+    project(id);
+    return fs.readdirSync(folder)
+      .map(name => name.startsWith(id + '.') ? path.join(folder, name) : path.join(folder, name, id))
+      .filter(file => fs.existsSync(file));
+  }
+  function removeProject(id) {
+    const data = read();
+    project(id, data);
+    if (id === 'local') throw Error('Local workspace cannot be deleted.');
+    data.projects = data.projects.filter(p => p.id !== id);
+    // A run put back from the Trash then opens in Local workspace, under its own name.
+    data.assignments = Object.fromEntries(Object.entries(data.assignments).filter(([, owner]) => owner !== id));
+    write(data);
+  }
   function chatFile(key) {
     if (key.startsWith('research:')) {
       const [, owner, thread] = /^research:([^:]+):([a-f0-9-]{36})$/.exec(key) || [];
@@ -121,7 +158,7 @@ function workspace(root) {
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, id + (key.startsWith('draft:') ? '.draft.json' : '.chat.json'));
   }
-  return { read, project, save, saveFeatures, assign, label, group, createThread, chatFile };
+  return { read, project, save, saveFeatures, removeFeatures, assign, label, group, createThread, removeThread, files, removeProject, chatFile };
 }
 
 module.exports = { workspace };

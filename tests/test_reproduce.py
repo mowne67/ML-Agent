@@ -54,6 +54,8 @@ def test_no_data_export_and_stale_source(source, tmp_path):
     with zipfile.ZipFile(archive) as z:
         assert set(z.namelist()) == {"replay.json", "requirements.txt", "README.md"}
         assert b"private-name" not in z.read("replay.json")
+        # A version that does not know an option refuses a file that names it.
+        assert not {"features", "task", "positive", "component"} & set(json.loads(z.read("replay.json")))
     assert reproduce(archive)["data"] == "missing"
     table = source.parent / "private-name.parquet"
     assert reproduce(archive, data=table)["ready"]

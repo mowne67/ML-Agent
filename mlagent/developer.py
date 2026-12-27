@@ -106,7 +106,7 @@ def evaluate_component(record, source, version, dest):
         stage = Path(temp) / "result"
         stage.mkdir()
         result = tools.evaluate(pipe, X, y, record["profile"]["task"],
-                                cfg["metric"] if metric is None else metric,
+                                tools.scorer(cfg["metric"], tools.caught(record["profile"])) if metric is None else metric,
                                 splits=splits, predictions=stage / "predictions.parquet")
         if not math.isfinite(result["score"]):
             raise ValueError("The custom experiment produced a nonfinite validation score.")

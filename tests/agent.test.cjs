@@ -41,6 +41,11 @@ test('each thread holds its own proposal, and an assistant\'s arrive through the
   await lab.request(id,{action:'reject',id:'second'});
   assert.deepEqual(Object.keys(lab.read(id).pending),['main']);
   assert.equal(lab.read(id).pending.main.id,'review');
+  // Deleting a thread drops its own proposal and no other.
+  lab.forget(id,thread);
+  assert.deepEqual(Object.keys(lab.read(id).pending),['main']);
+  lab.forget(id,'main');
+  assert.deepEqual(lab.read(id).pending,{});
 });
 
 test('approval uses the stored proposal once, with the selected plans in order',async t=>{

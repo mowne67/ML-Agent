@@ -9,7 +9,8 @@ const prodPct = number => (100*number).toFixed(1)+'%';
 function productionContext() {
   const data=prodState().data, v=prodSelected(data);
   return v ? JSON.stringify({model:prodLabel(v),stage:v.stage,metric:v.winner.metric,cv:v.winner.score,
-    traffic:data.traffic.rows,monitoring:data.traffic.advice}) : 'No version selected.';
+    traffic:data.traffic.rows,monitoring:data.traffic.advice,
+    checks:data.history.slice(-10).map(h=>({at:h.at,version:h.version,rows:h.rows,score:h.score,shift:h.shift}))}) : 'No version selected.';
 }
 
 const prodKinds={cv:'Validation score limit',slice:'Score in every group of a column',regression:'No drop against production',
@@ -62,7 +63,7 @@ function prodCard(d,v) {
   return `<div class="prod-line"><h2>${esc(modelName(v.winner.model))}</h2><span class="prod-stage ${v.stage}">${esc(v.stage)}</span><span class="dim">${esc(v.task)}</span></div>
     <div class="prod-metrics">${info.map(([k,n])=>`<div>${k}<strong>${esc(n)}</strong></div>`).join('')}</div>
     <p>From ${esc(basename(v.source))} · ${esc(when(v.created))} ${run?`<button class="link" data-action="open-run" data-dir="${esc(v.run)}">Inspect run ↗</button>`:''}</p>
-    ${v.decision?`<p>Operating point: threshold <b>${fmt(v.decision.threshold)}</b>${v.decision.calibrate?' on isotonic-calibrated probabilities':''}. Validation scores describe the model before this choice.</p>`:''}
+    ${v.decision?`<p>Operating point: threshold <b>${fmt(v.decision.threshold)}</b>${v.decision.outcome?` for “${esc(v.decision.outcome)}”`:''}${v.decision.calibrate?' on isotonic-calibrated probabilities':''}. Validation scores describe the model before this choice.</p>`:''}
     <h2>Promotion checks</h2>
     ${!d.data.rules.length?'<p class="dim">No checks yet. Add rules every model of this project must pass before promotion.</p>'
       :v.checks?prodResults(v.checks):'<p class="dim">Not judged against the current checks and production version.</p>'}
@@ -113,13 +114,38 @@ function prodChanges(report) {
       <p class="dim">Shift measures total variation across training bins, including missing values. Review shifts of 20% or more and increases in missingness of 10 percentage points or more.</p>`:''}`;
 }
 
+// Is it getting worse? Every batch check and scheduled scoring of this model name, across its versions.
+function prodHistory(d) {
+  const all=d.data.history, files=[...new Set(all.map(h=>h.file))], file=files.includes(d.file)?d.file:'';
+  const list=file?all.filter(h=>h.file===file):all, scored=list.filter(h=>h.score), shifted=list.filter(h=>h.shift!=null);
+  const chart=(title,name,points,value)=>points.length<2?'':chartHtml(JSON.stringify({type:'line',title,
+    x:points.slice(-60).map(h=>new Date(h.at).toLocaleDateString(undefined,{month:'short',day:'numeric'})),
+    series:[{name,values:points.slice(-60).map(value)}]}));
+  let words='';
+  const last=scored.at(-1), before=scored.slice(0,-1).filter(h=>h.version===last.version);
+  if(before.length) {
+    const {metric,value}=last.score;
+    const usual=before.reduce((sum,h)=>sum+h.score.value,0)/before.length, worse=metric==='MAE'?value>usual:value<usual;
+    words=`<p>${esc(metric)} of v${last.version} in its latest check: <b>${fmt(value)}</b>, ${fmt(value)===fmt(usual)?'the same as':worse?'worse than':'better than'} the ${fmt(usual)} average of its ${plural(before.length,'earlier check')}.</p>`;
+  }
+  return `<h2>Checks over time</h2>
+    ${all.length<2?'<p class="dim">Each batch check and each scheduled scoring is kept. Trends appear from the second one.</p>':''}
+    ${files.length>1?`<label>Table<select name="file">${studioOptions([['','All tables'],...files.map(f=>[f,f])],file)}</select></label>`:''}
+    ${words}<div class="prod-trends">${chart(scored[0]?.score.metric,scored[0]?.score.metric,scored,h=>h.score.value)}${chart('Largest shift from training, %','Shift',shifted,h=>100*h.shift)}</div>
+    ${list.length?`<details><summary>All checks · ${list.length}</summary><div class="prod-history"><table>
+      <tr><th>When</th><th>Table</th><th>Version</th><th>Rows</th><th>Score</th><th>Largest shift</th><th>Shifted columns</th></tr>
+      ${[...list].reverse().map(h=>`<tr><td>${esc(when(h.at))}</td><td>${esc(h.file)}${h.scheduled?' · scheduled':''}</td><td>v${h.version}</td><td>${h.rows.toLocaleString()}</td>
+        <td>${h.score?esc(h.score.metric)+' '+fmt(h.score.value):'No labels'}</td><td>${h.shift==null?'—':prodPct(h.shift)}</td>
+        <td class="${h.moved.length?'prod-warning':''}">${esc(h.moved.slice(0,3).join(', '))}${h.moved.length>3?` and ${h.moved.length-3} more`:''}</td></tr>`).join('')}</table></div></details>`:''}`;
+}
+
 // Entries of the scheduler that score a table, as opposed to re-running a search.
 function prodSchedules(v,versions) {
   const mine=scoring.filter(s=>s.project===project.id && s.model===v.name), live=versions.some(r=>r.name===v.name && r.stage==='production');
   return `<section class="scoring"><h2>Scheduled scoring</h2>
     <p>Read one table on a schedule, replace one CSV with fresh predictions, and compare the rows with the training data. It uses whichever version of ${esc(v.name)} is in production at the time, and tells you when the data has shifted.</p>
     ${mine.map(s=>`<article class="${s.last?.alert || s.last?.failed?'prod-warning':''}"><b>${esc(basename(s.data))} → ${esc(basename(s.output))}</b> · ${esc(s.every)} · next ${esc(when(s.next*1000))}
-      <p>${esc(s.last?.text || 'Starts within a minute.')}</p>${prodButton('unschedule','Stop').replace('<button','<button data-key="'+esc(s.key)+'"')}</article>`).join('')}
+      <p>${esc(s.last?.text || 'Starts within a minute.')}</p>${pastOutcomes(s)}${prodButton('unschedule','Stop').replace('<button','<button data-key="'+esc(s.key)+'"')}</article>`).join('')}
     ${live?`<div class="prod-line">${prodButton('schedule-daily','Score a table daily…')}${prodButton('schedule-weekly','Score a table weekly…')}</div>
       <p class="dim">Runs while MLAgent’s background scheduler is running. It starts with the app and stays on after you quit.</p>`
       :`<p class="dim">Promote a version of ${esc(v.name)} to production first.</p>`}</section>`;
@@ -136,6 +162,7 @@ function prodMonitor(d,v) {
     ${b.rows?`<article><b>${esc(b.file)} · ${plural(b.rows,'row')}</b> · ${esc(when(b.at))}<p>v${v.version} · ${score(b.score)}</p>
     ${b.challenger?`<p>v${b.challenger.version} · ${score(b.challenger.score)} · ${v.task==='classification'?prodPct(b.challenger.disagreement)+' disagreement':fmt(b.challenger.disagreement)+' mean absolute difference'}</p>`:''}
     ${b.warnings.length?`<p class="prod-warning">${esc(b.warnings.join(' · '))}</p>`:''}${prodChanges(b)}</article>`:''}
+    ${prodHistory(d)}
     ${prodSchedules(v,versions)}
     <h2>Local traffic</h2><p class="dim">Cumulative requests, including playground tests. Refresh to update. Individual rows are never logged.</p>
     <div class="prod-metrics"><div>Requests<strong>${t.requests||0}</strong></div><div>Rows<strong>${t.rows}</strong></div><div>Rejected<strong>${t.errors||0}</strong></div><div>Mean latency<strong>${t.requests>t.errors?Math.round(t.elapsed/(t.requests-t.errors))+' ms':'—'}</strong></div></div>
@@ -201,14 +228,14 @@ function bindProduction() {
   };
   main.addEventListener('input',e=>{
     if(!e.target.closest('.production')) return;
-    if(['note','name','body','dir','challenger'].includes(e.target.name)) prodState()[e.target.name]=e.target.value;
+    if(['note','name','body','dir','challenger','file'].includes(e.target.name)) prodState()[e.target.name]=e.target.value;
     const row=e.target.closest('.prod-rule');
     if(row) prodState().rules[row.dataset.i][e.target.name.slice(5)]=e.target.value;
   });
   main.addEventListener('change',e=>{
     if(!e.target.closest('.production')) return;
     if(e.target.name==='version') prodRequest('list',{id:e.target.value});
-    if(e.target.name==='rule-kind') mountProduction();
+    if(['rule-kind','file'].includes(e.target.name)) mountProduction();
     if(e.target.name==='dir' && !prodState().name) {
       $('prod-form').elements.name.value=projectRuns().find(r=>r.dir===e.target.value).target;
     }

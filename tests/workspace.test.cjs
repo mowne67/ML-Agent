@@ -91,6 +91,13 @@ test('feature versions branch without changing saved inputs or crossing projects
   assert.equal(sets[1].parent, first.id);
   assert.equal(sets[1].version, 2);
   assert.throws(() => store.saveFeatures('local', recipe, first.id), /Unknown parent/);
+  // A new set never takes the number of one that is still there.
+  assert.deepEqual(store.removeFeatures(p.id, first.id).map(s => s.version), [2]);
+  assert.equal(store.saveFeatures(p.id, recipe, null).version, 3);
+  // What branched from a deleted set moves up to its parent.
+  const leaf = store.saveFeatures(p.id, recipe, sets[1].id);
+  assert.equal(store.removeFeatures(p.id, sets[1].id).find(s => s.id === leaf.id).parent, null);
+  assert.throws(() => store.removeFeatures(p.id, sets[1].id), /Unknown feature set/);
 });
 
 test('research threads have project-bound paths and validated branch parents', t => {
@@ -105,4 +112,33 @@ test('research threads have project-bound paths and validated branch parents', t
   assert.throws(()=>store.createThread('local','Wrong project',branch.id));
   assert.throws(()=>store.chatFile('research:local:'+first.id));
   assert.throws(()=>store.chatFile(key+'/../file'));
+  // Branches of a deleted thread move up to its parent, or the list would lose them.
+  const leaf = store.createThread(p.id,'Trial C',branch.id);
+  assert.deepEqual(store.removeThread(p.id,branch.id).map(t=>[t.id,t.parent]),[[first.id,'main'],[leaf.id,first.id]]);
+  assert.throws(()=>store.removeThread(p.id,branch.id),/Unknown thread/);
+  assert.throws(()=>store.removeThread(p.id,'main'),/Unknown thread/);
+});
+
+test('deleting a project lists only its own files and frees its runs', t => {
+  const root = fixture(t);
+  const store = workspace(root);
+  const p = store.save(brief), other = store.save({ ...brief, name: 'Other' });
+  const thread = store.createThread(p.id, 'Trial');
+  const space = path.join(root, '.workspace');
+  for (const id of [p.id, other.id, 'local']) {
+    for (const kind of ['datasets', 'code']) fs.mkdirSync(path.join(space, kind, id), { recursive: true });
+    fs.writeFileSync(path.join(space, id + '.agent.json'), '{}');
+  }
+  fs.writeFileSync(store.chatFile(`research:${p.id}:${thread.id}`), '{}');
+  assert.deepEqual(store.files(p.id).map(f => path.relative(space, f)).sort(),
+    [`${p.id}.${thread.id}.chat.json`, `${p.id}.agent.json`, `code/${p.id}`, `datasets/${p.id}`].sort());
+  store.assign('mine', p.id);
+  store.label('mine', { name: 'Weekly', star: false });
+  store.assign('theirs', other.id);
+  assert.throws(() => store.removeProject('local'), /cannot be deleted/);
+  store.removeProject(p.id);
+  assert.throws(() => store.project(p.id), /Unknown project/);
+  assert.throws(() => store.files(p.id), /Unknown project/);
+  assert.deepEqual(store.group([{ dir: 'mine' }, { dir: 'theirs' }]).map(r => [r.project, r.name]),
+    [['local', 'Weekly'], [other.id, undefined]]);
 });

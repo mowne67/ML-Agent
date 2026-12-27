@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from mlagent import cli, scheduler
 from mlagent.controller import RunConfig
 
@@ -36,14 +38,31 @@ def test_scheduler_catches_up_once_and_records_real_run(tmp_path):
     result = scheduler.entries(tmp_path)[0]
     assert result['next'] > now
     assert result['last']['running'] is False
+    assert result['history'] == [result['last']]
     run = json.loads((tmp_path / result['last']['dir'] / 'run.json').read_text())
     assert run['status'] == 'completed'
     assert run['config']['parent_run'] == 'original'
     assert run['config']['seed'] == 17
     assert run['config']['metric'] == 'accuracy'
     assert scheduler.tick(tmp_path, now=now) is False
+    assert cli.main(['schedule', 'cancel', f'--root={tmp_path}', '--keys', 'missing', entry['key']]) == 0
+    assert scheduler.entries(tmp_path) == []
+    scheduler.update(tmp_path, source, 'daily')
     scheduler.update(tmp_path, source, 'off')
     assert scheduler.entries(tmp_path) == []
+
+
+def test_deleting_something_drops_only_the_schedules_that_need_it(tmp_path):
+    folder = tmp_path / '.schedules'
+    folder.mkdir()
+    for key, last in {'gone': None, 'busy': {'running': True}, 'other': {'running': False}}.items():
+        (folder / f'{key}.json').write_text(json.dumps({'key': key, 'last': last}))
+    left = lambda: [s['key'] for s in scheduler.entries(tmp_path)]
+    with pytest.raises(ValueError, match='Try again'):   # its run would outlive what it needs
+        scheduler.cancel(tmp_path, ['gone', 'busy'])
+    assert left() == ['busy', 'gone', 'other']
+    scheduler.cancel(tmp_path, ['gone'])
+    assert left() == ['busy', 'other']
 
 
 def test_rescheduling_during_training_keeps_new_settings(tmp_path, monkeypatch):

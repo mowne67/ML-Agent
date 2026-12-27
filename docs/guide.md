@@ -82,8 +82,27 @@ On a table of 50,000 rows or more, each candidate is scored on 10,000 rows first
 (`--screen-rows`, `0` disables). A candidate that trails the leader on every fold and
 by more than twice the fold spread is not trained on the full table.
 
-Data can be a CSV, Parquet or Excel (`.xlsx`, first sheet) file. `--metric` takes any
+Data can be a CSV, Parquet or Excel (`.xlsx`, first sheet) file. A CSV can separate its
+fields with commas, semicolons, tabs or `|`. Without commas between the fields, `1.234,50` is
+read as a number. Text can be UTF-8, UTF-16 or Western European Windows text (cp1252). Convert
+files in other encodings to UTF-8 first, or their letters come out wrong. `--metric` takes any
 sklearn scorer name, such as `average_precision` or `neg_log_loss`.
+
+Rows without a target value are left out, and the run says how many. With three classes or
+more, a class with one row stays in training and out of the holdout. With two classes, one row
+of a class is too few to train on, and ROC AUC, the default metric, needs one in every fold.
+
+A target of text, or of whole numbers with at most 20 different values, is predicted as
+categories. Any other number is predicted as a number. `--task regression` or
+`--task classification` overrides this, for example for a rating from 1 to 10.
+
+With two classes, a run catches the second one in sort order: `legit` when the classes are
+`fraud` and `legit`. `--positive fraud` chooses the other. `average_precision`, `f1`,
+`precision`, `recall` and `jaccard` then score that class, and the cut-off in **Diagnose** and
+the chance in **Try it** are about it. The other metrics treat both classes alike. Without
+`--positive`, `f1`, `precision`, `recall` and `jaccard` score the class named `1`, as
+scikit-learn does. A run started with `--recipe` keeps the choice of its parent, and
+`--positive=` takes it back.
 
 Each run writes a predictor, schema, leaderboard, run record and report to
 `runs/<timestamp>/` by default. `report.html` is one file with charts and no outside
@@ -153,8 +172,13 @@ the command palette with **Cmd/Ctrl+K** and choose **Take the tour**.
    **On new rows like these** shuffles rows at random. **On new groups** keeps all rows of
    one customer, for example, together. **On future data** trains on earlier rows and tests
    on the most recent ones. **Rows for final check** is the share held out until the end,
-   20% unless you change it.
-3. Select **Check the data**. Decide on each suspected leak, then set the metric, planner,
+   20% unless you change it. **Predict it as** is worth setting for ratings and counts: with
+   at most 20 different whole numbers they are taken as **Categories** unless you choose
+   **A number**.
+3. Select **Check the data**. It says how many rows have no value to predict and are left
+   out, and which classes have a single row. With two classes, **Outcome to catch** names the
+   one you want to find, such as `fraud`. It starts on the second in sort order, which is
+   `legit` for `fraud` and `legit`. Decide on each suspected leak, then set the metric, planner,
    time limit and experiment limit under **Search settings**. The defaults are the offline
    sequence, 300 seconds and 14 experiments.
 4. Select **Start run**. The page follows the search and opens on the winner when it ends.
@@ -200,6 +224,13 @@ Desktop runs use the active project. CLI forks with a known `--parent-run` and n
 configured scheduled runs inherit their source project when first indexed. Schedules
 still apply to a dataset and target across the checkout.
 
+**Edit project** → **Delete project** moves the project's runs, dataset versions, registered
+models, analyses, code and conversations to the system Trash and stops its schedules. The
+project itself cannot be restored. A run put back in `runs/` opens in **Local workspace**, which
+cannot be deleted. Stop the project's run and empty its queue first. Empty the Trash to free the disk space.
+To keep a run, move it to another project first. It keeps its scores and model, but its dataset
+version is deleted with the project, so it can no longer be resumed, forked or checked against its rows.
+
 ### Tabs
 
 Tabs hold open runs and a setup that has data. Each names its data and target above the
@@ -220,6 +251,9 @@ to copy the discussion, linked work, current setup and reference run. Each threa
 has its own setup draft during the session. **New run** returns to that draft.
 Saved datasets, feature sets, code files, runs, project memory and the single pending
 Agent Lab proposal are shared within the project.
+**Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
+the Trash and drops its open Agent Lab proposal. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
+be deleted. Empty it with **Clear conversation** in the assistant settings.
 Unsent messages and attachments survive tab switches during the session.
 After **Reset setup** or a dataset replacement, **Restore setup** brings back
 the previous draft until you dismiss it, replace it again, start training or
@@ -278,7 +312,8 @@ out of project notes and scripts. Projects and threads share filesystem access.
 - **More actions** → **Schedule** on a completed run that recorded its data file repeats the run with the same settings on the data
   file as it is by then. A separate worker continues after the window closes. A
   re-run whose cross-validation score moves by more than the previous winner's fold deviation raises a notification
-  while the app is open and marks the project in the sidebar. The run page shows the latest scheduled result.
+  while the app is open and marks the project in the sidebar. The run page shows the latest scheduled result and
+  lists earlier ones under **Past outcomes**.
 
 ### Assistant tools (MCP)
 
@@ -352,6 +387,12 @@ rows and 512 columns. Processing runs in memory.
 - **Save as new version** keeps the full query result or transformation and its
   recipe. **Versions** lets you branch from an older version or snapshot a changed
   local source file again. **Train on v…** uses the selected saved version.
+- **Versions** → **Delete** moves one version to the system Trash, and **Delete all versions**
+  moves the whole dataset. Do this after importing the wrong file or a sensitive one, or to
+  save disk space, then empty the Trash. Other versions keep their own copy of the rows, so
+  delete all of them to remove a sensitive file. Runs trained on a deleted version keep their models and scores
+  but can no longer be resumed, forked or checked against its rows. Schedules that read it stop. To undo
+  it, put the folder back and reopen MLAgent.
 - Studio supplies column names and summary counts to the project assistant when
   you ask a question. Exploration covers the whole snapshot before training splits.
   Keep a final evaluation set separate and fit learned transformations in training folds.
@@ -382,6 +423,7 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
    and edit it to branch. Run details show the fitted selection and let you
    compare raw input permutation importance between winners on matching
    validation partitions. Correlated inputs can mask each other's importance.
+5. **×** beside a saved set deletes it for good. Runs and setups that use it keep their own copy.
 
 Python expressions accept `x`, numeric constants, arithmetic (+, -, *, /),
 `abs`, `sqrt` and `log1p`. For example, use `sqrt(x * x + 1)`. The interpreter
@@ -410,7 +452,8 @@ without loading the data again. Select a completed step to revisit its settings.
 
 **Classification and regression** use the original split and holdout workflow.
 Select a metric after checking the data. For uneven class sizes, consider
-balanced accuracy, macro F1 or, with two classes, average precision. Choose log loss
+balanced accuracy, macro F1 or, with two classes, average precision. Average precision
+scores one class, so set **Outcome to catch** to the rare one first. Choose log loss
 when the probabilities themselves matter. Linear SVM and ridge classifiers have none,
 so a log loss run rejects them. Open **Experiments** on a completed run
 to compare XGBoost, LightGBM, CatBoost, Extra Trees, nearest neighbors and
@@ -471,6 +514,12 @@ each other.
 flag. Add rows for the periods to forecast with those columns filled in and the value
 left blank. A regression on the inputs then competes with the other methods.
 
+**Missing periods.** Up to a quarter of the periods in a series may be missing or blank. By
+default each one repeats the value one season earlier, or the last known value when there is
+no season length. Backtests do not score these periods. Choose **Count as zero** when no row
+means that nothing happened, such as a shop that is closed on Sundays. The result says how
+many periods were filled. On the command line, add `"gaps":"zero"` to the options.
+
 The time axis must be unique within each series. Set a horizon, 2–10
 expanding-window backtests and an optional period in observations. A weekly cycle on daily data uses 7. Leave two full cycles
 and at least six observations before the first backtest. Review seasonal
@@ -527,7 +576,8 @@ They omit feature values, holdout rows and the training-only window of time spli
   fold, inspect a confusion-matrix cell or review the largest regression errors.
   The pooled metrics can differ from the leaderboard's mean across folds.
 - **Cut-off**, on two-class models with probabilities, sets how sure the model must be
-  before it predicts the second class. Enter what a missed case costs and what a false
+  before it predicts the outcome to catch. That is the second class, unless the run chose
+  the first. Enter what a missed case costs and what a false
   alarm costs, and the cheapest cut-off is chosen for you. The chart shows the cost at
   every other cut-off, and the slider tries one. It is chosen on validation rows, so
   expect a little less in practice. Costs are remembered for the run on this device.
@@ -535,7 +585,8 @@ They omit feature values, holdout rows and the training-only window of time spli
   Select a row number to load its features from the original, fingerprint-checked
   source. Keep that file or Studio snapshot available for input inspection.
 - **Try it** starts from a typical row and updates the prediction as you change the
-  inputs. Columns the model does not use are left out. For numbers it gives a range that
+  inputs. Columns the model does not use are left out. With two classes it shows the
+  chance of the outcome to catch. For numbers it gives a range that
   holds about 90% of the time, taken from validation rows with a similar prediction.
   Beside it, each input shows how far it moves the result when it alone takes the values
   of 100 other rows. Inputs are varied one at a time, so the effects do not add up and
@@ -555,6 +606,7 @@ They omit feature values, holdout rows and the training-only window of time spli
   each fold mapped by a curve fitted on the other folds, and reports the Brier score.
 - **Register with this cut-off** carries the cut-off and calibration of
   the winner into the registered model version. The run's own package is unchanged.
+  The cut-off stays on the outcome the run was asked to catch, and the version names it.
 - Leaderboard rows, the holdout score and the report carry a 95% bootstrap interval
   from resampled validation rows (`ci_low` and `ci_high` in `leaderboard.csv`). It
   leaves out the variation from refitting and is too narrow for grouped or
@@ -763,7 +815,15 @@ and never installs dependencies from a replay.
 5. Under **Scheduled scoring** in **Monitor**, choose a table and a CSV to write, daily
    or weekly. Each time, the version in production scores the table, replaces that CSV
    and compares the rows with the training data. You are notified when the data has
-   shifted or scoring failed, and **Overview** keeps the reminder.
+   shifted or scoring failed, and **Overview** keeps the reminder. **Past outcomes**
+   lists what the schedule did before, failures included.
+6. To see whether a model is getting worse, read **Checks over time** in **Monitor**. Every
+   batch check and every scheduled scoring of the model is kept, across its versions.
+   From the second check on, one chart shows the score and another the largest shift
+   from the training data, and a sentence compares the latest score with the average of
+   the same version's earlier checks. The score needs tables that include the target. The shift needs
+   50 rows or more. Pick one table to leave the others out. **All checks** lists each
+   one with its version, score and shifted columns. The charts show the latest 60.
 
 Switching projects keeps local servers running. Each project can serve one
 version at a time. Stopping the server, replacing its production version,
@@ -784,7 +844,10 @@ in the ONNX model’s `feature_names` metadata.
 Monitoring uses aggregate distributions of the original inputs and the
 packaged model’s predictions on training data. It skips the baseline if the
 local source is missing, changed or remote. The registry retains aggregate
-traffic counts and the most recent batch summary, including its filename.
+traffic counts, the full summary of the most recent batch and one line per earlier
+check with its filename, row count, score, largest shift and shifted columns. That
+history is `history.jsonl` in the version's registry folder. Checks made before the
+app kept a history are not in it. Local traffic counts stay cumulative.
 Individual request rows are not persisted. Shift is total variation distance
 across numeric quantile bins or the 32 most common categories, with separate
 missing and overflow bins. At 50 or more rows, a shift of at least 20% or an
@@ -843,13 +906,15 @@ To manage the same schedules from the CLI:
 ```bash
 uv run mlagent schedule set --run-dir runs/<id> --every daily
 uv run mlagent schedule list
+uv run mlagent schedule cancel --keys <key>
 uv run mlagent schedule worker
 uv run mlagent schedule set --run-dir runs/<id> --every off
 uv run mlagent schedule score --registry runs/.workspace/production/<project-id> --model churn --data new.csv --output scored.csv --every daily
 ```
 
-`--every` takes `daily`, `weekly` or `off`. The CLI `set` command saves the schedule. Run `worker` to execute due jobs. Each schedule
-keeps its latest outcome and log. Model packaging remains automatic and deployment remains
+`--every` takes `daily`, `weekly` or `off`. The CLI `set` command saves the schedule. Run `worker` to execute due jobs. `cancel` removes schedules by the keys that `list` prints, unless one is running. Each schedule
+keeps its last 100 outcomes, which `schedule list` prints as `history`, and its latest log. Changing how
+often it runs keeps them and turning it off deletes them. The checks of a scored model stay in its registry. Model packaging remains automatic and deployment remains
 a human decision.
 
 ### Chat context across providers

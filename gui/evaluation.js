@@ -62,6 +62,9 @@ function evaluationLearning(c) {
     <p class="dim">Refitted on the first ${c.folds} folds at each size.</p>`;
 }
 
+// Of two classes, the one the cut-off and its costs are about: the second, unless the run chose the first.
+const evCaught = r => r.labels[r.caught ?? 1];
+
 // ---- what-if: the packaged winner scores one row while its inputs are being changed
 const chance = v => (v > .01 && v < .99 ? Math.round(100*v) : +(100*v).toFixed(1))+'%';
 
@@ -102,7 +105,7 @@ function whatInput(c,i,value) {
 
 function evaluationRows(d) {
   const r = d.result, q = d.query;
-  const names = {row:'Source row',fold:'Fold',actual:'Actual',pred:'Prediction',other:'Comparison',confidence:'Confidence',positive:'P('+r.labels[1]+')',residual:'Residual'};
+  const names = {row:'Source row',fold:'Fold',actual:'Actual',pred:'Prediction',other:'Comparison',confidence:'Confidence',positive:'P('+evCaught(r)+')',residual:'Residual'};
   const filters = [['','All rows'], ...(r.labels.length ? [['errors','Misclassified']] : [['over','Overpredicted'],['under','Underpredicted']]),
     ...(q.compare ? [['different','Disagreements']] : []), ...(q.filter === 'cell' ? [['cell',r.labels[q.actual]+' → '+r.labels[q.pred]]] : [])];
   return `<section id="ev-rows"><h2>Row inspector</h2><form class="ev-controls" id="ev-search">
@@ -128,7 +131,7 @@ const costKey = run => sessionKey + '.costs.' + project.id + '.' + projectKey(ru
 
 // Redrawn on its own while the slider moves, so the slider itself is never replaced mid-drag.
 function cutoffView(d, at) {
-  const r = d.result, c = evCosts(d), yes = '“'+esc(r.labels[1])+'”';
+  const r = d.result, c = evCosts(d), yes = '“'+esc(evCaught(r))+'”';
   const [t,caught,alarms,missed,quiet] = r.cutoffs[Math.round(at*100)], rows = caught+alarms+missed+quiet;
   const money = v => v.toLocaleString(undefined,{maximumFractionDigits:v < 100 ? 2 : 0});
   let words = `Catches ${caught.toLocaleString()} of ${(caught+missed).toLocaleString()} ${yes} rows, with ${plural(alarms,'false alarm')}.`, chart = '';
@@ -150,7 +153,7 @@ function evaluationCutoff(run,d) {
   const r = d.result, q = d.query, at = q.threshold ?? .5, c = evCosts(d);
   const cost = (key,label) => `<label>${label}<input type="number" min="0" step="any" inputmode="decimal" data-cost="${key}" value="${esc(d.costs?.[key] || '')}" placeholder="Optional"></label>`;
   return `<section class="cutoff" aria-label="Cut-off"><div class="ev-controls">
-      ${cost('miss',`Missing a “${esc(r.labels[1])}” costs`)}${cost('alarm',`A false “${esc(r.labels[1])}” costs`)}
+      ${cost('miss',`Missing a “${esc(evCaught(r))}” costs`)}${cost('alarm',`A false “${esc(evCaught(r))}” costs`)}
       <label class="ev-check"><input type="checkbox" data-eval="calibrate" ${q.calibrate ? 'checked' : ''}> Calibrate probabilities</label></div>
     <div id="cut-view">${cutoffView(d,at)}</div>
     <input type="range" min="0" max="1" step=".01" data-eval="threshold" value="${at}" aria-label="Cut-off">

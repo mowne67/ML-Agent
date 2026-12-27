@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import duckdb
 import numpy as np
@@ -97,6 +98,43 @@ def test_refresh_local_source_preserves_old_rows(tmp_path):
     assert fresh["meta"]["version"] == 2
     assert fresh["stats"]["rows"] == 2
     assert studio.load(first["id"])[2]["rows"] == 1
+    # Deleting the first version leaves the refresh to the next one read from that file.
+    shutil.rmtree(tmp_path / "library" / first["id"])
+    studio = Studio(tmp_path / "library")
+    third = studio.request(dict(action="refresh", id=fresh["meta"]["id"]))["meta"]
+    assert third["version"] == 3 and third["parent"] == fresh["meta"]["id"]
+    token = studio.request(dict(action="preview", id=third["id"], recipe={"op": "sql", "sql": "select x from data"}))["token"]
+    derived = studio.request(dict(action="save", id=third["id"], token=token))["meta"]
+    for meta in (fresh["meta"], third):
+        shutil.rmtree(tmp_path / "library" / meta["id"])
+    with pytest.raises(ValueError, match="Import the file again"):
+        studio.request(dict(action="refresh", id=derived["id"]))
+    with pytest.raises(ValueError, match="was deleted"):
+        studio.load(third["id"])
+
+
+def test_deleting_the_first_version_leaves_later_ones_working(tmp_path):
+    file = tmp_path / "input.csv"
+    file.write_text("x,y\n1,2\n1,2\n")
+    studio = Studio(tmp_path / "library")
+    def request(action, key, **kwargs):
+        return studio.request(dict(action=action, id=key, **kwargs))
+    first = studio.request(dict(action="import", source=str(file)))["meta"]["id"]
+    second = request("refresh", first)["meta"]["id"]
+    third = request("save", first, token=request("preview", first, recipe={"op": "deduplicate"})["token"])["meta"]["id"]
+    shutil.move(tmp_path / "library" / first, tmp_path / "trash")
+    with pytest.raises(ValueError, match="was deleted"):
+        request("open", first)
+    assert request("open", third)["stats"]["rows"] == 1
+    assert request("refresh", third)["meta"]["version"] == 4
+    shutil.rmtree(tmp_path / "library" / second)
+    for m in studio.library():
+        if m["recipe"]["op"] == "refresh":
+            shutil.rmtree(tmp_path / "library" / m["id"])
+    with pytest.raises(ValueError, match="Import the file again"):
+        request("refresh", third)
+    shutil.move(tmp_path / "trash", tmp_path / "library" / first)
+    assert request("open", first)["stats"]["rows"] == 2
 
 
 def test_version_diff_and_database_import(tmp_path, sample):

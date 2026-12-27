@@ -76,6 +76,12 @@ class Evaluation:
     def predictor(self):
         return tools.load_predictor(self.root)
 
+    @cached_property
+    def caught(self):
+        """Where the outcome to catch sits among two classes: the second, unless the run chose the first."""
+        k = tools.caught(self.run["profile"])
+        return 1 if k is None else k
+
     def candidate(self, key):
         key = int(key)
         entry = next((e for e in self.run["experiments"] if e["id"] == key and e.get("oof")), None)
@@ -168,7 +174,7 @@ class Evaluation:
         prediction = model.predict(row)[0]
         if hasattr(model, "predict_proba"):
             # A what-if follows one class, so the number moves smoothly when the prediction flips.
-            k = 1 if opts.get("positive") and len(model.classes_) == 2 else list(model.classes_).index(prediction)
+            k = self.caught if opts.get("positive") and len(model.classes_) == 2 else list(model.classes_).index(prediction)
             score, of = (lambda X: model.predict_proba(X)[:, k]), f"P({model.classes_[k]})"
         elif self.classify:
             score, of = (lambda X: (model.predict(X) == prediction).astype(float)), f"share predicted {prediction}"
@@ -239,7 +245,8 @@ class Evaluation:
         cfg = self.run["config"]
         metric = cfg["metric"]
         X, y, folds, pipe = self.rebuilt(opts["id"])
-        sizes, train, valid = learning_curve(pipe, X, y, cv=folds[:3], scoring=tools.scorer(metric), error_score=np.nan,
+        sizes, train, valid = learning_curve(pipe, X, y, cv=folds[:3], error_score=np.nan,
+                                             scoring=tools.scorer(metric, tools.caught(self.run["profile"])),
                                              train_sizes=[.1, .25, .5, .75, 1.0], shuffle=not cfg.get("time_col"),
                                              random_state=cfg["seed"])
         keep = ~np.isnan(valid).all(axis=1)
@@ -263,20 +270,21 @@ class Evaluation:
     def inspect(self, opts):
         raw, labels = self.candidate(opts["id"])
         df = raw.copy(deep=False)
+        k = self.caught
         if opts.get("calibrate"):
             if not (self.classify and len(labels) == 2 and "p1" in df and df.fold.nunique() > 1):
                 raise ValueError("Calibration needs saved probabilities for two classes.")
             # Each fold is mapped by a curve fitted on the other folds.
-            positive, scores = (df.actual == labels[1]).to_numpy(), df.p1.to_numpy()
+            positive, scores = (df.actual == labels[k]).to_numpy(), df[f"p{k}"].to_numpy()
             fixed = scores.copy()
             for fold in df.fold.unique():
                 inside = (df.fold == fold).to_numpy()
                 fixed[inside] = isotonic(scores[~inside], positive[~inside]).predict(scores[inside])
-            df["p1"], df["p0"] = fixed, 1 - fixed
-        info = {"labels": labels, "total": len(raw)}
+            df[f"p{k}"], df[f"p{1 - k}"] = fixed, 1 - fixed
+        info = {"labels": labels, "caught": k, "total": len(raw)}
         if self.classify and len(labels) == 2 and "p1" in df and df.actual.nunique() == 2:
             # Every row counts here, whatever is filtered below: a cut-off belongs to the model, not to a view.
-            info["cutoffs"] = cutoffs((df.actual == labels[1]).to_numpy(), df.p1.to_numpy())
+            info["cutoffs"] = cutoffs((df.actual == labels[k]).to_numpy(), df[f"p{k}"].to_numpy())
         for name, value in opts.get("where") or []:
             df = df[bucket(self.inputs(raw.row, [name])[name])[raw.row.isin(df.row)] == value]
         compare = opts.get("compare")
@@ -297,12 +305,12 @@ class Evaluation:
                 df["confidence"] = probs.max(axis=1)
                 if len(labels) == 2:
                     info["binary"] = True
-                    positive = df.actual == labels[1]
-                    p = probs[:, 1]
+                    positive = df.actual == labels[k]
+                    p = probs[:, k]
                     df["positive"] = p
                     if opts.get("threshold") is not None or opts.get("calibrate"):
                         choose = p >= float(.5 if opts.get("threshold") is None else opts["threshold"])
-                        df["pred"] = np.where(choose, labels[1], labels[0])
+                        df["pred"] = np.where(choose, labels[k], labels[1 - k])
                         df["confidence"] = np.where(choose, p, 1 - p)
                     if positive.nunique() == 2:
                         x, y, _ = roc_curve(positive, p)

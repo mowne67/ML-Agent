@@ -31,9 +31,13 @@ function featureSummary(run) {
 
 function renderFeatures() {
   const f=state.form, d=featureDraft(), recipe=d.recipe, preview=d.preview;
-  const library=featureSets().slice().reverse().map(s=>`<button class="xp-entry" data-action="fe-load" data-id="${esc(s.id)}" aria-pressed="${s.id===d.parent}">
-    <small>v${s.version} ${s.parent ? '· from v'+featureSets().find(p=>p.id===s.parent)?.version : ''}</small>
-    <b>${esc(s.recipe.name)}</b><small>${plural(s.recipe.steps.length,'derived feature')}${s.recipe.keep ? ' · top '+s.recipe.keep : ''}</small></button>`).join('');
+  const library=featureSets().slice().reverse().map(s=>{
+    const from=s.parent && featureSets().find(p=>p.id===s.parent);
+    return `<div class="fe-saved"><button class="xp-entry" data-action="fe-load" data-id="${esc(s.id)}" aria-pressed="${s.id===d.parent}">
+    <small>v${s.version} ${from ? '· from v'+from.version : ''}</small>
+    <b>${esc(s.recipe.name)}</b><small>${plural(s.recipe.steps.length,'derived feature')}${s.recipe.keep ? ' · top '+s.recipe.keep : ''}</small></button>
+    <button class="btn quiet icon" data-action="fe-delete" data-id="${esc(s.id)}" aria-label="Delete ${esc(s.recipe.name)} v${s.version}" title="Delete">×</button></div>`;
+  }).join('');
   const head=`<header class="head"><div><h1>Feature Engineering Studio</h1><p class="dim">${f.review ?
     esc(basename(f.data))+' · Predicting '+esc(f.target)+' · '+plural(f.review.dev_rows,'development row') :
     'Choose a target and check the data to see eligible inputs.'}</p></div>
@@ -92,7 +96,8 @@ function bindFeatures() {
       const result=await api.review(options);
       d.preview=result.preview;
       if (apply) {
-        const set=await api.saveFeatures(owner.id,d.recipe,d.parent);
+        const parent=owner.featureSets?.some(s=>s.id===d.parent) ? d.parent : null;   // it may have been deleted since
+        const set=await api.saveFeatures(owner.id,d.recipe,parent);
         (owner.featureSets ??= []).push(set);
         f.features=structuredClone(set.recipe);
         recordWork('features',set.id,set.recipe.name+' · v'+set.version,threadOwner(owner.id));
@@ -111,6 +116,13 @@ function bindFeatures() {
       const set=featureSets().find(s=>s.id===el.dataset.id);
       state.form.featureDraft=newFeatureDraft(set.recipe,set.id);
       if (!state.form.review) { state.form.pendingSet=set; chooseTask('supervised'); } else render();
+    },
+    async 'fe-delete'(el) {
+      const owner=project, set=featureSets().find(s=>s.id===el.dataset.id);
+      if (!confirm(`Delete “${set.recipe.name} · v${set.version}”? Runs and setups that use it keep their own copy. This cannot be undone.`)) return;
+      try { owner.featureSets=await api.deleteFeatures(owner.id,set.id); }
+      catch(err) { return alert(errText(err)); }
+      if (project===owner && state.view==='features') render();
     },
     'fe-new':()=>{state.form.featureDraft=newFeatureDraft(); render();},
     'fe-clear':()=>{state.form.features=null; state.form.featureDraft=null; render();},

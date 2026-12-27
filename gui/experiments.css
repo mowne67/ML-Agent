@@ -24,6 +24,8 @@
 @container (max-width:640px) { .xp-layout { grid-template-columns:1fr; } .xp-list { max-height:210px; border:0; } }
 
 .fe .fe-step { display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--rule); }
+.fe-saved { position:relative; }
+.fe-saved .btn { position:absolute; top:6px; right:6px; }
 .fe-step span { flex:1; overflow-wrap:anywhere; }
 .fe .dim, .fe .note { font-size:13px; margin:10px 0; }
 .fe #fe-step { padding:14px 16px; margin:18px 0; background:var(--tint); border-left:3px solid var(--signal); }

@@ -287,7 +287,7 @@ function overview() {
   const families = new Map(library.map(m => [m.path, m.family]));
   const datasets = new Set(families.values());
   for (const { data } of [...rows, ...(project.analyses || [])]) {
-    if (data) datasets.add(families.get(data) || data);
+    if (data && !versionGone(data)) datasets.add(families.get(data) || data);
   }
   const latest = latestVersions(library);
   const analyses = project.analyses?.length || 0;
@@ -345,7 +345,36 @@ function editProject(create) {
   $('save-project').textContent = create ? 'Create project' : 'Save changes';
   for (const field of ['name', 'goal', 'notes']) form.elements[field].value = create ? '' : project[field];
   form.querySelector('.error').textContent = '';
+  $('delete-project').hidden = create || project.id === 'local';
   $('editor').showModal();
+}
+
+async function deleteProject() {
+  const p = project, runs = projectRuns(), library = studioState().library, form = $('project-form');
+  if (threadBusy()) return alert('Finish the current action before deleting this project.');
+  const paths = new Set(library.map(m => m.path));
+  if (trainingOn(paths)) return alert('A run is training on this project’s data or waiting to. Stop it or remove it from the queue first.');
+  const elsewhere = state.runs.filter(r => r.project !== p.id && paths.has(r.data)).length;
+  if (!confirm([`Delete “${p.name}”?`,
+    `Its ${plural(runs.length, 'run')}, ${plural(library.length, 'dataset version')}, registered models, analyses, code and conversations move to the Trash, and its schedules stop.`,
+    elsewhere && `${plural(elsewhere, 'run')} in other projects trained on its data. Their models and scores stay, but they can no longer be resumed, forked or checked against its rows.`,
+    'The project itself cannot be restored.'].filter(Boolean).join(' '))) return;
+  form.inert = true;
+  try {
+    await api.trashProject(p.id);
+    projects = projects.filter(x => x !== p);
+    if (state.live?.project === p.id) state.live = null;   // a failed run is still held as the live one
+    if (state.lastRun?.project === p.id) state.lastRun = null;
+    $('editor').close();
+    if (project === p) await switchProject(projects[0]);
+    desks.delete(p.id);
+    $('project-picker').innerHTML = projectOptions(projects);
+    $('project-picker').value = project.id;
+    saveSession();
+    await refreshRuns();
+    refreshSchedules();
+  } catch (err) { alert(errText(err)); }
+  finally { form.inert = false; }
 }
 
 const runInChat = () => chat.working === state.run.dir || chat.queue.some(q => q.thread === state.run.dir);
@@ -440,7 +469,7 @@ function bindWorkspace() {
     overview: () => openTab('project'), tool: el => openTool(el.dataset.view), tab: el => resumeTab(el.dataset.key),
     'close-tab': el => closeTab(el.dataset.key), 'move-run': moveRun, 'rename-run': renameRun, 'trash-run': trashRun,
     'star-run': () => labelRun({ star: !rowOf(state.run).star }).catch(err => alert(errText(err))),
-    'create-project': () => editProject(true), 'edit-project': () => editProject(false),
+    'create-project': () => editProject(true), 'edit-project': () => editProject(false), 'delete-project': deleteProject,
     'ask-project': () => { showChat(true); chatInput.focus(); },
     'dismiss-need': el => {
       const all = [...dismissed(), el.dataset.key];
@@ -518,6 +547,7 @@ function searchCommands() {
   }
   add('New research thread',actions['thread-create']);
   add('Branch current thread',actions['thread-branch']);
+  if (researchId() !== 'main') add('Delete current thread',actions['thread-delete']);
   for (const t of threadList()) add(t.name,()=>changeThread(t.id),'Thread');
   add('Feature Engineering Studio', actions.features);
   add('Data Studio · Explore datasets and SQL', actions.studio);
@@ -528,6 +558,7 @@ function searchCommands() {
   for (const m of studioState().library) add(studioName(m), () => openStudioVersion(m.id), 'Dataset · ' + when(m.created));
   if (!state.form.busy) add('New project', actions['create-project']);
   add('Edit project brief', actions['edit-project']);
+  if (project.id !== 'local') add('Delete project', deleteProject);
   add('Project overview', actions.overview);
   add('Toggle assistant', actions['chat-toggle']);
   add('Switch theme', () => $('theme-toggle').click());

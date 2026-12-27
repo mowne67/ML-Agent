@@ -4,16 +4,16 @@ function analysisSetup(f) {
   if (f.step === 2) return `${analysisResult(f.result)}
     <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="1">Edit settings</button>
       <button class="btn primary" data-action="overview">Project overview</button></div>`;
-  const a = f.analysis ??= { time:f.timeCol || f.target, target:f.target, series:'', inputs:[], horizon:5, period:0, folds:3,
+  const a = f.analysis ??= { time:f.timeCol || f.target, target:f.target, series:'', inputs:[], horizon:5, period:0, folds:3, gaps:'repeat',
     algorithm:'kmeans', k:0, columns:f.columns.filter(c => !/^(id|target|label|index)$/i.test(c)) };
   const number = (key,label,min,max) => `<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" value="${esc(a[key])}" required></label>`;
   const select = (key,label,options) => `<label>${label}<select name="${key}">${studioOptions(options,a[key])}</select></label>`;
   const columns = f.columns.map(c=>[c,c]);
   return `<section class="step xp analysis"><h2>${forecast?'Forecast a time series':'Find groups of similar rows'}</h2>
     <form id="analysis-form"><fieldset ${f.busy?'disabled':''}>
-    ${forecast ? `<p class="dim">Each backtest predicts the next horizon using only earlier values. Times must be evenly spaced within a series.</p>
+    ${forecast ? `<p class="dim">Each backtest predicts the next horizon using only earlier values. Times must be evenly spaced within a series, but up to a quarter of the periods may be missing. Choose zero if no row means that nothing happened, such as a closed day.</p>
       <div class="xp-fields">${select('time','Time',columns)}${select('target','Value',columns)}${select('series','One series for each',[['','The whole table'],...columns])}
-      ${number('horizon','Steps ahead',1,1000)}${number('folds','Backtests',2,10)}${number('period','Season length · 0 for none',0,1000)}</div>
+      ${number('horizon','Steps ahead',1,1000)}${number('folds','Backtests',2,10)}${number('period','Season length · 0 for none',0,1000)}${select('gaps','Missing periods',[['repeat','Repeat an earlier value'],['zero','Count as zero']])}</div>
       <p class="dim">Compare last value and damped trend. A season length of 2 or more adds seasonal naive and Holt-Winters.</p>
       <h3>Outside inputs</h3><p class="dim">Columns you know ahead of time, such as a planned price or a holiday. They add a model that follows them, and it wins only if it beats the others.
         Add the coming periods to the table with these filled in and the value left blank.</p>
@@ -82,10 +82,13 @@ function seriesView(r,i) {
     ${evTable(['Time','Forecast'],g.preview.map(row=>row.map(v=>esc(typeof v==='number'?studioNum(v):v))))}`;
 }
 
+const filledNote = (r) => (!r.filled ? '' : `<p class="note">${plural(r.filled,'missing period')} ${r.options.gaps==='zero' ? 'counted as zero.' :
+  `filled with the ${r.options.period ? 'value one season earlier' : 'last known value'}. The backtests do not score ${r.filled===1 ? 'it' : 'them'}.`}</p>`);
+
 function manySeries(r) {
   return `<div class="analysis-result xp"><div class="actions"><h3>${r.groups.length.toLocaleString()} series forecast</h3>
     <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files</button></div>
-    <p class="dim">Forecasting ${esc(r.options.target)} by ${esc(r.options.time)}, for each ${esc(r.options.series)} · Lower is better. The error is the sum of all misses as a share of the actual total.</p>
+    <p class="dim">Forecasting ${esc(r.options.target)} by ${esc(r.options.time)}, for each ${esc(r.options.series)} · Lower is better. The error is the sum of all misses as a share of the actual total.</p>${filledNote(r)}
     ${evTable(['Model','Error % of total'],r.scores.map(s=>[esc(s.model),studioNum(s.score)]))}
     <p class="dim">“${esc(r.winner)}” picks each winner on these same backtests, so expect a little worse in practice.</p>
     ${r.skipped.length?`<details><summary>${r.skipped.length.toLocaleString()} series skipped</summary>${evTable(['Series','Reason'],r.skipped.map(row=>row.map(esc)))}</details>`:''}
@@ -102,7 +105,7 @@ function analysisResult(r) {
   return `<div class="analysis-result xp"><div class="actions"><h3>${forecast?esc(r.winner):esc(r.winner)+' clusters'}</h3>
     <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files</button></div>
     <p class="dim">${forecast?`Forecasting ${esc(r.options.target)} by ${esc(r.options.time)} · Lower mean absolute error is better.`:
-      `${r.options.algorithm==='kmeans'?'K-means':'Gaussian mixture'} · Higher silhouette is better. Scored on up to 3,000 training rows.`}</p>
+      `${r.options.algorithm==='kmeans'?'K-means':'Gaussian mixture'} · Higher silhouette is better. Scored on up to 3,000 training rows.`}</p>${filledNote(r)}
     ${evTable(forecast?['Model','MAE','Backtest errors']:['Clusters','Silhouette'],scores)}
     ${forecast?trendChart(r):clusterSizes(r)}
     <h3>${forecast?'Future values · first 100 at most':'Cluster profiles · means and most frequent categories'}</h3>
@@ -149,8 +152,8 @@ function bindAnalysis() {
     const f=state.form, p=project;
     if (!validateAnalysis(e.target)) return;
     if (f.result) return showSetupStep(2);
-    const {time,target,series,inputs,horizon,folds,period,k,columns,algorithm}=f.analysis;
-    const options=f.task==='forecast'?{time,target,horizon,folds,period,inputs,...(series?{series}:{})}:{k,columns,algorithm};
+    const {time,target,series,inputs,horizon,folds,period,gaps,k,columns,algorithm}=f.analysis;
+    const options=f.task==='forecast'?{time,target,horizon,folds,period,gaps,inputs,...(series?{series}:{})}:{k,columns,algorithm};
     f.busy='analysis'; f.error=null; f.result=null; render();
     try {
       const result=await api.analyze(p.id,f.data,f.task,options);
