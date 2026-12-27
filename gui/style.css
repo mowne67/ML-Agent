@@ -13,6 +13,7 @@
   --sans: "Instrument Sans", "Avenir Next", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --rail-width: 240px; --chat-width: 342px;
+  --bar: env(titlebar-area-height, 0px);   /* the strip behind the macOS window buttons; 0 in full screen and on Linux */
   color-scheme: dark;
 }
 /* Linux may answer "Menlo" with whatever font replaces it, even a proportional one. */
@@ -26,11 +27,16 @@
   --chat-bg: #f7f8fc; --tint: #5948d609; --success: #087e71;
   color-scheme: light;
 }
+body::before { content: ''; position: fixed; inset: 0 0 auto; height: var(--bar); -webkit-app-region: drag; }
+dialog, [popover] { -webkit-app-region: no-drag; }
+/* The side panels colour the strip above them, dividing line included. Shadows, because padding would scroll away. */
+.side { box-shadow: -1px calc(-1 * var(--bar)) var(--ink), 0 calc(-1 * var(--bar)) var(--ink-rule); }
+.chat { box-shadow: 1px calc(-1 * var(--bar)) var(--chat-bg), 0 calc(-1 * var(--bar)) var(--rule); }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 html, body { height: 100%; margin: 0; }
 body {
   display: grid; grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--chat-width);
-  grid-template-rows: 58px minmax(0, 1fr); height: 100dvh; overflow: hidden;
+  grid-template-rows: 58px minmax(0, 1fr); height: 100dvh; padding-top: var(--bar); overflow: hidden;
   background: var(--paper); color: var(--fg); font: 14px/1.55 var(--sans);
   font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
@@ -552,7 +558,7 @@ body.chat-hidden .chat { display: none; }
   .brand { gap: 5px; padding-inline: 2px; }
   .side-foot { gap: 6px; padding-inline: 2px; }
   body, body.chat-hidden { grid-template-columns: var(--rail-width) minmax(0, 1fr); }
-  .chat { position: fixed; z-index: 20; top: 58px; bottom: 0; right: 0; width: min(350px, 100%); box-shadow: -12px 0 45px #0003; }
+  .chat { position: fixed; z-index: 20; top: calc(58px + var(--bar)); bottom: 0; right: 0; width: min(350px, 100%); box-shadow: -12px 0 45px #0003; }
   .assistant-title { min-height: 52px; }
 }
 @media (max-width: 700px) {
@@ -563,10 +569,10 @@ body.chat-hidden .chat { display: none; }
   .btn.assistant-toggle { padding: 7px; font-size: 0; gap: 0; }
   .toolbar-actions .btn { flex: none; }
   .tab button { padding-inline: 4px; }
-  .side { position: fixed; left: 0; top: 58px; bottom: 0; width: 250px; z-index: 25; transform: translateX(-100%); box-shadow: 12px 0 45px #0003; visibility: hidden; }
+  .side { position: fixed; left: 0; top: calc(58px + var(--bar)); bottom: 0; width: 250px; z-index: 25; transform: translateX(-100%); box-shadow: 12px 0 45px #0003; visibility: hidden; }
   body.navigation-open .side { transform: translateX(0); visibility: visible; }
   main { grid-column: 1; padding: 26px 19px 42px; }
-  .chat { top: 58px; }
+  .chat { top: calc(58px + var(--bar)); }
   h1 { font-size: 29px; }
 }
 @container (max-width: 720px) {

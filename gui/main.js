@@ -1079,6 +1079,8 @@ function open(root) {
     minHeight: 360,
     title: 'MLAgent',
     autoHideMenuBar: true,   // Linux: Alt shows it
+    // macOS paints its own title bar grey, so the page draws that strip instead (--bar in style.css).
+    ...(process.platform === 'darwin' && { titleBarStyle: 'hidden', titleBarOverlay: true }),
     backgroundColor: '#191c23',   // matches the default palette before the page paints
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
