@@ -117,8 +117,8 @@ uv run mlagent predict runs/<timestamp> new_rows.csv --proba --out predictions.c
 
 ## Kaggle datasets
 
-Create an API token at https://www.kaggle.com/settings/api and put `KAGGLE_API_TOKEN=...` in
-`.env`, or run `uv run kaggle auth login`. Then search, and run on any table:
+Create an API token at https://www.kaggle.com/settings/api. Save it in the app under
+**Settings** → **API keys**, put `KAGGLE_API_TOKEN=...` in `.env`, or run `uv run kaggle auth login`. Then search, and run on any table:
 
 ```bash
 uv run mlagent kaggle search "heart disease"     # JSON: ref, title, size, licence
@@ -152,14 +152,31 @@ queue is kept in memory, so quitting the app drops it after asking. Select an ex
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button beside the app name to switch between dark and light mode. The app
-starts in dark mode and remembers your choice. The palette button next to it opens
-[Themes](#themes). **Assistant** opens or closes the chat panel. In narrow windows,
+starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
 the assistant starts closed so the dataset and experiment results have room.
+
+### Settings
+
+Choose **Settings** at the bottom of the sidebar or press **Cmd/Ctrl+,**. The sidebar then lists the
+sections, and **Back** returns to the page you came from. In a narrow window the menu button shows
+the list. Choices are saved as you make them.
+
+- **General** switches notifications about scheduled work on or off, shows the version, checks for
+  updates, starts the tour and lists the keyboard shortcuts.
+- **Appearance** holds the [themes](#themes).
+- **New runs** sets what a new setup starts with: planner, rows for the final check, time limit,
+  experiment limit, ensemble, and starting from earlier runs. A setup that already has a table keeps
+  its values. **Restore defaults** goes back to MLAgent's own.
+- **Assistant** has the agent, permissions, model, reasoning and mode. They are the same choices as in
+  the assistant panel, so a change in one place shows in the other.
+- **Connections** switches on [outside services](#assistant-connections) for the assistant.
+- **API keys** saves a Kaggle token and an OpenAI key in the `.env` file of the MLAgent folder, as plain
+  text that only your account can read. The app never shows a saved key again. **Remove** deletes it.
+  A key already set in your environment wins over a saved one.
 
 ### Themes
 
-MLAgent can wear any VS Code colour theme. Choose the palette button beside the app name, or
-**Themes** in the command palette.
+MLAgent can wear any VS Code colour theme. Open **Settings** → **Appearance**.
 
 - Type a name such as Dracula, Catppuccin or Tokyo Night, press **Search** and choose **Add**.
   The search covers Open VSX, the open extension registry, and leaves out icon themes.
@@ -182,7 +199,7 @@ you search or add a theme. It reads the colours and never runs an extension's co
 
 The first time you open the app, a short tour points at each part of the window. **Next**
 and **Back** move through it, and **Skip tour** or Escape ends it. To see it again, open
-the command palette with **Cmd/Ctrl+K** and choose **Take the tour**.
+the command palette with **Cmd/Ctrl+K** and choose **Take the tour**, or find it in **Settings** → **General**.
 
 ### Your first run
 
@@ -201,7 +218,7 @@ the command palette with **Cmd/Ctrl+K** and choose **Take the tour**.
    one you want to find, such as `fraud`. It starts on the second in sort order, which is
    `legit` for `fraud` and `legit`. Decide on each suspected leak, then set the metric, planner,
    time limit and experiment limit under **Search settings**. The defaults are the offline
-   sequence, 300 seconds and 14 experiments.
+   sequence, 300 seconds and 14 experiments. Change them in **Settings** → **New runs**.
 4. Select **Start run**. The page follows the search and opens on the winner when it ends.
 
 These planners choose what to try next:
@@ -209,7 +226,7 @@ These planners choose what to try next:
 - **Offline sequence** tries a fixed list of models. It needs no account and is the default.
 - **Optuna** runs an offline Bayesian search. It needs no account either.
 - **Claude Code**, **Codex** and **OpenCode** use the login of that command-line tool.
-- **OpenAI API** needs `OPENAI_API_KEY` in the environment.
+- **OpenAI API** needs a key. Save it under **Settings** → **API keys**, or set `OPENAI_API_KEY` in the environment.
 
 ### Ask about the app
 
@@ -300,7 +317,7 @@ Saved datasets, feature sets, code files, runs, project memory and the single pe
 Agent Lab proposal are shared within the project.
 **Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
 the Trash and drops its open Agent Lab proposal. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
-be deleted. Empty it with **Clear conversation** in the assistant settings.
+be deleted. Empty it with **Clear conversation** in **Assistant options**.
 Unsent messages and attachments survive tab switches during the session.
 After **Reset setup** or a dataset replacement, **Restore setup** brings back
 the previous draft until you dismiss it, replace it again, start training or
@@ -346,7 +363,7 @@ out of project notes and scripts. Projects and threads share filesystem access.
   folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
   the agent wants beyond that appears as a card to allow or deny. OpenCode instead follows your own OpenCode
   permission settings, and *Ask first* switches it to its Plan agent, which cannot edit files but can still run commands.
-- **Model and effort** are chosen per agent in **Assistant settings** beside the permissions selector. Codex lists its own models.
+- **Model and effort** are chosen per agent in **Assistant options** beside the permissions selector, or in **Settings** → **Assistant**. Codex lists its own models.
   **Assistant mode** and **Clear conversation** are there too.
 - **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
   its diff. This needs the checkout to be a git repository; your staging area is not touched.
@@ -379,7 +396,7 @@ server themselves, next to any servers you configured.
 ### Assistant connections
 
 The assistant can also use services outside your computer. They are off until you switch them on
-under **Connections** in **Assistant settings**:
+in **Settings** → **Connections**:
 
 - **Kaggle** searches datasets, notebooks, competitions and forums. To train on a dataset it
   finds, search for its name under **Search Kaggle** in **New run**.
@@ -426,7 +443,7 @@ downloaded copy in **Privacy & Security**.
 The app keeps itself current. When it opens, and once a day after that, it asks GitHub for
 the latest release. It downloads a newer one in the background, checks it against the
 checksum GitHub publishes and installs it when you quit. **Restart now** in the sidebar
-installs it right away. An update waits while a run is training. If the app cannot replace
+installs it right away, and **Check for updates** in **Settings** → **General** asks at once. An update waits while a run is training. If the app cannot replace
 itself, the sidebar links to the download. This happens when it runs from a source checkout,
 or sits in a folder your account cannot change. The check sends nothing about your projects.
 
