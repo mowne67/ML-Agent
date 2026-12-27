@@ -142,7 +142,7 @@ The app runs the same CLI. Before any training it shows which columns the gate w
 drop, with the evidence for each suspected leak, and asks whether you will know the
 value at prediction time. Dates and text that hardly repeat are listed too. Tick the
 offer to use their parts, such as month and weekday or the number of words. This adds
-ordinary steps to the run's feature set, so you can edit them in **Features**.
+ordinary steps to the run's feature set, so you can edit them in the **Features** step.
 
 While a run trains, its page shows the best score so far, how long is left and what
 comes next. When the search has gone flat it says so, and **Stop and keep best**
@@ -189,7 +189,7 @@ the command palette with **Cmd/Ctrl+K** and choose **Take the tour**.
 1. On **Overview**, choose **Predict**, or open **New run**. Drop a CSV, Parquet or Excel
    file, choose **Browse files**, search Kaggle, or pick a sample dataset: Breast cancer,
    Wine or Diabetes. The samples need no account or download.
-2. Under **Prediction**, choose the **Column to predict** and where the model will be used.
+2. Under **Target**, choose the **Column to predict** and where the model will be used.
    **On new rows like these** shuffles rows at random. **On new groups** keeps all rows of
    one customer, for example, together. **On future data** trains on earlier rows and tests
    on the most recent ones. **Rows for final check** is the share held out until the end,
@@ -220,10 +220,13 @@ says that one was not found, install that tool or choose another at the top of t
 
 ## Projects, tabs and threads
 
-The left rail holds the tools in the order of the work: **Data Studio** and
-**Features**, then **New run**, **Agent Lab** and **Code**, then **Reproduce** and
-**Production**. The project's runs are listed below them, grouped by data and target,
-with the model that won, the date and the score. The open run is outlined and kept in view.
+The left rail is a tree. Under the project's name is what belongs to the whole project:
+**Overview**, **Data Studio**, **Agent Lab**, **Code** and **Production**. Under **Runs** are
+the project's runs, grouped by data and target, with the model that won, the date and the
+score. The open run is outlined and kept in view. **+ New**, beside **Runs**, opens
+**New run**, whose steps are **Data**, **Target**, **Features** (optional) and **Start**. A
+finished run's page has the same name as its row in the list, and holds what you do with that
+run: the tabs **Results**, **Diagnose**, **Try it**, **Experiments** and **Reproduce**.
 
 Open **Overview** to see recent results, saved datasets and the project brief. At the
 top it lists what needs a decision: shifted data or failed scheduled scoring, a plan
@@ -283,7 +286,7 @@ tabs on this device. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through them. Clo
 continues. A sidebar notice links to the result when a background run finishes.
 If MLAgent is not the active app, a desktop notification says that the run finished.
 Returning to an open run during the session restores your work in its **Diagnose**,
-**Try it** and **Experiments** tabs, including inputs and predictions.
+**Try it**, **Experiments** and **Reproduce** tabs, including inputs and predictions.
 
 ### Threads
 
@@ -488,7 +491,7 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
 ## Feature Engineering Studio
 
 1. In **New run**, choose your data and target, set the split and check the
-   data. Open **Features**. The target, split keys and excluded inputs cannot
+   data. Open the **Features** step. The target, split keys and excluded inputs cannot
    be used as ordinary feature sources. Review flagged inputs in setup first.
 2. Name your set and add up to 32 transformations. Choose numeric interactions,
    quantile bins, value frequency, missing indicators, dates, text counts,
@@ -502,7 +505,8 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
    and edit it to branch. Run details show the fitted selection and let you
    compare raw input permutation importance between winners on matching
    validation partitions. Correlated inputs can mask each other's importance.
-5. **×** beside a saved set deletes it for good. Runs and setups that use it keep their own copy.
+5. To see the project's saved sets without a setup, choose **Feature Engineering Studio** in
+   the command palette. **×** beside a saved set deletes it for good. Runs and setups that use it keep their own copy.
 
 Python expressions accept `x`, numeric constants, arithmetic (+, -, *, /),
 `abs`, `sqrt` and `log1p`. For example, use `sqrt(x * x + 1)`. The interpreter
@@ -828,13 +832,13 @@ Studio** saves a DataFrame as a dataset version. The session answers between cel
 
 ## Reproduce a model
 
-The project overview follows the latest completed run. Select a different run
-to keep it in view as other experiments finish. The workflow links the input
+The project overview shows the run you opened last, or the latest completed one. Select a
+different run to keep it in view as other experiments finish. The workflow links the input
 version, winning pipeline, **Diagnose** tab, replay checks and registry entry.
 Use the links below it to plan another experiment, edit the queue or open the
 winner in Python.
 
-1. Select **More actions** → **Reproduce** on a completed run. Check the input, saved files and
+1. Open a completed run and select its **Reproduce** tab. Check the input, saved files and
    environment. If the source moved, choose the exact original table. Row order,
    types and index matter. For Kaggle inputs, supply the table locally.
 2. Choose **Rebuild winner**. MLAgent creates a separate run with its own
@@ -849,7 +853,7 @@ winner in Python.
    training plan, column names, fingerprints, scores and dependency versions.
    It omits predictors, credentials, local paths, agent notes and data rows.
    Including data adds **every row and label, including the holdout**. Treat
-   these archives as private. Import with **Open replay ZIP** in any project.
+   these archives as private. Import with **Open replay ZIP** on **Overview** in any project.
 
 The same workflow is available from the CLI. Use a fresh output directory
 for each rebuild.

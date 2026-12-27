@@ -1,13 +1,13 @@
-// A project can keep a reference run selected while new experiments finish.
-const workflowKey = () => sessionKey+'.workflow.'+project.id+'.'+researchId();
 const workflowRuns = () => projectRuns().filter(r=>r.status==='completed' && r.winner);
+// The run the project is about: the one opened or picked last, so it stays put while new experiments finish.
+// Overview and everything that starts from it ask here, so they cannot mean different runs.
+const workflowRun = () => workflowRuns().find(r=>r.dir===researchFocus().run) || workflowRuns()[0];
 const workflowLabel = r => [tableName(r),r.target,runName(r),when(r.mtime),r.replay?'Replay':''].filter(Boolean).join(' · ');
 const workflowLink = (action,dir,title) =>
   `<button class="link" data-action="workflow" data-step="${action}" data-dir="${esc(dir)}">${esc(title)} ↗</button>`;
 
 function workflowPanel() {
-  const rows = workflowRuns(), pinned = researchFocus().run || remembered(workflowKey(), null);
-  const row = rows.find(r => r.dir === pinned) || rows[0];
+  const rows = workflowRuns(), row = workflowRun();
   const open = `<button class="btn" data-action="replay-import">${icon('upload')} Open replay ZIP</button>`;
   if (!row) return `<section class="workflow wf-empty">
     <div><h2>Explore your data</h2>
@@ -26,12 +26,12 @@ function workflowPanel() {
     ['table', 'Data', dataset ? studioName(dataset) : tableName(row), plural(row.rows, 'row'), dataset ? 'dataset' : 'run'],
     ['cube', 'Winner', modelName(row.winner.model), row.target, 'run'],
     ['bars', 'Score', headline(row).text + ' ' + metricName(row.metric), row.holdout ? 'On held-out rows' : row.folds ? row.folds + ' folds' : 'Cross-validation', 'evaluation'],
-    ['replay', 'Reproduce', verification?.replay.status || (row.hasRecipe ? 'Check run' : 'No recipe'), verification ? 'View comparison' : row.hasRecipe ? 'Offline rebuild' : 'Open original run', row.hasRecipe ? 'replay' : 'run'],
+    ['replay', 'Reproduce', verification?.replay.status || (row.hasRecipe ? 'Check run' : 'No recipe'), verification ? 'View comparison' : row.hasRecipe ? 'Offline rebuild' : 'Open original run', row.hasRecipe ? 'reproduce' : 'run'],
     ['production', 'Production', version ? prodLabel(version) : 'Register model', version ? version.stage + (version.checked ? ' · monitored' : '') : 'Review required', version ? 'version' : 'register'],
   ];
   return `<section class="workflow">
     <div class="wf-bar"><h2>Model workflow</h2>
-      <select aria-label="Workflow run" id="wf-run">${studioOptions([['','Latest completed run'], ...rows.map(r => [r.dir, workflowLabel(r)])], row.dir === pinned ? pinned : '')}</select>
+      <select aria-label="Workflow run" id="wf-run">${studioOptions([['','Latest completed run'], ...rows.map(r => [r.dir, workflowLabel(r)])], row.dir === researchFocus().run ? row.dir : '')}</select>
       ${open}
     </div>
     <div class="wf-track">
@@ -50,7 +50,8 @@ function workflowPanel() {
   </section>`;
 }
 
-const replayState = ()=>desk().replay ??= {busy:'',error:'',info:null};
+// A run keeps its own checks. A replay ZIP has no run yet, so the project holds it.
+const replayState = ()=>(state.run || desk()).reproduce ??= {busy:'',error:'',info:null};
 const replayBtn = (op,label,primary=false)=>`<button type="button" class="btn${primary?' primary':''}" data-action="replay-op" data-op="${op}">${label}</button>`;
 function replayContext() {
   const info=replayState().info;
@@ -63,7 +64,7 @@ function replayComparison(result,dir) {
   if(!result) return '';
   const labels={matched:'Validation reproduced',different:'Validation differs','scores only':'Fold scores matched'};
   return `<section class="replay-diff">
-    <div class="wf-bar"><h2>${labels[result.status]}</h2>${workflowLink('run',dir,'Open rebuilt run')}</div>
+    <div class="wf-bar"><h2>${labels[result.status]}</h2>${dir===state.run?.dir?'':workflowLink('run',dir,'Open rebuilt run')}</div>
     <p>Row partitions · ${result.partitions?'matched':'unverified'} &nbsp; Predictions · ${result.predictions==null?'unverified':result.predictions?'matched':'different'} &nbsp; Environment · ${result.environment?'matched':'changed'}</p>
     <table><thead><tr><th>Fold</th><th>Original</th><th>Rebuilt</th><th>Change</th></tr></thead>
       <tbody>${result.scores.map((pair,i)=>`<tr><td>${i+1}</td><td>${pair.expected.toFixed(6)}</td><td>${pair.actual.toFixed(6)}</td><td>${(pair.actual-pair.expected).toFixed(6)}</td></tr>`).join('')}</tbody></table>
@@ -82,8 +83,7 @@ function replayDetail(d) {
   const legacy=!spec.predictions || !spec.partitions;
   const col=spec.group_col?'Grouped by '+spec.group_col:spec.time_col?'Ordered by '+spec.time_col:'Shuffled';
   const feature=(label,value,detail)=>`<div class="proof-row"><strong>${esc(label)}</strong><span>${esc(value)}</span><small>${esc(detail)}</small></div>`;
-  return `<div class="wf-bar"><h2>${esc(modelName(spec.plan.model))} · ${esc(spec.target)}</h2>
-    ${i.dir?workflowLink('run',i.dir,'View source run'):''}</div>
+  return `${state.run?'':`<h2>${esc(modelName(spec.plan.model))} · ${esc(spec.target)}</h2>`}
     <p class="dim">${spec.folds} folds · ${esc(metricName(spec.metric))} · ${esc(col)} · Seed ${spec.seed}</p>
     <div class="proofs">
       ${feature('Input table',i.data,i.table || (i.embedded?'Bundled Parquet':original?tableName(original):'Choose the original CSV or Parquet'))}
@@ -104,61 +104,60 @@ function replayDetail(d) {
     ${replayComparison(comparison,i.created || rebuilt?.dir || i.dir)}`;
 }
 
-function renderReplay() {
-  const d=replayState(), runs=workflowRuns().filter(r=>r.hasRecipe && r.datasetId);
-  return `<div class="page replay"><header class="head"><div><h1>Reproduce</h1>
-    <p class="dim">Check a trained model and rebuild its winning pipeline offline.</p></div>
-    ${d.busy?'':replayBtn('archive','Open replay ZIP')}</header>
-    ${d.error?`<p class="error" role="alert">${esc(d.error)}</p>`:''}
-    ${d.busy?`<div class="wf-bar"><p class="busy">${d.busy==='rebuild'?'Training and comparing the winner…':d.busy==='export'?'Preparing archive…':'Checking inputs and artifacts…'}</p>${replayBtn('cancel','Cancel')}</div>`:`
-      <label>Completed run<select id="replay-run">${studioOptions([['',d.info?.archive || 'Select a run…'],...runs.map(r=>[r.dir,workflowLabel(r)])],d.info?.dir || '')}</select></label>
-      ${d.info?replayDetail(d):'<p class="dim">Select a completed run or open a ZIP from another project. You can supply the original dataset separately.</p>'}`}
-    </div>`;
+// The Reproduce tab of a run, and the whole of an opened ZIP.
+function replayPanel() {
+  const d=replayState();
+  return `${d.error?`<p class="error" role="alert">${esc(d.error)}</p>`:''}
+    ${d.busy?`<div class="wf-bar"><p class="busy">${d.busy==='rebuild'?'Training and comparing the winner…':d.busy==='export'?'Preparing archive…':'Checking inputs and artifacts…'}</p>${replayBtn('cancel','Cancel')}</div>`
+      :d.info?replayDetail(d):state.run?`<div class="actions">${replayBtn('check','Check again')}</div>`
+      :'<p class="dim">Open a ZIP exported from another project. You can supply the original dataset separately.</p>'}`;
 }
 
-async function requestReplay(action,dir,includeData=false) {
-  const d=replayState(), owner=project.id;
+function renderReplay() {
+  const d=replayState();
+  return `<div class="page replay"><header class="head"><div><h1>${esc(d.info?.archive || 'Replay ZIP')}</h1>
+    <p class="dim">Check a model from another project and rebuild it offline.</p></div>
+    ${d.busy?'':replayBtn('archive','Open replay ZIP')}</header>${replayPanel()}</div>`;
+}
+
+async function requestReplay(action,includeData=false) {
+  const run=state.run, d=replayState(), owner=project.id;
   if(action==='cancel') return api.reproduce(owner,{action});
   if(d.busy) return;
-  const previous=d.info;
+  const shown=()=>run?state.run===run && run.page==='replay':project.id===owner && state.view==='replay';
   d.error='';
   d.busy=action;
-  if(state.view==='replay') main.innerHTML=renderReplay();
+  if(shown()) render();
   try {
-    const info=await api.reproduce(owner,{action,dir:dir || previous?.dir,key:previous?.key,reset:!!dir,includeData});
+    const info=await api.reproduce(owner,{action,dir:run?.dir,key:d.info?.key,reset:!d.info,includeData});
     if(!info) return;
     d.info=info;
     if(info.created) await refreshRuns();
   } catch(err) {
     d.error=errText(err);
-    if(action==='archive' || dir) d.info=null;
+    if(action==='archive') d.info=null;
   } finally {
     d.busy='';
-    if(project.id===owner && state.view==='replay') {
-      main.innerHTML=renderReplay();
+    if(shown()) {
+      render();
       if(d.info?.created) main.querySelector('.replay-diff')?.scrollIntoView({block:'nearest'});
     }
   }
 }
 
 function bindReplay() {
-  async function open(dir) {
-    const owner=project.id;
-    await openTab('replay');
-    if(project.id===owner && dir) await requestReplay('check',dir);
-  }
   Object.assign(actions,{
     reproduce:()=>{
-      const rows=workflowRuns().filter(r=>r.hasRecipe);
-      const ref=rows.find(r=>r.dir===remembered(workflowKey(),null)) || rows[0];
-      return open(state.run?.hasRecipe?state.run.dir:ref?.dir);
+      const d=replayState();
+      state.run.page='replay';
+      main.scrollTop=0;
+      return d.info || d.busy?render():requestReplay('check');
     },
-    'replay-import':()=>{openTab('replay');return requestReplay('archive');},
-    'replay-op':el=>requestReplay(el.dataset.op,null,!!$('replay-rows')?.checked),
+    async 'replay-import'() {await openTab('replay');return requestReplay('archive');},
+    'replay-op':el=>requestReplay(el.dataset.op,!!$('replay-rows')?.checked),
     async workflow(el) {
       const {step,dir,version,dataset}=el.dataset;
       if(step==='dataset') return openStudioVersion(dataset);
-      if(step==='replay') return open(dir);
       if(step==='version' || step==='monitor') {
         const id=version || projectRuns().find(r=>r.dir===dir)?.versions?.find(v=>v.stage==='production')?.id
           || projectRuns().find(r=>r.dir===dir)?.versions?.[0]?.id;
@@ -166,13 +165,12 @@ function bindReplay() {
         prodRequest('list',{id});
         return openTab('production');
       }
-      await openTab(runKey(dir));
+      if(state.run?.dir!==dir) await openTab(runKey(dir));
       if(state.run?.dir!==dir || step==='run') return;
-      if(['register','lab-run','experiments','code-run','evaluation'].includes(step)) return actions[step==='register'?'prod-run':step]?.();
+      if(['register','lab-run','experiments','code-run','evaluation','reproduce'].includes(step)) return actions[step==='register'?'prod-run':step]?.();
     }
   });
   main.addEventListener('change',e=>{
-    if(e.target.id==='wf-run') {remember(workflowKey(),e.target.value); if(e.target.value) selectReference(projectRuns().find(r=>r.dir===e.target.value)); else updateFocus({run:null}); main.innerHTML=overview();}
-    if(e.target.id==='replay-run' && e.target.value) requestReplay('check',e.target.value);
+    if(e.target.id==='wf-run') {if(e.target.value) selectReference(projectRuns().find(r=>r.dir===e.target.value)); else updateFocus({run:null}); main.innerHTML=overview();}
   });
 }

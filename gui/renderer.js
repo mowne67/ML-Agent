@@ -148,7 +148,7 @@ function targetNotes(prof, f) {
     prof.blank_targets ? `${plural(prof.blank_targets, 'row')} ${prof.blank_targets === 1 ? 'has' : 'have'} no ${prof.target} and ${prof.blank_targets === 1 ? 'is' : 'are'} left out.` : '',
     once.length ? `${once.slice(0, 3).join(', ')}${once.length > 3 ? ` and ${once.length - 3} more` : ''} ${once.length === 1 ? 'appears' : 'appear'} in one row only, too few to learn or to check.` : '',
     !f.targetTask && prof.classes?.length > 4 && prof.classes.every((c) => typeof c === 'number')
-      ? 'Every value counts as its own category. If they are amounts or ratings, choose “A number” under Edit prediction.' : '',
+      ? 'Every value counts as its own category. If they are amounts or ratings, choose “A number” under Edit target.' : '',
   ].filter(Boolean);
 }
 
@@ -326,23 +326,28 @@ function renderData(f) {
   </section>`;
 }
 
+const setupTitle = (f) => f.sourceRun ? 'Fork this experiment' : {supervised:'New run', forecast:'New forecast', cluster:'New clustering'}[f.task];
+const setupLabels = (f) => f.task === 'supervised' ? ['Data', 'Target', 'Start'] : ['Data', 'Settings', 'Results'];
+
 function setupProgress(f) {
   const predict = f.task === 'supervised';
-  const labels = ['Dataset', predict ? 'Prediction' : 'Settings', predict ? 'Review & train' : 'Results'];
+  const labels = setupLabels(f);
   const available = (predict ? f.review : f.result) ? 2 : f.data ? 1 : 0;
-  return `<ol class="setup-progress" aria-label="Run setup">${labels.map((label, i) =>
-    `<li class="${i === f.step ? 'current' : i < available ? 'done' : ''}">
-      <button data-action="setup-step" data-step="${i}" ${i === f.step ? 'aria-current="step" disabled' : i > available ? 'disabled' : ''}>
-      <span>${i < available && i !== f.step ? icon('check') : i + 1}</span>${label}</button>
+  const at = state.view === 'features' ? 'features' : f.step;
+  const steps = labels.map((label, step) => ({ step, label, done: step < available, open: step <= available }));
+  // Building features is optional, on a page of its own.
+  if (predict) steps.splice(2, 0, { step: 'features', label: 'Features', done: !!f.features, open: !!f.review });
+  return `<ol class="setup-progress" aria-label="Run setup">${steps.map(({ step, label, done, open, here = step === at }, i) =>
+    `<li class="${here ? 'current' : done ? 'done' : ''}">
+      <button data-action="${step === 'features' ? step : 'setup-step'}" data-step="${step}" ${here ? 'aria-current="step" disabled' : open ? '' : 'disabled'}>
+      <span>${done && !here ? icon('check') : i + 1}</span>${label}</button>
     </li>`).join('')}</ol>`;
 }
 
 function setupHeader(f) {
-  const title = f.sourceRun ? 'Fork this experiment' : f.step === 0 ? (f.data ? 'Change dataset' : 'Start a new run')
-    : f.step === 1 ? {supervised:'Configure prediction', forecast:'Configure forecast', cluster:'Configure clustering'}[f.task]
-    : f.task === 'supervised' ? 'Review and train' : f.task === 'forecast' ? 'Forecast results' : 'Cluster results';
+  // The title names the setup and the steps below it say where you are. Focus moves to the title, so it carries the step.
   return `<header class="head"><div>
-    <h1 tabindex="-1">${title}</h1>
+    <h1 tabindex="-1" aria-description="Step: ${setupLabels(f)[f.step]}">${setupTitle(f)}</h1>
     ${f.sourceRun ? `<p class="dim">Based on ${esc(f.sourceRun)}</p>` : ''}
     ${!f.step && !f.sourceRun ? `<p class="dim">${runTasks[f.task].hint || 'Choose a dataset to train and compare models.'}</p>` : ''}
   </div>
@@ -410,7 +415,7 @@ function renderNew() {
       [...(p.classes?.length===2?['average_precision']:[]),'neg_log_loss','accuracy','balanced_accuracy','f1_macro','f1_weighted']:['neg_root_mean_squared_error','neg_mean_absolute_error','r2'])].filter(Boolean))];
     html += `<section class="step">
       <div class="section-heading"><h2>Predict ${esc(f.target)}</h2>
-        <button class="link" data-action="setup-step" data-step="1">Edit prediction</button></div>
+        <button class="link" data-action="setup-step" data-step="1">Edit target</button></div>
       <div class="facts">
         <p>${esc(taskSentence(p))} ${f.use === 'groups' ? 'Grouped by ' + esc(f.groupCol) : f.use === 'time' ? 'Ordered by ' + esc(f.timeCol) : 'Shuffled rows'} · ${plural(dev, 'row')} for search · ${hold ? plural(hold, 'row') + ' held out for one final check' : 'Cross-validation only'}</p>
         ${targetNotes(p, f).map((note) => `<p>${esc(note)}</p>`).join('')}
@@ -528,8 +533,7 @@ function runActions(run, interrupted, scheduledActive) {
       ${item('star-run', row.star ? 'Remove star' : 'Star')}
       ${won && editable(run) ? item('lab-run', 'Plan next experiments') : ''}
       ${run.hasRecipe && run.planner !== 'manual' ? item('fork', 'Fork run') : ''}
-      ${won ? `${run.hasRecipe ? item('reproduce', 'Reproduce') : ''}
-        ${item('second-opinion', `Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it`)}
+      ${won ? `${item('second-opinion', `Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it`)}
         ${item('report', 'Open report')}` : ''}
       ${item('reveal', 'Show files')}
       ${idle && openProjects().length > 1 ? item('move-run', 'Move run') : ''}
@@ -549,8 +553,9 @@ function runTabs(run, page) {
     ${tab('run-results', 'Results', !page)}
     ${tab('evaluation', 'Diagnose', d && !d.play)}
     ${tab('ev-play', 'Try it', d?.play)}
-    ${editable(run) ? `${tab('experiments', 'Experiments', page === 'studio')}
-      <button data-action="code-run" title="Open this pipeline as Python">Code ↗</button>` : ''}
+    ${editable(run) ? tab('experiments', 'Experiments', page === 'studio') : ''}
+    ${run.hasRecipe ? tab('reproduce', 'Reproduce', page === 'replay') : ''}
+    ${editable(run) ? '<button data-action="code-run" title="Open this pipeline as Python">Code ↗</button>' : ''}
     ${d?.busy === true ? '<span class="busy" role="status">Working…</span>' : ''}</nav>`;
 }
 
@@ -564,12 +569,13 @@ function renderRun(run) {
   const interrupted = ['searching', 'finalizing'].includes(run.savedStatus);
   const condition = run.running ? 'Running' : run.waiting ? 'Waiting' : run.paused ? 'Paused' : interrupted ? 'Interrupted' : won ? '' : 'Stopped';
   const target = `Predicting <code>${esc(run.target)}</code>`;
-  const facts = [row?.name ? target : '', esc(tableName(run)), prof ? `${plural(prof.n_rows, 'row')} searched` : '',
+  const name = row?.name || won && row && runName(row);   // as the runs list and the open tab call it
+  const facts = [name ? target : '', esc(tableName(run)), prof ? `${plural(prof.n_rows, 'row')} searched` : '',
     run.validation?.holdout_rows ? `${run.validation.holdout_rows.toLocaleString()} held out` : '',
     run.running && prof ? `planned by ${esc(plannerName(run.planner))}` : ''].filter(Boolean).join(' · ');
   const head = `<header class="head">
     <div>
-      <h1>${row?.star ? STAR : ''}${row?.name ? esc(row.name) : target}</h1>
+      <h1>${row?.star ? STAR : ''}${name ? esc(name) : target}</h1>
       <p class="run-dataset">${icon('table')}<span>${facts}</span>${condition ? `<span class="run-state ${run.running ? 'active' : ''}">${condition}</span>` : ''}</p>
     </div>
     ${runActions(run, interrupted, scheduledActive)}
@@ -583,7 +589,8 @@ function renderRun(run) {
     return `<div class="page">${head}<p class="status busy">${esc(run.status)}</p>${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}</div>`;
   }
   const error = run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : '';
-  const open = page === 'studio' ? renderExperiments(run) : page === 'evaluation' ? renderEvaluation(run) : '';
+  const open = page === 'studio' ? renderExperiments(run) : page === 'evaluation' ? renderEvaluation(run)
+    : page === 'replay' ? `<div class="replay">${replayPanel()}</div>` : '';
   if (open) return `<div class="page">${head}${runTabs(run, page)}${error}${open}</div>`;
 
   return `<div class="page">${head}${won ? runTabs(run, page) : run.running ? renderLive(run) : renderProgress(run)}${error}
@@ -1193,7 +1200,10 @@ const actions = {
     return setData(`demo:${el.dataset.sample}`, { fresh: fromOverview });
   },
   new() { return openTab('new'); },
-  'setup-step'(el) { showSetupStep(Number(el.dataset.step)); },
+  async 'setup-step'(el) {
+    if (state.view === 'features') await openTab('new');
+    showSetupStep(Number(el.dataset.step));
+  },
   'reset-setup'() { replaceSetup(newForm()); },
   'restore-setup'() {
     const previous = desk().previousSetup;
@@ -1255,11 +1265,10 @@ const actions = {
       await openTab(runKey(dir), false);
     } catch (err) { fail(err); }
   },
-  async fork(el) {
+  async fork() {
     const run = state.run;
     const c = run.config;
-    const forFeatures = el?.dataset?.action === 'thread-features';
-    if (run.planner === 'manual' && !forFeatures) return actions.experiments();
+    if (run.planner === 'manual') return actions.experiments();
     if (state.form.busy) return;
     if (state.form.data && !confirm('Replace the current setup with this fork?')) return;
     openTab('new');
@@ -1267,14 +1276,10 @@ const actions = {
     Object.assign(state.form, { sourceRun: run.dir, metric:c.metric, forkAllowed:c.allow, features:c.features || null, target: c.target, targetTask: c.task || '', positive: c.positive || '', holdout: c.holdout * 100,
       use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || state.form.columns.find(col => col !== c.target),
       timeCol: c.time_col || state.form.columns.find(col => col !== c.target), seed: c.seed, folds: c.folds,
-      planner: run.planner==='manual' ? 'fake' : plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
+      planner: plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
       model: plannerParts(run.planner).model,
       budget: c.budget_s, maxExperiments: c.max_experiments, ensemble: c.ensemble !== false });
     render();
-    if (forFeatures) {
-      await actions.review();
-      if (state.view==='new' && state.form.review) await openTab('features');
-    }
   },
   async resume() {
     try {
@@ -1651,7 +1656,7 @@ function renderItem(m) {
 function chatScope() {
   const scope = ['project', 'projects'].includes(state.view) ? 'Project brief and recent runs'
     : state.view === 'run' ? tableName(state.run)
-    : state.view === 'new' ? runTasks[state.form.task].title : projectTools[state.view].name;
+    : { new: runTasks[state.form.task].title, features: 'Features', replay: 'Replay ZIP' }[state.view] ?? projectTools[state.view].name;
   return scope;
 }
 
@@ -1683,7 +1688,7 @@ function renderChat() {
       forecast: ['Choose a forecast horizon', 'Explain expanding backtests', 'How do I check seasonality?'],
       cluster: ['Which inputs should I use?', 'Compare clustering algorithms', 'Explain silhouette scores'],
     }[state.form.task],
-  }[state.view] || (projectRuns().length ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : ['What can MLAgent do?', 'How do I start my first run?', 'Which planner should I use?']);
+  }[state.run?.page === 'replay' ? 'replay' : state.view] || (projectRuns().length ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : ['What can MLAgent do?', 'How do I start my first run?', 'Which planner should I use?']);
   chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'Set up your run'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Talk through your data and settings with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">Saved across tools in this thread.</p></li>`;
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
   updateGoalButton();
@@ -1763,7 +1768,8 @@ function threadContext() {
   if (state.view === 'code') return projectBrief() + '\nCode workspace. Only discuss code explicitly shared by the user.';
   if (state.view === 'lab') return projectBrief() + '\n' + labContext();
   if (state.view === 'studio') return projectBrief() + '\n' + studioContext();
-  return projectBrief() + '\n\n' + (['project', 'projects'].includes(state.view) ? 'Project overview' : runContext());
+  return projectBrief() + '\n\n' + (['project', 'projects'].includes(state.view) ? 'Project overview' : runContext())
+    + (state.run?.page === 'replay' ? '\n' + replayContext() : '');
 }
 
 function runContext() {

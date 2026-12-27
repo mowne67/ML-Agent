@@ -16,18 +16,20 @@ function replayManager({runs, projects, dialog, command}) {
     if(action==='cancel') return cancel(id);
     if(running.has(id)) throw Error('Wait for the current replay to finish.');
     if(!['archive','table','check','rebuild','export'].includes(action)) throw Error('Unknown replay action.');
-    let selection=selections.get(id);
+    // Each run keeps its own checks and chosen table, and an open ZIP has a place of its own.
+    const slot=id+'/'+(action==='archive'?'':dir || '');
+    let selection=selections.get(slot);
     if(action==='archive') {
       const file=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'MLAgent replay',extensions:['zip']}]});
       if(file.canceled) return null;
       selection={archive:file.filePaths[0],key:randomUUID()};
-      selections.set(id,selection);
+      selections.set(slot,selection);
     } else if(dir) {
       if(path.basename(dir)!==dir || dir.startsWith('.') || projects.read().assignments[dir]!==id)
         throw Error('Choose a run in this project.');
-      if(selection?.dir!==dir || opts.reset) {
+      if(!selection || opts.reset) {
         selection={dir};
-        selections.set(id,selection);
+        selections.set(slot,selection);
       }
     } else if(!selection?.archive || opts.key!==selection.key) throw Error('Choose a replay ZIP first.');
     const source=selection.archive || path.join(runs,dir);

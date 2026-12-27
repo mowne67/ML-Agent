@@ -19,7 +19,7 @@
 <body>
   <aside class="side">
     <div class="brand"><img src="icon.svg" alt=""><span>MLAgent</span><button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button><button class="btn icon quiet" type="button" data-action="themes" aria-label="Themes" title="Themes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.7 0 2.3-1.2 1.7-2.5-.7-1.6.2-3 2-3H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z"/><path d="M7.5 12h.01M9.5 8h.01M14.5 8h.01"/></svg></button></div>
-    <button id="all-projects" data-action="projects" title="See every project and sort runs between them"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>All projects<span id="project-count"></span></button>
+    <button id="all-projects" data-action="projects" title="See every project and sort runs between them"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>All projects<span id="project-count"></span></button>
     <div class="project-switch">
       <select id="project-picker" aria-label="Switch project"></select>
       <button class="btn icon" data-action="create-project" title="New project" aria-label="New project">+</button>
@@ -27,7 +27,8 @@
     <nav id="project-nav" aria-label="Project tools"></nav>
     <div class="run-drawer">
       <div class="run-head"><h2 class="side-label side-title">Runs<span id="run-count" class="run-count">0</span></h2>
-    <label class="run-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="run-search" type="search" placeholder="Search" aria-label="Search runs"></label></div>
+        <button id="new-run" class="btn" data-action="new" title="New run" aria-label="New run">+ New</button></div>
+    <label class="run-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="run-search" type="search" placeholder="Search" aria-label="Search runs"></label>
     <ul id="runs" class="projects" aria-label="Runs, grouped by data and target"></ul>
     </div>
     <div id="run-notice" class="side-notice" role="status" aria-live="polite"></div>

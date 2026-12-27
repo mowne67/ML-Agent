@@ -96,14 +96,14 @@ The app drives the same CLI and adds a workspace around it:
 | Tool | What it's for |
 |---|---|
 | **Data Studio** | Import files or a database query, explore quality, transform with SQL, save and compare versions |
-| **Features** | Build feature recipes (interactions, bins, dates, lags) that fit inside CV folds |
 | **New run** | Predict, forecast or cluster. Shows why a column looks leaky before any training. Queue the next run while one trains |
+| **Features** | A step of New run. Build feature recipes (interactions, bins, dates, lags) that fit inside CV folds |
 | **Diagnose** | Compare a run's candidates row by row, pick a cut-off from what mistakes cost, find weak groups, learning curves, calibration |
 | **Try it** | Change inputs and watch the prediction, its range and what moved it. Score a file |
 | **Experiments** | Hand-edit and queue candidates, set latency and size goals, package custom Python as a run |
+| **Reproduce** | Rebuild a run's winner offline and check that fold scores match. Export replay ZIPs |
 | **Agent Lab** | Give a goal, review the agent's proposed experiments, approve and autopilot |
 | **Code** | Open the winner as a Python pipeline, kernel-aware notebooks and console, project environments |
-| **Reproduce** | Rebuild a winner offline and check that fold scores match. Export replay ZIPs |
 | **Production** | Register, gate promotion on checks, serve over local FastAPI, score on a schedule, monitor drift, export Docker or ONNX |
 | **Assistant** | Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP. Answers questions about the app from its guide, and can search Kaggle and Hugging Face when you switch them on |
 
