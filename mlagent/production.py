@@ -83,13 +83,16 @@ def decided(run, folder, record, schema, decision):
         raise ValueError("A threshold needs a two-class model with probabilities.")
     if not 0 <= threshold <= 1:
         raise ValueError("Choose a threshold between 0 and 1.")
-    curve = None
+    curve, k = None, tools.caught(record["profile"])
+    k = 1 if k is None else k   # the cut-off was chosen for this class
     if calibrate:
         # Only predictions the model made for rows it had not seen.
         saved = pd.read_parquet(run / f"oof-{record['winner']['id']}.parquet")
-        curve = isotonic(saved.p1.to_numpy(), (saved.actual == model.classes_[1]).to_numpy())
-    tools.dump(Decided(model, threshold, curve), folder / "predictor.joblib", by_value=schema.get("model") == "custom")
-    return {"threshold": threshold, "calibrate": calibrate}
+        curve = isotonic(saved[f"p{k}"].to_numpy(), (saved.actual == model.classes_[k]).to_numpy())
+    tools.dump(Decided(model, threshold, curve, k), folder / "predictor.joblib", by_value=schema.get("model") == "custom")
+    # Named only when the run chose it, so a version says what its threshold is on.
+    chosen = record["profile"].get("positive")
+    return {"threshold": threshold, "calibrate": calibrate, **({"outcome": chosen} if chosen else {})}
 
 
 def report(reference, stats):

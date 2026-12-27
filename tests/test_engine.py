@@ -92,7 +92,7 @@ def test_seasonality_and_forward_windows(tmp_path):
     assert (pd.to_datetime(table.origin)<pd.to_datetime(table.time)).all()
     np.testing.assert_array_equal(pd.read_csv(folder / "forecast.csv").forecast,[2,6,1,3])
     with pytest.raises(ValueError,match="regular"):
-        analyze(frame.drop(2),"test","forecast",options,tmp_path / "invalid")
+        analyze(frame.iloc[sorted({*range(0,60,3),*range(1,60,7)})],"test","forecast",options,tmp_path / "invalid")
     assert not (tmp_path / "invalid").exists()
 
 

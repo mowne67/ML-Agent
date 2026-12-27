@@ -181,6 +181,8 @@ def html(record: dict, folder) -> str:
     facts = [("Validation score", f"{_num(winner['score'], winner['score_std'])} ± {winner['score_std']:.2g}")]
     if first and first["id"] != winner["id"]:
         facts.append(("Simple baseline", _num(first["score"], first["score_std"])))
+    if prof.get("positive"):
+        facts.append(("Outcome to catch", escape(prof["positive"])))
     facts += [("Rows", f"{prof['n_rows'] + (hold['rows'] if hold else 0):,}"), ("Models tried", str(len(record["experiments"]))),
               ("Finished", str(record.get("finished_utc") or record["started_utc"])[:10])]
     source = (f"Measured once on {hold['rows']:,} rows kept aside from the start."
@@ -215,6 +217,7 @@ def html(record: dict, folder) -> str:
               "The best of several tries looks a little better than it is. Trust the kept-aside score over the validation score."
               if hold else "The best of several tries looks a little better than it is, and no rows were kept aside to check it.",
               "The score holds for rows like these. It says nothing about data that has changed since.",
+              *([f"{prof['blank_targets']:,} rows had no value to predict and were left out."] if prof.get("blank_targets") else []),
               *(["Columns flagged as possible leaks were kept on request: " + escape(", ".join(prof["allowed"])) + "."]
                 if prof.get("allowed") else [])]
     out.append("<h2>How far to trust it</h2><ul>" + "".join(f"<li>{t}</li>" for t in limits) + "</ul>")

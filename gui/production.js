@@ -63,7 +63,7 @@ function prodCard(d,v) {
   return `<div class="prod-line"><h2>${esc(modelName(v.winner.model))}</h2><span class="prod-stage ${v.stage}">${esc(v.stage)}</span><span class="dim">${esc(v.task)}</span></div>
     <div class="prod-metrics">${info.map(([k,n])=>`<div>${k}<strong>${esc(n)}</strong></div>`).join('')}</div>
     <p>From ${esc(basename(v.source))} · ${esc(when(v.created))} ${run?`<button class="link" data-action="open-run" data-dir="${esc(v.run)}">Inspect run ↗</button>`:''}</p>
-    ${v.decision?`<p>Operating point: threshold <b>${fmt(v.decision.threshold)}</b>${v.decision.calibrate?' on isotonic-calibrated probabilities':''}. Validation scores describe the model before this choice.</p>`:''}
+    ${v.decision?`<p>Operating point: threshold <b>${fmt(v.decision.threshold)}</b>${v.decision.outcome?` for “${esc(v.decision.outcome)}”`:''}${v.decision.calibrate?' on isotonic-calibrated probabilities':''}. Validation scores describe the model before this choice.</p>`:''}
     <h2>Promotion checks</h2>
     ${!d.data.rules.length?'<p class="dim">No checks yet. Add rules every model of this project must pass before promotion.</p>'
       :v.checks?prodResults(v.checks):'<p class="dim">Not judged against the current checks and production version.</p>'}

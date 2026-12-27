@@ -7,6 +7,20 @@
   score compares with the same version's earlier checks.
 - Keep the last 100 outcomes of each schedule, failures included.
 - Fix smeared axis labels on charts, and labels that overlapped at the right edge.
+- Read CSV files as spreadsheets really save them: separated by semicolons, tabs or `|`, with
+  decimal commas, and in Windows or UTF-16 encoding.
+- Leave out rows without a target value and say how many, instead of refusing the table.
+- Train when one of several classes has a single row. The row stays in training and out of the
+  holdout.
+- Choose whether a target is predicted as categories or as a number, with **Predict it as** in
+  New run or `--task`. Ratings and counts were always taken as categories.
+- Forecast series with missing periods. They repeat an earlier value, or count as zero for
+  days when nothing happened, and backtests do not score values that were filled in.
+- Say what is wrong when a two-class table has too few rows of one class.
+- Choose which of two classes a run is asked to catch, with **Outcome to catch** in New run
+  or `--positive`. Average precision, the cut-off in Diagnose, the chance in Try it and a
+  registered threshold follow it. It was always the second class in sort order, such as
+  `legit` of `fraud` and `legit`, and still is when nothing is chosen.
 
 ## 0.25.0
 

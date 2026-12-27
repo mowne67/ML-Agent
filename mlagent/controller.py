@@ -30,6 +30,8 @@ SCREEN_FROM = 5    # screening starts once the development rows are this many ti
 class RunConfig:
     target: str
     metric: str | None = None          # None resolves from the task at profile time
+    task: str | None = None            # classification or regression; None decides from the target's values
+    positive: str | None = None        # of two classes, the one to catch; None counts the second
     budget_s: float = 300.0
     max_experiments: int = 14          # the baseline and the whole offline sequence
     max_tokens: int = 200_000    # planner token cap; only the LLM planner spends these
@@ -80,8 +82,11 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
     # Split columns decide where rows go, then leave: as features they would leak
     # (a patient id) or be useless on new data (a timestamp the model never saw).
     split_cols = [c for c in (cfg.group_col, cfg.time_col) if c]
+    total = len(df)
+    df = tools.labeled(df, cfg.target)
+    blank = total - len(df)
     df, hold = tools.split_holdout(df, cfg.target, cfg.holdout, seed=cfg.seed,
-                                   group_col=cfg.group_col, time_col=cfg.time_col)
+                                   group_col=cfg.group_col, time_col=cfg.time_col, task=cfg.task)
     groups = df[cfg.group_col].to_numpy() if cfg.group_col else None
     ordered = cfg.time_col is not None
     if groups is not None and df[cfg.group_col].nunique() < cfg.folds:
@@ -93,7 +98,17 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
     hold = None if hold is None else hold.drop(columns=split_cols)
 
     # 1. Understand
-    prof = tools.profile(df, cfg.target, seed=cfg.seed, groups=groups, ordered=ordered)
+    prof = tools.profile(df, cfg.target, seed=cfg.seed, groups=groups, ordered=ordered, task=cfg.task)
+    if blank:
+        prof["blank_targets"] = blank
+    if cfg.positive is not None:
+        names = tools.outcomes(prof)
+        if not names:
+            raise ValueError(f"An outcome to catch needs a target with two classes, and {cfg.target!r} "
+                             + ("is a number." if prof["task"] == "regression" else f"has {len(prof['classes'])}."))
+        if str(cfg.positive) not in names:
+            raise ValueError(f"{cfg.positive!r} is not a value of {cfg.target!r}. Choose {names[0]} or {names[1]}.")
+        prof["positive"] = str(cfg.positive)
     # the planner is told what it is being judged on
     prof["structured_split"] = bool(split_cols)
     prof["metric"] = cfg.metric or tools.default_metric(prof["task"], df[cfg.target])
@@ -153,6 +168,16 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     y = df[cfg.target]
     X = df.drop(columns=[cfg.target])
     metric = prof["metric"]
+    # The metric as this run counts it: average precision and a few others score one class of two.
+    scoring = tools.scorer(metric, tools.caught(prof))
+    balance = prof.get("class_balance", {})
+    if len(balance) == 2:
+        rare = min(balance, key=balance.get)
+        if balance[rare] == 1:   # some fold would train on a single class
+            raise ValueError(f"Only one row to learn from has {cfg.target} = {rare}. Add more examples of it.")
+        if metric == "roc_auc" and balance[rare] < cfg.folds:
+            raise ValueError(f"Only {balance[rare]} rows to learn from have {cfg.target} = {rare}. ROC AUC needs one in each "
+                             f"of the {cfg.folds} folds. Add more examples of it or choose another metric.")
     folds = tools._cv(prof["task"], cfg.folds, cfg.seed, y, groups, ordered)
     partitions = reproduce.partition_ids(df, hold, folds)
     if replay and replay.partitions and replay.partitions != partitions:
@@ -306,7 +331,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     def screen(pipe, record):
         """Score one candidate on the sample. Return why it is not worth the full table, if it is not."""
         try:
-            quick = tools.evaluate(pipe, X.iloc[sample], y.iloc[sample], prof["task"], metric, seed=cfg.seed,
+            quick = tools.evaluate(pipe, X.iloc[sample], y.iloc[sample], prof["task"], scoring, seed=cfg.seed,
                                    folds=3, groups=None if groups is None else groups[sample], ordered=ordered)
         except Exception:   # a class too rare for the sample says nothing about the model
             return None
@@ -328,7 +353,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
             weak = screen(pipe, record) if sample is not None and record["stage"] != "ensemble" else None
             if weak:
                 return record | {"status": "pruned", "error": weak}
-            record |= tools.evaluate(pipe, X, y, prof["task"], metric, seed=cfg.seed, folds=cfg.folds,
+            record |= tools.evaluate(pipe, X, y, prof["task"], scoring, seed=cfg.seed, folds=cfg.folds,
                                      groups=groups, ordered=ordered,
                                      prune=planner.check if sweep and record["stage"] == "iterate" else None,
                                      predictions=out_dir / f"oof-{record['id']}.parquet")
@@ -490,7 +515,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     # Columns the winner dropped were never seen by the model; reporting an importance
     # for them is noise that reads like a finding.
     used = [c for c in X.columns if c not in set(winning_plan.drop_columns)]
-    run_record["importances"] = tools.explain(pipe, X, y, prof["task"], metric, seed=cfg.seed,
+    run_record["importances"] = tools.explain(pipe, X, y, prof["task"], scoring, seed=cfg.seed,
                                               groups=groups, ordered=ordered)
     run_record["importances"] = [r for r in run_record["importances"] if r["column"] in used]
 
@@ -499,7 +524,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
         run_record["replay"] = reproduce.compare(replay, run_record, recipe["environment"])
     spread = tools.run_range(out_dir, run_record, {"task": prof["task"]})
     if not replay and hold is not None and "holdout" not in run_record:
-        raw = tools.score_holdout(pipe, X, y, hold, cfg.target, metric, cfg.seed, spread)
+        raw = tools.score_holdout(pipe, X, y, hold, cfg.target, scoring, cfg.seed, spread)
         run_record["holdout"] = {"rows": len(hold), "score": round(_display(raw["score"], metric), 6),
                                  "interval": _span(raw["interval"], metric),
                                  **({"covered": raw["covered"]} if "covered" in raw else {})}
@@ -672,8 +697,10 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
         f"# MLAgent run report",
         "",
         f"- Target: `{prof['target']}` ({prof['task']})",
-        f"- Data: {prof['n_rows']} rows x {prof['n_features']} features",
+        f"- Data: {prof['n_rows']} rows x {prof['n_features']} features"
+        + (f", after leaving out {prof['blank_targets']} without a target value" if prof.get("blank_targets") else ""),
         f"- Metric: `{run_record['config']['metric']}`",
+        *([f"- Outcome to catch: `{prof['positive']}`"] if prof.get("positive") else []),
         f"- Validation: {run_record['validation_protocol']['folds']}-fold "
         f"{run_record['validation_protocol']['cv']}, seed {run_record['validation_protocol']['seed']}",
         f"- Planner: {run_record['planner']}"
