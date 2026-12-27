@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.27.0
 
 - See every project on one page. **All projects**, above the project picker, shows what
   each project holds and what it is waiting for, and edits or adds projects.
