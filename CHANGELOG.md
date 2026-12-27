@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Let the assistant search Kaggle and Hugging Face, or an MCP server you add. Switch them on
+  under **Connections** in **Assistant settings**. Searches run by themselves; a submission,
+  an upload or any call to your own server asks you first.
+- Give the assistant guides for scikit-learn and statsmodels, which it reads before it works
+  with them.
+- Say which tools OpenCode used, and mark a Codex tool call that failed.
+
 ## 0.28.0
 
 - Use any VS Code colour theme. The new palette button beside the app name searches Open VSX,

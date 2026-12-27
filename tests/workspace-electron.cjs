@@ -13,10 +13,11 @@ fs.cpSync('gui', path.join(root, 'gui'), { recursive: true, filter: f => path.ba
 // Stub the provider boundary so this test never invokes a user's agent or login.
 const child = require('node:child_process');
 const spawn = child.spawn;
-const contexts = [];
+const contexts = [], launches = [];
 child.spawn = (command, args, options) => {
   if (command !== 'claude') return spawn(command, args, options);
   contexts.push(args[args.indexOf('--append-system-prompt') + 1]);
+  launches.push(args);
   return spawn('/bin/sh', ['-c', `read -r message && echo '{"type":"result"}'`], options);
 };
 require(path.join(root, 'gui/main.js'));
@@ -119,6 +120,20 @@ app.whenReady().then(async () => {
   await until("chat.working === null && chat.items.length");
   assert.match(contexts[0], /Only pre-harvest signals/);
   assert.match(contexts[0], /docs\/guide\.md in that folder is the complete guide/);
+  // Connections are off until chosen; then Claude Code gets the servers and must ask before using them.
+  assert.ok(!launches[0].includes('--settings') && !contexts[0].includes('outside services'));
+  await exec("document.body.classList.contains('chat-hidden') && actions['chat-toggle'](); $('agent-options').showPopover(); $('chat-links').querySelector('details').open=true; $('chat-links').querySelector('[name=kaggle]').click(); $('link-form').elements.name.value='kaggle'; $('link-form').elements.url.value='https://example.com/mcp'; $('link-form').requestSubmit()");
+  assert.deepEqual(await exec("prefs.connections"), { custom: [], kaggle: true });   // a taken name is refused
+  await exec("$('link-form').elements.name.value='my-docs'; $('link-form').elements.name.dispatchEvent(new Event('input',{bubbles:true})); $('link-form').requestSubmit()");
+  assert.match(await exec("$('chat-custom').textContent"), /my-docs/);
+  await exec("enqueue('Find a dataset')");
+  await until("chat.working === null && chat.items.some(i => i.text === 'Find a dataset')");
+  const given = flag => JSON.parse(launches.at(-1)[launches.at(-1).indexOf(flag) + 1]);
+  assert.deepEqual(Object.keys(given('--mcp-config').mcpServers), ['kaggle', 'my-docs', 'mlagent']);
+  assert.deepEqual(given('--settings').permissions.ask, ['mcp__kaggle', 'mcp__my-docs']);
+  assert.match(contexts.at(-1), /outside services as MCP servers: kaggle, my-docs/);
+  await exec("$('chat-links').querySelector('[name=kaggle]').click(); $('chat-custom').querySelector('button').click(); $('agent-options').hidePopover(); actions['chat-toggle']()");
+  assert.deepEqual(await exec("prefs.connections"), { custom: [], kaggle: false });
   assert.match(contexts[0], /project conversation[\s\S]*Identify the cultivar/);
   assert.equal(await exec("document.querySelector('#project-nav [aria-current]').dataset.view"), 'project');
   await exec("chatInput.value = 'draft for overview'; document.querySelector('[data-task=forecast]').click()");

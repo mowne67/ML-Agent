@@ -1544,6 +1544,7 @@ const remembered = (key, fallback) => { try { return JSON.parse(localStorage.get
 const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a convenience only */ } };
 const prefs = remembered('mlagent.chat', { access: 'auto', claude: { model: '', effort: '' }, codex: { model: '', effort: '' } });
 prefs.opencode ??= { model: '', effort: '' };   // saved before OpenCode joined
+prefs.connections ??= { custom: [] };   // outside MCP servers, all off at first; connections.cjs checks them
 const diffs = new Map();   // "base head path" -> { open, html }, so a re-render keeps an opened diff open
 const $ = (id) => document.getElementById(id);
 const chatLog = $('chat-log');
@@ -1718,6 +1719,18 @@ function renderPickers() {
   $('chat-access').value = prefs.access;
 }
 
+function renderConnections() {
+  for (const box of $('chat-links').querySelectorAll('[type=checkbox]')) box.checked = !!prefs.connections[box.name];
+  $('chat-custom').innerHTML = prefs.connections.custom.map((c) => `<li><span title="${esc(c.url)}">${esc(c.name)}</span>
+    <button class="link" type="button" data-remove="${esc(c.name)}" aria-label="Remove ${esc(c.name)}">Remove</button></li>`).join('');
+}
+// A queued message keeps the connections it was sent with, so the choice is replaced, never changed in place.
+function connect(change) {
+  prefs.connections = { ...prefs.connections, ...change };
+  remember('mlagent.chat', prefs);
+  renderConnections();
+}
+
 // The chat and the planner picker share one list per agent.
 async function loadModels(agent = chat.agent) {
   if (!Object.hasOwn(chat.models, agent) || chat.models[agent]) return;
@@ -1823,7 +1836,7 @@ async function syncChat() {
 
 // Messages wait in the queue until the agent is free; the settings are the ones in force when each was written.
 function enqueue(text, agent = chat.agent) {
-  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + researchContext() + '\n' + threadContext(), access: prefs.access, ...prefs[agent] });
+  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + researchContext() + '\n' + threadContext(), access: prefs.access, connections: prefs.connections, ...prefs[agent] });
   chat.files = [];
   pump();
   renderChat();
@@ -1907,6 +1920,23 @@ $('chat-model').addEventListener('change', (e) => {
   renderPickers();
 });
 $('chat-effort').addEventListener('change', (e) => { prefs[chat.agent].effort = e.target.value; remember('mlagent.chat', prefs); });
+$('chat-links').addEventListener('change', (e) => { if (e.target.type === 'checkbox') connect({ [e.target.name]: e.target.checked }); });
+$('chat-custom').addEventListener('click', (e) => {
+  const { remove } = e.target.dataset;
+  if (remove) connect({ custom: prefs.connections.custom.filter((c) => c.name !== remove) });
+});
+$('link-form').addEventListener('input', () => $('link-form').elements.name.setCustomValidity(''));
+$('link-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const { name, url } = Object.fromEntries(new FormData(e.target));
+  if (['mlagent', 'kaggle', 'huggingface', ...prefs.connections.custom.map((c) => c.name)].includes(name)) {
+    e.target.elements.name.setCustomValidity('This name is taken.');
+    return e.target.reportValidity();
+  }
+  connect({ custom: [...prefs.connections.custom, { name, url }] });
+  e.target.reset();
+});
+renderConnections();
 $('chat-access').addEventListener('change', (e) => { prefs.access = e.target.value; remember('mlagent.chat', prefs); renderChat(); });
 
 // Diffs load when first opened. 'toggle' does not bubble, so it is caught on the way down.

@@ -72,6 +72,20 @@
       <label><span>Reasoning</span><select id="chat-effort" aria-label="Reasoning effort"></select></label>
       <label><span>Assistant mode</span><select id="chat-mode"></select></label>
       </div>
+      <div id="chat-links" role="group" aria-labelledby="chat-links-title">
+        <h3 id="chat-links-title">Connections</h3>
+        <label class="check"><input type="checkbox" name="kaggle"><span>Kaggle<small>Datasets, notebooks and competitions</small></span></label>
+        <label class="check"><input type="checkbox" name="huggingface"><span>Hugging Face<small>Models, datasets and papers</small></span></label>
+        <ul id="chat-custom" aria-label="Servers you added"></ul>
+        <details><summary>Add your own</summary>
+          <form id="link-form">
+            <label><span>Name</span><input name="name" required maxlength="31" pattern="[a-z0-9][a-z0-9\-]*" placeholder="mlflow" title="Small letters, digits and hyphens" autocomplete="off" spellcheck="false"></label>
+            <label><span>MCP server address</span><input name="url" type="url" required pattern="https://.+|http://(localhost|127\.0\.0\.1)([:\/].*)?" placeholder="https://…/mcp" title="An https:// address, or one on this computer" autocomplete="off"></label>
+            <button class="btn">Add</button>
+          </form>
+        </details>
+        <p class="dim">What the assistant sends to a connection leaves this computer. Searches and reads on Kaggle and Hugging Face run by themselves. Anything else asks you first.</p>
+      </div>
       <button class="btn quiet" data-action="chat-new">Clear conversation</button>
     </div>
     <p class="chat-scope" id="chat-scope"></p>
