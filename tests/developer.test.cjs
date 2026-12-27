@@ -7,13 +7,13 @@ const {setTimeout: delay} = require('node:timers/promises');
 const {developer} = require('../gui/developer.cjs');
 const {workspace} = require('../gui/workspace.cjs');
 
-function fixture(t) {
+function fixture(t, options={}) {
   const runs = fs.mkdtempSync(path.join(os.tmpdir(),'mlagent-code-'));
   const projects = workspace(runs);
   const second = projects.save({name:'Second',goal:'',notes:''}).id;
   const events = [];
   const dev = developer({root:process.cwd(),runs,projects,python:process.env.MLAGENT_PYTHON ||
-    path.resolve('.venv/bin/python'),send:event=>events.push(event)});
+    path.resolve('.venv/bin/python'),send:event=>events.push(event),...options});
   t.after(()=>{dev.close(); fs.rmSync(runs,{recursive:true,force:true});});
   const request = (action,options={},id='local')=>dev.request(id,{action,...options});
   async function wait(predicate) {
@@ -100,6 +100,14 @@ test('environment changes require idle sessions and cannot install into app Pyth
   await assert.rejects(request('environment',{op:'install',spec:'requests'}),/project environment/);
   await request('console',{token:'c',source:'1'});
   await assert.rejects(request('environment',{op:'create'}),/Reset/);
+});
+
+test('packages are read with the uv the app carries', async t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'mlagent-uv-')), uv=path.join(folder,'uv');
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  fs.writeFileSync(uv,`#!/bin/sh\necho '[{"name":"carried","version":"1"}]'\n`,{mode:0o755});
+  const {request}=fixture(t,{uv});
+  assert.equal((await request('environment',{op:'list'})).packages[0].name,'carried');
 });
 
 test('project Python, package operations and editor selection are scoped to a project',async t=>{

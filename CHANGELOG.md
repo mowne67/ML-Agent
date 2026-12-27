@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.28.1
+
+- Fit narrow windows. In half a screen on a tiling Linux desktop, the right side of the app was
+  cut off, with **Register model** and **Assistant** out of reach.
+- Fix **Environment** in Code on computers without uv. The app now uses the copy it carries.
+- Turn off the usage reports ONNX Runtime, a bundled library, sends to Microsoft. Set
+  `ORT_DISABLE_TELEMETRY=0` to allow them.
+- Stop the first setup question from keeping a processor core busy on Linux.
+- Show code in a fixed-width font on Linux desktops that replace missing fonts, and hide the
+  menu bar while MLAgent sets up.
+
 ## 0.28.0
 
 - Use any VS Code colour theme. The new palette button beside the app name searches Open VSX,

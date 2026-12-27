@@ -15,6 +15,8 @@
   --rail-width: 240px; --chat-width: 342px;
   color-scheme: dark;
 }
+/* Linux may answer "Menlo" with whatever font replaces it, even a proportional one. */
+:root[data-os=linux] { --mono: monospace; }
 :root[data-theme="light"] {
   --paper: #ffffff; --surface: #fff; --surface-hover: #f0f1f8;
   --fg: #192038; --dim: #606981; --rule: #dfe2ed;
@@ -656,8 +658,9 @@ dialog .error:empty { display: none; }
 [data-tour=projects] .project-switch, [data-tour=data] #project-nav [data-view=features], [data-tour=train] #project-nav [data-view=code], [data-tour=ship] #project-nav [data-view=production] { anchor-name: --tour-to; }
 :root:not([data-tour=welcome]) #tour {
   position-anchor: --tour-from; position-area: right span-bottom; position-visibility: always; inset: auto; margin: 16px;
-  position-try-fallbacks: right span-top, bottom span-right, top span-right;
+  position-try-fallbacks: right span-top, --tour-below, top span-right;
 }
+@position-try --tour-below { position-anchor: --tour-to; position-area: bottom span-right; }
 /* No fallbacks here. A fallback that fitted one step would carry over to the next until this list changes. */
 :root[data-tour=assistant] #tour { position-area: bottom span-left; position-try-fallbacks: none; }
 :root[data-tour=start] #tour { position-area: bottom span-right; position-try-fallbacks: none; }

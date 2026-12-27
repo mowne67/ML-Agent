@@ -7,6 +7,8 @@ set -e
 cd "$(dirname "$0")/.."
 ARCH="${1:-$(docker version --format '{{.Server.Arch}}')}"
 OUT="$PWD/dist/linux-test/$ARCH"
+# Each checkout has its own images, so two can run at once without testing each other's code.
+TAG="$ARCH-$(pwd | cksum | cut -d' ' -f1)"
 rm -rf "$OUT" && mkdir -p "$OUT" && chmod 777 "$OUT"
 # Tracked and new files only, so no runs, environments or secrets reach the image.
 image() {
@@ -14,15 +16,15 @@ image() {
   git ls-files -coz --exclude-standard | xargs -0 tar --format=ustar -cf - |
     docker build --quiet --platform "linux/$ARCH" -f tests/linux.Dockerfile --target "$target" "$@" -
 }
-image test -t "mlagent-test:$ARCH"
-image installed -t "mlagent-installed:$ARCH"
+image test -t "mlagent-test:$TAG"
+image installed -t "mlagent-installed:$TAG"
 image files -o dist
 
 # Chromium's sandbox stays on; Docker's own filter would block it.
 part() {
   name=$1 cores=$2 image=$3; shift 3
   if docker run --rm --init --platform "linux/$ARCH" --cpuset-cpus="$cores" --shm-size=512m --security-opt seccomp=unconfined \
-    -v "$OUT:/out" "mlagent-$image:$ARCH" "$@" > "$OUT/$name.log" 2>&1; then echo "ok    $name"
+    -v "$OUT:/out" "mlagent-$image:$TAG" "$@" > "$OUT/$name.log" 2>&1; then echo "ok    $name"
   else echo "FAIL  $name: see $OUT/$name.log"; touch "$OUT/failed"; fi
 }
 desktop() { part "$1" "$2" test dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' gui/node_modules/electron/dist/electron "tests/$1-electron.cjs"; }
