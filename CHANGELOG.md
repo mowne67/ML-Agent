@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.28.2
+
+- Blend the Mac title bar into the app. The strip behind the window buttons takes the colours of
+  the panels below it, in dark mode, light mode and every VS Code theme.
+
 ## 0.28.1
 
 - Fit narrow windows. In half a screen on a tiling Linux desktop, the right side of the app was
