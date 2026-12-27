@@ -77,6 +77,8 @@ def cancel(root: Path, keys: list[str]) -> None:
     """Drop schedules whose data or project is about to be deleted."""
     folder = root / '.schedules'
     with run_lease(folder):
+        if any((e.get('last') or {}).get('running') for e in entries(root) if e['key'] in keys):
+            raise ValueError('A scheduled job is using this now. Try again when it finishes.')
         for key in keys:
             (folder / f'{key}.json').unlink(missing_ok=True)
 

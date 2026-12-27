@@ -514,7 +514,7 @@ app.whenReady().then(async () => {
   await exec("refreshSchedules()");
   await exec("main.querySelector('[aria-label=\"Delete v2\"]').click()");
   await until("!studioState().busy && studioState().error");
-  assert.match(await exec("studioState().error"), /scheduled job is using this/);
+  assert.match(await exec("studioState().error"), /^A scheduled job is using this/);
   assert.ok(fs.existsSync(version.path));
   planned(null);
   await exec("main.querySelector('[aria-label=\"Delete v2\"]').click()");

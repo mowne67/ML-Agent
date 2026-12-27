@@ -363,6 +363,7 @@ async function deleteProject() {
   try {
     await api.trashProject(p.id);
     projects = projects.filter(x => x !== p);
+    if (state.live?.project === p.id) state.live = null;   // a failed run is still held as the live one
     if (state.lastRun?.project === p.id) state.lastRun = null;
     $('editor').close();
     if (project === p) await switchProject(projects[0]);

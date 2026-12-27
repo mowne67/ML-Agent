@@ -207,6 +207,7 @@ function bindResearch() {
     try {
       owner.threads = await api.trashThread(owner.id, thread.id);
       d.threadDrafts.delete(thread.id);
+      if (d.lab) delete d.lab.saved.pending[thread.id];
       localStorage.removeItem(focusKey(owner.id, thread.id));
     } catch (err) { alert(errText(err)); }
     renderResearch();

@@ -228,6 +228,8 @@ still apply to a dataset and target across the checkout.
 models, analyses, code and conversations to the system Trash and stops its schedules. The
 project itself cannot be restored. A run put back in `runs/` opens in **Local workspace**, which
 cannot be deleted. Stop the project's run and empty its queue first. Empty the Trash to free the disk space.
+To keep a run, move it to another project first. It keeps its scores and model, but its dataset
+version is deleted with the project, so it can no longer be resumed, forked or checked against its rows.
 
 ### Tabs
 
@@ -250,7 +252,7 @@ has its own setup draft during the session. **New run** returns to that draft.
 Saved datasets, feature sets, code files, runs, project memory and the single pending
 Agent Lab proposal are shared within the project.
 **Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
-the Trash. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
+the Trash and drops its open Agent Lab proposal. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
 be deleted. Empty it with **Clear conversation** in the assistant settings.
 Unsent messages and attachments survive tab switches during the session.
 After **Reset setup** or a dataset replacement, **Restore setup** brings back
@@ -387,7 +389,8 @@ rows and 512 columns. Processing runs in memory.
   local source file again. **Train on v…** uses the selected saved version.
 - **Versions** → **Delete** moves one version to the system Trash, and **Delete all versions**
   moves the whole dataset. Do this after importing the wrong file or a sensitive one, or to
-  save disk space, then empty the Trash. Runs trained on a deleted version keep their models and scores
+  save disk space, then empty the Trash. Other versions keep their own copy of the rows, so
+  delete all of them to remove a sensitive file. Runs trained on a deleted version keep their models and scores
   but can no longer be resumed, forked or checked against its rows. Schedules that read it stop. To undo
   it, put the folder back and reopen MLAgent.
 - Studio supplies column names and summary counts to the project assistant when
@@ -903,12 +906,13 @@ To manage the same schedules from the CLI:
 ```bash
 uv run mlagent schedule set --run-dir runs/<id> --every daily
 uv run mlagent schedule list
+uv run mlagent schedule cancel --keys <key>
 uv run mlagent schedule worker
 uv run mlagent schedule set --run-dir runs/<id> --every off
 uv run mlagent schedule score --registry runs/.workspace/production/<project-id> --model churn --data new.csv --output scored.csv --every daily
 ```
 
-`--every` takes `daily`, `weekly` or `off`. The CLI `set` command saves the schedule. Run `worker` to execute due jobs. Each schedule
+`--every` takes `daily`, `weekly` or `off`. The CLI `set` command saves the schedule. Run `worker` to execute due jobs. `cancel` removes schedules by the keys that `list` prints, unless one is running. Each schedule
 keeps its last 100 outcomes, which `schedule list` prints as `history`, and its latest log. Changing how
 often it runs keeps them and turning it off deletes them. The checks of a scored model stay in its registry. Model packaging remains automatic and deployment remains
 a human decision.

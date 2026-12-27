@@ -79,6 +79,13 @@ function agentLab({ root, projects, python, runs, start }) {
     if (added.length) save(id,state);
     return {state,added};
   }
+  // A deleted thread takes its open proposal with it.
+  function forget(id, thread) {
+    const state = read(id);
+    if (!state.pending[thread]) return;
+    delete state.pending[thread];
+    save(id,state);
+  }
   async function request(id, o) {
     const state = read(id);
     const thread = o.thread ?? 'main';
@@ -140,6 +147,6 @@ function agentLab({ root, projects, python, runs, start }) {
     state.history.unshift(entry);
     return {state:save(id,state),launch};
   }
-  return {read,request,collect,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
+  return {read,request,collect,forget,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
 }
 module.exports={agentLab};

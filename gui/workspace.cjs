@@ -63,7 +63,10 @@ function workspace(root) {
   function removeFeatures(id, set) {
     const data = read();
     const p = project(id, data);
-    p.featureSets = (p.featureSets || []).filter(s => s.id !== set);
+    const gone = p.featureSets?.find(s => s.id === set);
+    if (!gone) throw Error('Unknown feature set.');
+    p.featureSets = p.featureSets.filter(s => s !== gone);
+    for (const s of p.featureSets) if (s.parent === set) s.parent = gone.parent;   // what branched from it keeps its history
     write(data);
     return p.featureSets;
   }

@@ -94,6 +94,10 @@ test('feature versions branch without changing saved inputs or crossing projects
   // A new set never takes the number of one that is still there.
   assert.deepEqual(store.removeFeatures(p.id, first.id).map(s => s.version), [2]);
   assert.equal(store.saveFeatures(p.id, recipe, null).version, 3);
+  // What branched from a deleted set moves up to its parent.
+  const leaf = store.saveFeatures(p.id, recipe, sets[1].id);
+  assert.equal(store.removeFeatures(p.id, sets[1].id).find(s => s.id === leaf.id).parent, null);
+  assert.throws(() => store.removeFeatures(p.id, sets[1].id), /Unknown feature set/);
 });
 
 test('research threads have project-bound paths and validated branch parents', t => {

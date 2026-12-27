@@ -125,7 +125,7 @@ ipcMain.handle('trash-run', async (_e, dir) => {
   threads.delete(dir);
 });
 const python = (args) => new Promise((resolve, reject) => execFile(PYTHON, args, { cwd: ROOT },
-  (error, _out, err) => (error ? reject(new Error(lastLine(err))) : resolve())));
+  (error, _out, err) => (error ? reject(new Error(lastLine(err).replace(/^\w+Error: /, ''))) : resolve())));
 // A schedule or a terminal can still be training into an unfinished run. Python holds this lock while it does.
 async function idle(folders) {
   const open = folders.filter((folder) => {
@@ -139,7 +139,6 @@ async function unschedule(needs) {
   if (!fs.existsSync(folder)) return;
   const found = fs.readdirSync(folder).filter((name) => name.endsWith('.json'))
     .map((name) => JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8'))).filter(needs);
-  if (found.some((s) => s.last?.running)) throw new Error('A scheduled job is using this now. Try again when it finishes.');
   if (found.length) await python(['-m', 'mlagent.cli', 'schedule', 'cancel', `--root=${RUNS}`, '--keys', ...found.map((s) => s.key)]);
 }
 ipcMain.handle('trash-datasets', async (_e, id, versions) => {
@@ -155,7 +154,9 @@ ipcMain.handle('trash-thread', async (_e, id, thread) => {
   if (turn?.thread === key) throw new Error('Stop the agent conversation before deleting this thread.');
   if (fs.existsSync(file)) await shell.trashItem(file);
   threads.delete(key);
-  return projects.removeThread(id, thread);
+  const left = projects.removeThread(id, thread);
+  try { lab.forget(id, thread); } catch { /* an unreadable file has no proposal to drop */ }
+  return left;
 });
 ipcMain.handle('trash-project', async (_e, id) => {
   projects.project(id);
@@ -176,6 +177,7 @@ ipcMain.handle('trash-project', async (_e, id) => {
   production.close(id);
   studio.close(studioFolder(id));
   replays.request(id, { action: 'cancel' });
+  lab.request(id, { action: 'cancel' }).catch(() => { /* an unreadable file is moved with the rest */ });
   // The project leaves the index last, so a failure on the way can be tried again.
   for (const item of [...folders, ...projects.files(id)]) await shell.trashItem(item);
   projects.removeProject(id);

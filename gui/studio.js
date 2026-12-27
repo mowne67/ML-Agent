@@ -83,13 +83,15 @@ async function studioRequest(options) {
 const trainingOn = paths => [state.live?.running && state.live, ...state.queued].some(r => r && paths.has(r.data));
 
 async function deleteVersions(list) {
-  const owner = project, d = studioState(), here = desk();
+  const owner = project, d = studioState();
   const paths = new Set(list.map(m => m.path)), name = list.length > 1 ? `all ${list.length} versions of “${list[0].name}”` : `“${studioName(list[0])}”`;
   if (d.busy || state.form.busy) return alert('Wait for the current step to finish.');
   if (trainingOn(paths)) return alert('A run is training on this data or waiting to. Stop it or remove it from the queue first.');
   const used = state.runs.filter(r => paths.has(r.data)).length;
   const scheduled = [...Object.values(schedules), ...scoring].some(s => paths.has(s.data));
+  const kept = d.library.some(m => m.family === list[0].family && !paths.has(m.path));
   if (!confirm([`Move ${name} to the Trash?`,
+    kept && 'Other versions keep their own copy of the rows.',
     used && `${plural(used, 'run')} trained on this data. Their models and scores stay, but they can no longer be resumed, forked or checked against its rows.`,
     scheduled && 'Schedules that read it stop.',
     'To undo this, put the folder back and reopen MLAgent.'].filter(Boolean).join(' '))) return;
@@ -98,15 +100,17 @@ async function deleteVersions(list) {
   render();
   try {
     await api.trashDatasets(owner.id, list.map(m => m.id));
-    const library = d.library.filter(m => !paths.has(m.path));
-    // Every thread of the project can have the version open or in a run setup.
-    for (const s of [here, ...(here.threadDrafts?.values() || [])]) {
-      if (paths.has(s.studio?.meta?.path)) s.studio = newStudio();
-      if (s.studio) Object.assign(s.studio, { library, diff: null, other: '' });
-      if (paths.has(s.form.data)) s.form = newForm();
+    // Every thread can have the version open or in a run setup, also in another project that a run on it was moved to.
+    for (const s of [...desks.values()].flatMap(k => [k, ...(k.threadDrafts?.values() || [])])) {
+      if (s.studio) {
+        const library = s.studio.library.filter(m => !paths.has(m.path));
+        if (paths.has(s.studio.meta?.path)) s.studio = newStudio(library);
+        else if (library.length < s.studio.library.length) Object.assign(s.studio, { library, diff: null, other: '', preview: null });
+      }
+      if (paths.has(s.form?.data)) s.form = newForm();
       if (paths.has(s.previousSetup?.data)) s.previousSetup = null;
     }
-    if (project === owner) state.form = here.form;
+    state.form = desk().form;
     if (scheduled) refreshSchedules();
   } catch (err) { d.error = errText(err); }
   d.busy = false;
