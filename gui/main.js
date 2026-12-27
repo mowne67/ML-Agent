@@ -302,6 +302,7 @@ ipcMain.handle('start-run', (_e, o) => {
     'run', '--events',
     ...(o.sourceRun ? [`--recipe=${path.join(insideRuns(o.sourceRun), 'recipe.json')}`, `--parent-run=${o.sourceRun}`] : []), `--out=${path.join(RUNS, name)}`,
     `--target=${str(o.target, 'target')}`, ...splitFlags(o),
+    `--positive=${o.positive ? str(o.positive, 'outcome') : ''}`,   // empty also drops what a forked recipe chose
     `--planner=${o.planner}`,
     ...(o.metric ? [`--metric=${str(o.metric, "metric")}`] : []),
     ...(o.model && o.planner !== 'fake' ? [`--model=${model(o.model)}`] : []),

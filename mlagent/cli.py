@@ -82,6 +82,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--parent-run", help="run directory this experiment branches from")
     r.add_argument("--features", type=json.loads, help="feature set as JSON")
     r.add_argument("--task", choices=TASKS, default="auto", help=TASK_HELP)
+    r.add_argument("--positive", default=None,
+                   help="of two classes, the one to catch: average precision, f1, precision and recall score it, "
+                        "and the cut-off and Try it follow it (default: the second in sort order)")
     r.add_argument("--metric", default=None, help="sklearn scorer name; defaults from the task")
     r.add_argument("--budget", type=float, default=300.0, help="wall-clock seconds")
     r.add_argument("--max-experiments", type=int, default=14)
@@ -315,7 +318,8 @@ def _run(args) -> int:
         args.max_experiments = len(ManualPlanner.model_validate(args.queue).candidates)
     out_dir = Path(args.out or Path("runs") / datetime.now().strftime("%Y%m%dT%H%M%S"))
     cfg = RunConfig(
-        target=args.target, parent_run=args.parent_run, metric=args.metric, task=_task(args), budget_s=args.budget,
+        target=args.target, parent_run=args.parent_run, metric=args.metric, task=_task(args),
+        positive=args.positive or None, budget_s=args.budget,   # an empty value drops a choice the recipe made
         max_experiments=args.max_experiments, patience=args.patience,
         folds=args.folds, seed=args.seed, holdout=args.holdout,
         group_col=args.group_col or None, time_col=args.time_col or None, allow=tuple(args.allow),
@@ -349,6 +353,8 @@ def _execute(df, cfg, planner, out_dir, events, *, resume=False):
           + (f", {record['planner_tokens']} planner tokens" if record["planner_tokens"] else ""))
     if record["profile"].get("earlier"):
         print("started from: " + ", ".join(sorted({p["run"] for p in record["profile"]["earlier"]["plans"]})))
+    if record["profile"].get("positive"):
+        print(f"outcome to catch: {cfg.target} = {record['profile']['positive']}")
     if record["profile"].get("blank_targets"):
         print(f"left out: {record['profile']['blank_targets']:,} rows without a {cfg.target!r} value")
     if record["profile"]["excluded"]:
@@ -373,7 +379,8 @@ def _profile(args) -> int:
                         group_col=args.group_col or None, time_col=args.time_col or None,
                         features=args.features, allow=tuple(args.allowed))
         dev, hold, _, prof, groups, ordered, _ = prepare(df, cfg)
-        out = {"profile": prof, "dev_rows": len(dev), "holdout_rows": 0 if hold is None else len(hold)}
+        out = {"profile": prof, "dev_rows": len(dev), "holdout_rows": 0 if hold is None else len(hold),
+               "outcomes": tools.outcomes(prof)}   # the second is the one to catch unless a run names the first
         if cfg.features:
             from .features import Engineer
             steps = cfg.features["steps"]

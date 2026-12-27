@@ -51,6 +51,7 @@ class Replay(BaseModel):
     allow: list[str]
     features: dict | None = None
     task: Literal["classification", "regression"] | None = None   # set only when the user overrode the guess
+    positive: str | None = None   # the outcome to catch, set only when the user chose one
     # The hash of a local component. Its text stays in the run folder.
     component: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     plan: ExperimentPlan
@@ -73,7 +74,7 @@ class Replay(BaseModel):
 
     def fingerprint(self):
         # Absent options stay out, so earlier runs keep their fingerprint.
-        body = self.model_dump(exclude={k for k in ("features", "task", "component") if getattr(self, k) is None})
+        body = self.model_dump(exclude={k for k in ("features", "task", "positive", "component") if getattr(self, k) is None})
         if self.plan.balance == "none":
             body["plan"].pop("balance")
         content = json.dumps(body, sort_keys=True, allow_nan=False)
@@ -85,6 +86,7 @@ def specification(record, env):
     cfg = record["config"]
     return Replay(format=1, dataset=record["dataset_id"], environment=env,
                   features=cfg.get("features"), task=cfg.get("task"), plan={**experiment["plan"], "rationale": ""},
+                  positive=record["profile"].get("positive"),
                   component=experiment.get("component", {}).get("version"),
                   scores=experiment["fold_scores"], partitions=record.get("partitions"),
                   predictions=experiment.get("oof", {}).get("fingerprint"),
@@ -209,7 +211,7 @@ def _rebuild(dest, frame, source, spec, parent, component=None):
             source = str(dest / "input.parquet")
         cfg = RunConfig(data=source, parent_run=parent, max_experiments=1, budget_s=86400,
                         **spec.model_dump(include={"target", "metric", "folds", "seed", "holdout",
-                                                  "time_col", "group_col", "allow", "features", "task"}))
+                                                  "time_col", "group_col", "allow", "features", "task", "positive"}))
         planner = ManualPlanner(candidates=[Candidate(plan=spec.plan, source="Offline replay", component=component)])
         record = run(frame, cfg, planner, folder, replay=spec)
         record["out_dir"] = str(dest)

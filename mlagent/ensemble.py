@@ -77,7 +77,7 @@ def propose(experiments: list[dict], out_dir: Path, metric: str, prof: dict, see
     folds = [np.flatnonzero(fold == k) for k in np.unique(fold)]
     classes = np.asarray(pool[0]["oof"]["labels"]) if classify else None
     columns = [f"p{i}" for i in range(len(classes))] if classify else "pred"
-    scorer = tools.scorer(metric)
+    scorer = tools.scorer(metric, tools.caught(prof))
     try:
         preds = [t[columns].to_numpy(float) for t in tables]
         single = {e["id"]: _mean(scorer, y, p, classes, folds) for e, p in zip(pool, preds)}

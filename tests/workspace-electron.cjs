@@ -448,9 +448,14 @@ app.whenReady().then(async () => {
     await until("document.querySelector('[data-action=start]:enabled')");
   };
   await prepare();
+  // Of two classes the second is caught, until the run is asked for the first.
+  assert.deepEqual(await exec("[main.querySelector('[data-field=positive]').value, state.form.positive]"), ['1', '']);
+  await exec(`(() => {const select=document.querySelector('[data-field=positive]');select.value='0';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  assert.match(await exec('threadContext()'), /to catch 0/);
   await exec("document.querySelector('[data-action=start]').click()");
   await until("state.live?.running");
   await prepare();
+  assert.equal(await exec("state.form.positive"), '');
   assert.equal(await exec("document.querySelector('[data-action=start]').textContent"), 'Add to queue');
   await exec("document.querySelector('[data-action=start]').click()");
   await until("state.queued.length === 1 && state.run?.waiting");
@@ -461,6 +466,12 @@ app.whenReady().then(async () => {
   await exec("actions['open-live']().then(() => actions.stop())");
   await until("!state.live");
   assert.equal(await exec("state.run.savedStatus"), 'completed');
+  assert.equal(await exec("state.run.profile.positive"), '0');
+  assert.match(await exec("main.textContent"), /Outcome to catch\s*“0”/);
+  await exec("actions.evaluation()");
+  await until("state.run.evaluation.result && !state.run.evaluation.busy");
+  assert.equal(await exec("state.run.evaluation.result.caught"), 0);
+  assert.match(await exec("main.textContent"), /Missing a “0” costs/);
   console.log('Electron workspace smoke test passed');
   app.quit();
 }).catch(err => { console.error(err); app.exit(1); });

@@ -48,7 +48,7 @@ def earlier_runs(folder: Path, cfg, metric: str, dataset: str) -> dict | None:
     """What completed runs beside this one learned about the same question: their three best
     plans, and the plans whose scores are already known because nothing has changed since."""
     rows, tried = [], set()
-    asked = ('target', 'metric', 'group_col', 'time_col', 'features')
+    asked = ('target', 'metric', 'positive', 'group_col', 'time_col', 'features')
     for path in sorted(folder.glob('*/run.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:200]:
         try:
             record = json.loads(path.read_text())

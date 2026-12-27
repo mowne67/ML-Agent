@@ -24,7 +24,8 @@ from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
-from sklearn.metrics import average_precision_score, get_scorer, log_loss
+from sklearn.metrics import (average_precision_score, f1_score, get_scorer, jaccard_score, log_loss,
+                             precision_score, recall_score)
 from sklearn.linear_model import LogisticRegression, Ridge, RidgeClassifier
 from sklearn.model_selection import (
     GroupKFold,
@@ -130,17 +131,42 @@ def default_metric(task: str, y: pd.Series) -> str:
     return "roc_auc" if y.nunique(dropna=True) == 2 else "accuracy"
 
 
-def scorer(metric: str):
-    """scikit-learn's scorer for a metric name, repaired where ordinary labels break it."""
+# Scores of one class out of two. scikit-learn's own scorers count the class called 1.
+ONE_CLASS = {"f1": f1_score, "precision": precision_score, "recall": recall_score, "jaccard": jaccard_score}
+
+
+def outcomes(prof: dict) -> list[str]:
+    """The names of a two-class target's classes, in the order scikit-learn keeps them. Empty otherwise."""
+    classes = prof.get("classes") or []
+    return [str(c) for c in sorted(classes)] if len(classes) == 2 else []
+
+
+def caught(prof: dict) -> int | None:
+    """Where the outcome a run was asked to catch sits among its two classes. None when nobody
+    asked: the second class then counts, and for the scores in ONE_CLASS the class called 1."""
+    return None if prof.get("positive") is None else outcomes(prof).index(prof["positive"])
+
+
+def scorer(metric, positive: int | None = None):
+    """scikit-learn's scorer for a metric name, repaired where ordinary labels break it, and
+    counting the class at `positive` when a run asked for one. A scorer passes through as it is."""
     base = get_scorer(metric)
+    k = 1 if positive is None else positive
 
     def average_precision(model, X, y):
         # The stock scorer only accepts a positive class called 1.
         if len(model.classes_) != 2:
             return base(model, X, y)
-        ranked = hasattr(model, "decision_function")
-        p = model.decision_function(X) if ranked else model.predict_proba(X)[:, 1]
-        return average_precision_score(np.asarray(y) == model.classes_[1], p)
+        if hasattr(model, "decision_function"):
+            p = model.decision_function(X) * (1 if k else -1)   # it rises with the second class
+        else:
+            p = model.predict_proba(X)[:, k]
+        return average_precision_score(np.asarray(y) == model.classes_[k], p)
+
+    def one_class(model, X, y):
+        if positive is None or len(model.classes_) != 2:
+            return base(model, X, y)
+        return float(ONE_CLASS[metric](y, model.predict(X), pos_label=model.classes_[positive]))
 
     def neg_log_loss(model, X, y):
         # The stock scorer fails on a fold that happens to miss a class. A class the model never
@@ -149,7 +175,8 @@ def scorer(metric: str):
         p = pd.DataFrame(model.predict_proba(X), columns=model.classes_).reindex(columns=labels, fill_value=0)
         return -log_loss(y, p.to_numpy(), labels=labels)
 
-    return {"average_precision": average_precision, "neg_log_loss": neg_log_loss}.get(metric, base)
+    return {"average_precision": average_precision, "neg_log_loss": neg_log_loss,
+            **dict.fromkeys(ONE_CLASS, one_class)}.get(metric, base)
 
 
 # ------------------------------------------------------------------------ profile

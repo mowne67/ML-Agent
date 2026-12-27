@@ -80,24 +80,29 @@ class ManagedClassifier(ClassifierMixin, BaseEstimator):
 
 class Decided(ClassifierMixin, BaseEstimator):
     """A fitted binary classifier with a reviewed operating point: optional
-    probability calibration, then a threshold on the positive class."""
-    def __init__(self, model, threshold=0.5, calibrator=None):
+    probability calibration, then a threshold on the outcome to catch, which is
+    the class at `positive`."""
+    positive = 1   # for versions registered before the outcome could be chosen
+
+    def __init__(self, model, threshold=0.5, calibrator=None, positive=1):
         self.model = model
         self.threshold = threshold
         self.calibrator = calibrator
+        self.positive = positive
 
     @property
     def classes_(self):
         return self.model.classes_
 
     def predict_proba(self, X):
-        p = self.model.predict_proba(X)[:, 1]
+        p = self.model.predict_proba(X)[:, self.positive]
         if self.calibrator is not None:
             p = self.calibrator.predict(p)
-        return np.column_stack((1 - p, p))
+        return np.column_stack((1 - p, p) if self.positive else (p, 1 - p))
 
     def predict(self, X):
-        return self.classes_[(self.predict_proba(X)[:, 1] >= self.threshold).astype(int)]
+        caught = self.predict_proba(X)[:, self.positive] >= self.threshold
+        return self.classes_[np.where(caught, self.positive, 1 - self.positive)]
 
 
 class _Blend(BaseEstimator):

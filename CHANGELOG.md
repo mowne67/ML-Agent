@@ -12,6 +12,10 @@
 - Forecast series with missing periods. They repeat an earlier value, or count as zero for
   days when nothing happened, and backtests do not score values that were filled in.
 - Say what is wrong when a two-class table has too few rows of one class.
+- Choose which of two classes a run is asked to catch, with **Outcome to catch** in New run
+  or `--positive`. Average precision, the cut-off in Diagnose, the chance in Try it and a
+  registered threshold follow it. It was always the second class in sort order, such as
+  `legit` of `fraud` and `legit`, and still is when nothing is chosen.
 
 ## 0.25.0
 

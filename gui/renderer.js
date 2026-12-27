@@ -53,7 +53,7 @@ const ROUTINE_STOPS = new Set([undefined, null, 'goal_reached', 'queue_complete'
 
 function newForm() {
   return {
-    step: 0, task: 'supervised', data: null, columns: [], nRows: 0, target: '', targetTask: '', use: 'rows', groupCol: '', timeCol: '',
+    step: 0, task: 'supervised', data: null, columns: [], nRows: 0, target: '', targetTask: '', positive: '', use: 'rows', groupCol: '', timeCol: '',
     holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 14, ensemble: true, reuse: true,
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
@@ -147,6 +147,20 @@ function targetNotes(prof, f) {
     !f.targetTask && prof.classes?.length > 4 && prof.classes.every((c) => typeof c === 'number')
       ? 'Every value counts as its own category. If they are amounts or ratings, choose “A number” under Edit prediction.' : '',
   ].filter(Boolean);
+}
+
+// Of two classes, the one the run is asked to catch. The second counts unless the first is chosen,
+// and a choice the checked table no longer holds is dropped.
+function caughtOutcome(f) {
+  const names = f.review?.outcomes || [];
+  return names.includes(f.positive) ? f.positive : names[1] ?? '';
+}
+
+function outcomeField(f) {
+  const names = f.review.outcomes || [];
+  if (names.length !== 2) return '';
+  return `<label class="field"><span>Outcome to catch</span><select data-field="positive">${studioOptions(names.map((n) => [n, n]), caughtOutcome(f))}</select></label>
+    <p class="dim">Average precision, the cut-off in Diagnose and the chance in Try it are about this outcome. The other scores treat both alike.</p>`;
 }
 
 function taskSentence(prof) {
@@ -398,6 +412,7 @@ function renderNew() {
         <p>${esc(taskSentence(p))} ${f.use === 'groups' ? 'Grouped by ' + esc(f.groupCol) : f.use === 'time' ? 'Ordered by ' + esc(f.timeCol) : 'Shuffled rows'} · ${plural(dev, 'row')} for search · ${hold ? plural(hold, 'row') + ' held out for one final check' : 'Cross-validation only'}</p>
         ${targetNotes(p, f).map((note) => `<p>${esc(note)}</p>`).join('')}
       </div>
+      ${outcomeField(f)}
       ${leaks.map((c) => leakCard(p, c, f)).join('')}
       ${kinds.length ? `<h3>Dates and text</h3><ul class="flags">${kinds.map((c) => partsOffer(p, c, f)).join('')}</ul>` : ''}
       ${flagged.length ? `<h3>${flagged.length === 1 ? 'One column' : `${flagged.length} columns`} will be kept out of training</h3>
@@ -802,6 +817,7 @@ function renderVerdict(run) {
     ['Cross-validation', `${fmt(show(w.score, m))} ±${fmt(w.score_std)} over ${run.validation.folds} folds (${esc(run.validation.cv)}).${w.interval ? ` 95% interval ${span(w.interval, m)}.` : ''}`],
     ['Search', `${plural(run.budget.experiments, 'experiment')} in ${Math.round(run.budget.elapsed_s)} of ${run.limits.budget_s} s, planned by ${esc(plannerName(run.planner))}. ${esc(stopSentence(run.stopReason))}`],
     run.range && ['Prediction range', `${Math.round(100 * run.range.level)}% of the ${plural(run.range.rows, 'validation row')} landed between ${brief(-run.range.low)} below and ${brief(run.range.high)} above their prediction, and each prediction carries the range of rows predicted about the same.${h?.covered != null ? ` On the held-out rows it covered ${Math.round(100 * h.covered)}%.` : ''}`],
+    run.profile.positive && ['Outcome to catch', `“${esc(run.profile.positive)}”. Average precision, the cut-off in Diagnose and the chance in Try it are about it.`],
     run.profile.earlier?.plans?.length && ['Started from', earlierNote(run)],
     ensembleNote(run, w) && ['Ensemble', ensembleNote(run, w)],
     run.packageBytes && ['Packaged model', `${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb * 1e6 ? ', which exceeds the size goal after refitting' : ''}.`],
@@ -1212,7 +1228,7 @@ const actions = {
       f.busy = 'start';
       render();
       const { dir, queued } = await api.startRun({
-        project: project.id, ...runOptions(), metric:f.metric||f.review.profile.metric, features:f.features || null, planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, ensemble: f.ensemble !== false, reuse: f.reuse !== false, allow: [...f.allow],
+        project: project.id, ...runOptions(), positive: f.review.outcomes?.includes(f.positive) ? f.positive : '', metric:f.metric||f.review.profile.metric, features:f.features || null, planner: f.planner, model: f.model, budget: f.budget, maxExperiments: f.maxExperiments, ensemble: f.ensemble !== false, reuse: f.reuse !== false, allow: [...f.allow],
       });
       launched({ dir, queued, project: project.id, target: f.target, data: f.data, status: 'Setting rows aside and profiling the data' });
       recordWork('run',dir,'Training · '+basename(f.data)+' → '+f.target);
@@ -1233,7 +1249,7 @@ const actions = {
     if (state.form.data && !confirm('Replace the current setup with this fork?')) return;
     openTab('new');
     if (!await setData(c.data, { fresh: true })) return;
-    Object.assign(state.form, { sourceRun: run.dir, metric:c.metric, forkAllowed:c.allow, features:c.features || null, target: c.target, targetTask: c.task || '', holdout: c.holdout * 100,
+    Object.assign(state.form, { sourceRun: run.dir, metric:c.metric, forkAllowed:c.allow, features:c.features || null, target: c.target, targetTask: c.task || '', positive: c.positive || '', holdout: c.holdout * 100,
       use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || state.form.columns.find(col => col !== c.target),
       timeCol: c.time_col || state.form.columns.find(col => col !== c.target), seed: c.seed, folds: c.folds,
       planner: run.planner==='manual' ? 'fake' : plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
@@ -1375,6 +1391,10 @@ main.addEventListener('change', (e) => {
   if (field === 'task') return chooseTask(el.value);
   if (field === 'ensemble' || field === 'reuse') { f[field] = el.checked; return; }
   f[field] = el.value;
+  if (field === 'positive') {
+    if (el.value === f.review.outcomes[1]) f.positive = '';   // the second counts without being asked for
+    return;
+  }
   if (field === 'metric' || field === 'planner') {
     if (field === 'planner') f.model = '';
     render();
@@ -1383,7 +1403,7 @@ main.addEventListener('change', (e) => {
   }
   if (field === 'target' || field === 'targetTask') f.metric = null;   // the other task has other metrics
   if (field === 'target') {
-    f.targetTask = '';
+    f.targetTask = f.positive = '';
     for (const key of ['groupCol','timeCol']) {
       if (f[key] === f.target) f[key] = f.columns.find(c => c !== f.target) ?? '';
     }
@@ -1728,7 +1748,7 @@ function runContext() {
       winner: f.result?.winner, metric: f.result?.metric,
     });
     return [`Table: ${f.data} (${plural(f.nRows, 'row')}; columns: ${f.columns.join(', ')}).`,
-      `Column to predict: ${f.target || 'not chosen'}${f.targetTask ? `, as ${f.targetTask}` : ''}. Holdout: ${f.holdout}% of rows.`,
+      `Column to predict: ${f.target || 'not chosen'}${f.targetTask ? `, as ${f.targetTask}` : ''}${f.positive ? `, to catch ${f.positive}` : ''}. Holdout: ${f.holdout}% of rows.`,
       f.use === 'groups' ? `Rows are grouped by ${f.groupCol}; the model must work on unseen groups.` : '',
       f.use === 'time' ? `Rows are ordered by ${f.timeCol}; the model must predict the future.` : '',
       f.review ? `The gate will keep these columns out of training: ${f.review.profile.excluded.join(', ') || 'none'}.` : '',
