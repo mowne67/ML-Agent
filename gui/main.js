@@ -103,9 +103,15 @@ ipcMain.handle('workspace', () => {
 ipcMain.handle('save-features', (_e, id, recipe, parent) => projects.saveFeatures(id, recipe, parent));
 ipcMain.handle('delete-features', (_e, id, set) => projects.removeFeatures(id, set));
 ipcMain.handle('save-project', (_e, fields) => projects.save(fields));
-ipcMain.handle('move-run', (_e, dir, id) => {
-  savedRun(dir);
-  projects.assign(dir, id);
+ipcMain.handle('move-run', (_e, dirs, id) => {
+  [].concat(dirs).forEach(savedRun);
+  projects.assign(dirs, id);
+});
+ipcMain.handle('archive-project', (_e, id, archived) => {
+  const { assignments } = projects.read();
+  const owners = [activeDir && { dir: activeDir }, ...waiting].filter(Boolean).map((w) => w.project || assignments[w.dir] || 'local');
+  if (archived && owners.includes(id)) throw new Error('A run in this project is training or waiting. Archive the project when it has finished.');
+  projects.archive(id, archived);
 });
 function savedRun(dir) {
   const folder = insideRuns(dir);

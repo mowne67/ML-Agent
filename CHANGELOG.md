@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- See every project on one page. **All projects**, above the project picker, shows what
+  each project holds and what it is waiting for, and edits or adds projects.
+- Move many runs at once with **Sort runs** on that page. Tick runs, or a whole table,
+  and choose the project they go to.
+- Archive a project to take it out of the picker and the command palette. Its files
+  stay, and **Restore** brings it back.
+
 ## 0.26.0
 
 - Keep every batch check and scheduled scoring of a production model. **Monitor** charts

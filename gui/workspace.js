@@ -2,7 +2,11 @@
 let projects = [], project, sessionKey, navigation = 0;
 const desks = new Map();
 const desk = () => desks.get(project.id);
-const projectRuns = () => state.runs.filter(r => r.project === project.id);
+const openProjects = () => projects.filter(p => !p.archived);
+const home = () => projects.find(p => p.id === 'local');
+const projectRuns = (p = project) => state.runs.filter(r => r.project === p.id);
+// Runs at rest, neither training nor waiting to resume.
+const savedRuns = (p = project) => projectRuns(p).filter(r => r.dir !== state.live?.dir && !queuedRun(r.dir));
 const projectLive = () => state.live?.project === project.id ? state.live : null;
 const runKey = dir => 'run:' + dir;
 const currentTab = () => state.view === 'run' ? runKey(state.run.dir) : state.view;
@@ -48,7 +52,7 @@ async function initWorkspace() {
     desks.set(p.id, { threadId:p.threads?.some(t=>t.id===s?.thread) ? s.thread : 'main', tabs, active: tabs.includes(s?.active) ? s.active : 'project', form: newForm(), views: new Map(),
       lab: newLab(workspace.agents[p.id]), studio: newStudio(workspace.datasets?.[p.id] || []) });
   }
-  await switchProject(projects.find(p => p.id === saved.project) || projects[0]);
+  await switchProject(openProjects().find(p => p.id === saved.project) || home());
   refreshSchedules();
 }
 
@@ -69,7 +73,8 @@ async function switchProject(p, key) {
     $('project-picker').value = project.id;
     return alert('Wait for the current setup step to finish.');
   }
-  return openTab(key || desks.get(p.id).active, true, p, !key);
+  const last = desks.get(p.id).active;   // the page of all projects belongs to none of them
+  return openTab(key || (last === 'projects' ? 'project' : last), true, p, !key);
 }
 
 function resumeTab(key, capture = true) {
@@ -106,7 +111,7 @@ async function openTab(key, capture = true, target = project, resume = false) {
     project = target;
     state.form = d.form;
     $('run-search').value = '';
-    $('project-picker').innerHTML = projectOptions(projects);
+    $('project-picker').innerHTML = projectOptions(openProjects());
     $('project-picker').value = project.id;
   }
   if (d.views.get(key)?.run && d.views.get(key).run !== run) d.views.delete(key);
@@ -175,6 +180,9 @@ function renderTabs() {
     if (k === currentTab()) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  if (state.view === 'projects') $('all-projects').setAttribute('aria-current', 'page');
+  else $('all-projects').removeAttribute('aria-current');
+  $('project-count').textContent = openProjects().length;
   needsBadge();
   $('tabs').innerHTML = openWork().map(k => {
     const r = k !== 'new' && (projectLive()?.dir === k.slice(4) ? state.live : queuedRun(k.slice(4)) || projectRuns().find(r => r.dir === k.slice(4)));
@@ -224,18 +232,18 @@ function taskChoices(selected) {
 }
 
 // What waits for a decision, most pressing first. A dismissed entry comes back only when it changes.
-const dismissed = () => remembered(`${sessionKey}.dismissed.${project.id}`, []);
+const dismissed = (p = project) => remembered(`${sessionKey}.dismissed.${p.id}`, []);
 
-function needs() {
-  const list = [], runs = projectRuns().filter(r => r.dir !== state.live?.dir && !queuedRun(r.dir)), groups = new Map();
+function needs(p = project) {
+  const list = [], runs = savedRuns(p), groups = new Map();
   const add = (key, title, text, label, action, data = {}) => list.push({ key, title, text, label, action, data });
   for (const s of scoring) {
-    if (s.project !== project.id || !(s.last?.alert || s.last?.failed)) continue;
+    if (s.project !== p.id || !(s.last?.alert || s.last?.failed)) continue;
     const version = runs.flatMap(r => r.versions || []).find(v => v.name === s.model && v.stage === 'production')?.id;
     add(`${s.key} ${s.last.at}`, s.last.failed ? `Scheduled scoring of ${s.model} failed` : `The data for ${s.model} has shifted`,
       s.last.text, 'Open monitor', 'workflow', { step: 'monitor', version });
   }
-  const plan = labPending();
+  const plan = labPending(desks.get(p.id));
   if (plan) add('plan ' + plan.id, 'An experiment plan is waiting for you', plan.objective, 'Review plan', 'lab');
   for (const r of runs) groups.set(projectKey(r), [...(groups.get(projectKey(r)) || []), r]);
   // ponytail: the three newest data and target pairs, so an old workspace does not open on a wall of reminders.
@@ -255,8 +263,8 @@ function needs() {
     else if (r.hasRecipe) add('ready ' + r.dir, `${name} is ready to register`,
       `${capital(metric)} of ${found.text} on ${plural(h.rows, 'held-out row')}.`, 'Review', 'workflow', { step: 'register', dir: r.dir });
   }
-  if (runs.length && !project.goal) add('goal', 'This project has no goal', 'Agent Lab and the assistant plan better with one.', 'Add goal', 'edit-project');
-  const hidden = new Set(dismissed());
+  if (runs.length && !p.goal) add('goal', 'This project has no goal', 'Agent Lab and the assistant plan better with one.', 'Add goal', 'edit-project');
+  const hidden = new Set(dismissed(p));
   return list.filter(n => !hidden.has(n.key));
 }
 
@@ -283,17 +291,11 @@ function refreshNeeds() {
 function overview() {
   const rows = projectRuns().filter(r => r.dir !== state.live?.dir);
   const live = projectLive();
-  const library = studioState().library;
-  const families = new Map(library.map(m => [m.path, m.family]));
-  const datasets = new Set(families.values());
-  for (const { data } of [...rows, ...(project.analyses || [])]) {
-    if (data && !versionGone(data)) datasets.add(families.get(data) || data);
-  }
-  const latest = latestVersions(library);
+  const latest = latestVersions(studioState().library);
   const analyses = project.analyses?.length || 0;
   return `<div class="page overview">
     <header class="head"><div><h1>${esc(project.name)}</h1>
-      <p class="project-stats"><span>${icon('table')}${plural(datasets.size, 'dataset')}</span>
+      <p class="project-stats"><span>${icon('table')}${plural(datasetCount(project, rows), 'dataset')}</span>
         <span>${icon('run')}${plural(rows.length, 'saved run')}</span>
         ${analyses ? `<span>${icon('trend')}${analyses} ${analyses === 1 ? 'analysis' : 'analyses'}</span>` : ''}
         ${featureSets().length ? `<span>${icon('features')}${plural(featureSets().length,'feature set')}</span>` : ''}
@@ -329,6 +331,150 @@ function overview() {
   </div>`;
 }
 
+// ------------------------------------------------------------------ all projects
+
+// Every project on one page, and its runs sorted between them. The markup follows the projects and runs
+// alone, so it is replaced only when they change. syncSort puts back what was typed, ticked and folded.
+const sorting = { tab: 'projects', query: '', picked: new Set(), shut: new Set(), to: null, note: '' };
+let painted = '';
+const projectOf = el => projects.find(p => p.id === el.dataset.id);
+
+function datasetCount(p, rows) {
+  const families = new Map((desks.get(p.id).studio?.library || []).map(m => [m.path, m.family]));
+  const datasets = new Set(families.values());
+  for (const { data } of [...rows, ...(p.analyses || [])]) {
+    if (data && !versionGone(data)) datasets.add(families.get(data) || data);
+  }
+  return datasets.size;
+}
+
+function projectCard(p) {
+  const rows = savedRuns(p), live = state.live?.project === p.id && state.live;
+  const served = rows.flatMap(r => r.versions || []).filter(v => v.stage === 'production').length;
+  const waits = state.queued.filter(r => r.project === p.id).length, todo = needs(p).length;
+  const now = [live && (live.running ? 'Training' + (live.limits ? ` · ${live.budget.experiments} of ${live.limits.max_experiments}` : '') : live.error ? 'Run failed' : 'Finishing'),
+    waits && `${waits} waiting`, todo && `${todo} to do`].filter(Boolean).join(' · ');
+  const stat = (glyph, text) => `<span>${icon(glyph)}${text}</span>`;
+  const tool = (action, glyph, label) => `<button class="btn quiet icon" data-action="${action}" data-id="${esc(p.id)}" title="${label}" aria-label="${label} ${esc(p.name)}">${icon(glyph)}</button>`;
+  return `<article class="project-card${p === project ? ' current' : ''}">
+    <h2><button data-action="open-project" data-id="${esc(p.id)}">${esc(p.name)}</button>${p === project ? '<span class="tag">Current</span>' : ''}</h2>
+    <p class="dim">${esc(p.goal || (p.id === 'local' ? 'Runs from the terminal and runs without a project land here.' : 'No goal yet.'))}</p>
+    <p class="project-stats">${stat('table', plural(datasetCount(p, rows), 'dataset'))}${stat('run', plural(rows.length, 'run'))}${served ? stat('production', served + ' in production') : ''}</p>
+    <footer><b>${esc(now)}</b>${rows.length ? `<time title="Latest run, ${esc(when(rows[0].mtime))}">${esc(whenShort(rows[0].mtime))}</time>` : '<span>No runs yet</span>'}</footer>
+    <div class="card-tools">${tool('edit-project', 'edit', 'Edit')}${p.id === 'local' ? '' : tool('archive-project', 'archive', 'Archive')}</div>
+  </article>`;
+}
+
+function sortRuns(open) {
+  return `<div class="sort-tools"><p class="dim" id="sort-note" role="status"></p>
+      <label class="run-search">${icon('search')}<input id="sort-filter" type="search" placeholder="Filter runs" aria-label="Filter runs"></label></div>
+    <div class="run-sorter">${open.map(p => {
+      const groups = new Map();
+      for (const r of savedRuns(p)) groups.set(projectKey(r), [...(groups.get(projectKey(r)) || []), r]);
+      return `<details data-project="${esc(p.id)}"><summary><b>${esc(p.name)}</b><small>${plural(savedRuns(p).length, 'run')}</small></summary>
+        ${[...groups.values()].map(rows => `<div class="sort-group">
+          <label class="sort-head"><input type="checkbox" data-all>${icon('table')}<b>${esc(tableName(rows[0]))}</b><i>${esc(rows[0].target ?? '?')}</i><small>${plural(rows.length, 'run')}</small></label>
+          ${rows.map(r => `<label class="sort-row"><input type="checkbox" name="run" value="${esc(r.dir)}" data-text="${esc(runText(r))}">
+            <span>${r.star ? STAR : ''}${esc(runName(r))}</span>
+            <span class="dim">${esc(r.replay ? 'Replay' : PLANNER_SHORT[String(r.planner ?? '').split(':')[0]] ?? '')}</span>
+            <span>${r.winner ? `${headline(r).text} <small>${esc(metricName(r.metric))}</small>` : '—'}</span>
+            <time title="${esc(when(r.mtime))}">${esc(whenShort(r.mtime))}</time></label>`).join('')}
+        </div>`).join('')}
+        <p class="dim none">${groups.size ? 'No run here matches the filter.' : 'No runs yet.'}</p>
+      </details>`;
+    }).join('')}</div>
+    <footer class="sort-bar" hidden><b id="sort-count" aria-live="polite"></b>
+      <label>Move to <select id="sort-to">${projectOptions(open)}</select></label>
+      <button class="btn primary" data-action="sort-move"></button><button class="btn quiet" data-action="sort-clear">Clear</button></footer>`;
+}
+
+function projectsPage() {
+  const open = openProjects(), archived = projects.filter(p => p.archived), latest = p => savedRuns(p)[0]?.mtime || 0;
+  const sort = sorting.tab === 'runs' && open.length > 1;
+  const tab = (key, label) => `<button data-action="projects-tab" data-tab="${key}" aria-pressed="${sort === (key === 'runs')}">${label}</button>`;
+  return `<div class="page projects-page">
+    <header class="head"><div><h1>Projects</h1>
+      <p class="dim">${plural(open.length, 'project')} · ${plural(open.flatMap(p => savedRuns(p)).length, 'run')}${state.live?.running ? ' · 1 training now' : ''}</p></div>
+      <button class="btn primary" data-action="create-project" ${state.form.busy ? 'disabled' : ''}>New project</button></header>
+    ${open.length > 1 ? `<nav class="studio-sections" aria-label="Projects">${tab('projects', 'Projects')}${tab('runs', 'Sort runs')}</nav>` : ''}
+    ${sort ? sortRuns(open) : `<div class="project-cards">${open.toSorted((a, b) => latest(b) - latest(a)).map(projectCard).join('')}</div>
+      ${archived.length ? `<section class="archived-projects"><h2>Archived</h2>
+        <p class="dim">Left out of the project picker and the command palette. Runs, datasets and models stay where they are.</p>
+        <ul>${archived.map(p => `<li><b>${esc(p.name)}</b><span class="dim">${plural(projectRuns(p).length, 'run')}</span>
+          <button class="btn" data-action="restore-project" data-id="${esc(p.id)}" aria-label="Restore ${esc(p.name)}">Restore</button></li>`).join('')}</ul></section>` : ''}`}
+  </div>`;
+}
+
+function paintProjects() {
+  const html = projectsPage();
+  if (html === painted && main.firstElementChild?.matches('.projects-page')) return;
+  main.innerHTML = painted = html;
+  syncSort();
+}
+
+function syncSort() {
+  const list = main.querySelector('.run-sorter');
+  if (!list) return;
+  const words = sorting.query.toLowerCase().split(/\s+/).filter(Boolean), boxes = [...list.querySelectorAll('[name=run]')];
+  if ($('sort-filter').value !== sorting.query) $('sort-filter').value = sorting.query;
+  sorting.picked = new Set(boxes.map(box => box.value).filter(dir => sorting.picked.has(dir)));   // a run that left the list is no longer picked
+  for (const box of boxes) {
+    box.checked = sorting.picked.has(box.value);
+    box.parentElement.hidden = !words.every(w => box.dataset.text.includes(w));
+  }
+  for (const group of list.querySelectorAll('.sort-group')) {
+    const shown = [...group.querySelectorAll('.sort-row:not([hidden]) input')], on = shown.filter(box => box.checked).length, all = group.querySelector('[data-all]');
+    group.hidden = !shown.length;
+    all.checked = on > 0 && on === shown.length;
+    all.indeterminate = on > 0 && on < shown.length;
+  }
+  for (const part of list.children) {
+    part.open = !sorting.shut.has(part.dataset.project);
+    part.querySelector('.none').hidden = !!part.querySelector('.sort-group:not([hidden])');
+  }
+  const count = sorting.picked.size, unseen = boxes.filter(box => box.checked && box.parentElement.hidden).length;
+  $('sort-to').value = openProjects().some(p => p.id === sorting.to) ? sorting.to : project.id;
+  main.querySelector('.sort-bar').hidden = !count;
+  $('sort-count').textContent = `${plural(count, 'run')} selected${unseen ? `, ${unseen} hidden by the filter` : ''}`;
+  main.querySelector('[data-action=sort-move]').textContent = `Move ${plural(count, 'run')}`;
+  $('sort-note').textContent = sorting.note || 'Tick runs, or a table to take all of its runs. Then choose where they go.';
+}
+
+async function moveSorted() {
+  const to = projects.find(p => p.id === $('sort-to').value);
+  const rows = state.runs.filter(r => sorting.picked.has(r.dir) && r.project !== to.id);
+  if (rows.some(r => inChat(r.dir))) return alert('The assistant is working on one of these runs. Let it finish or stop it, then move them.');
+  try {
+    if (rows.length) await api.moveRun(rows.map(r => r.dir), to.id);
+    for (const r of rows) {
+      const d = desks.get(r.project), key = runKey(r.dir);
+      d.tabs = d.tabs.filter(k => k !== key);
+      d.views.delete(key);
+      if (d.active === key) d.active = 'project';
+    }
+    if (rows.some(r => r.dir === state.lastRun?.dir)) state.lastRun.project = to.id;
+    sorting.note = rows.length ? `Moved ${plural(rows.length, 'run')} to ${to.name}.` : `Those runs are already in ${to.name}.`;
+    sorting.picked.clear();
+    saveSession();
+    await refreshRuns();
+    syncSort();
+    $('sort-filter').focus();
+  } catch (err) { alert(errText(err)); }
+}
+
+async function archiveProject(p, archived) {
+  try {
+    if (archived && p === project && state.form.busy) throw new Error('Wait for the current setup step to finish.');
+    await api.archiveProject(p.id, archived);
+    p.archived = archived;
+    if (p === project) await switchProject(home(), 'projects');
+    $('project-picker').innerHTML = projectOptions(openProjects());
+    $('project-picker').value = project.id;
+    render();
+    refocus(`[data-action=${archived ? 'restore' : 'open'}-project][data-id="${p.id}"]`);
+  } catch (err) { alert(errText(err)); }
+}
+
 function projectBrief() {
   const recent = projectRuns().slice(0, 8).map(r => JSON.stringify({
     run: r.dir, name: r.name || undefined, dataset: tableName(r), target: r.target, status: r.status,
@@ -338,19 +484,20 @@ function projectBrief() {
     labMemory(), 'Recent project runs (scores may use different data, metrics or splits):', ...recent].join('\n');
 }
 
-function editProject(create) {
+// Without a project to edit, the form makes a new one.
+function editProject(p) {
   const form = $('project-form');
-  form.dataset.id = create ? '' : project.id;
-  $('editor-title').textContent = create ? 'New project' : 'Edit project';
-  $('save-project').textContent = create ? 'Create project' : 'Save changes';
-  for (const field of ['name', 'goal', 'notes']) form.elements[field].value = create ? '' : project[field];
+  form.dataset.id = p?.id || '';
+  $('editor-title').textContent = p ? 'Edit project' : 'New project';
+  $('save-project').textContent = p ? 'Save changes' : 'Create project';
+  for (const field of ['name', 'goal', 'notes']) form.elements[field].value = p?.[field] || '';
   form.querySelector('.error').textContent = '';
-  $('delete-project').hidden = create || project.id === 'local';
+  $('delete-project').hidden = !p || p.id === 'local';
   $('editor').showModal();
 }
 
-async function deleteProject() {
-  const p = project, runs = projectRuns(), library = studioState().library, form = $('project-form');
+async function deleteProject(p = project) {
+  const runs = projectRuns(p), library = desks.get(p.id).studio?.library || [], form = $('project-form');
   if (threadBusy()) return alert('Finish the current action before deleting this project.');
   const paths = new Set(library.map(m => m.path));
   if (trainingOn(paths)) return alert('A run is training on this project’s data or waiting to. Stop it or remove it from the queue first.');
@@ -366,9 +513,9 @@ async function deleteProject() {
     if (state.live?.project === p.id) state.live = null;   // a failed run is still held as the live one
     if (state.lastRun?.project === p.id) state.lastRun = null;
     $('editor').close();
-    if (project === p) await switchProject(projects[0]);
+    if (project === p) await switchProject(home(), state.view === 'projects' ? 'projects' : undefined);
     desks.delete(p.id);
-    $('project-picker').innerHTML = projectOptions(projects);
+    $('project-picker').innerHTML = projectOptions(openProjects());
     $('project-picker').value = project.id;
     saveSession();
     await refreshRuns();
@@ -377,7 +524,8 @@ async function deleteProject() {
   finally { form.inert = false; }
 }
 
-const runInChat = () => chat.working === state.run.dir || chat.queue.some(q => q.thread === state.run.dir);
+const inChat = dir => chat.working === dir || chat.queue.some(q => q.thread === dir);
+const runInChat = () => inChat(state.run.dir);
 
 function renameRun() {
   const { name, winner } = rowOf(state.run), form = $('rename-form');
@@ -410,7 +558,7 @@ function moveRun() {
   if (state.form.busy) return alert('Wait for the current setup step to finish.');
   if (runInChat()) return alert('Finish or stop the agent conversation before moving this run.');
   const form = $('move-form');
-  form.elements.destination.innerHTML = projectOptions(projects.filter(p => p !== project));
+  form.elements.destination.innerHTML = projectOptions(openProjects().filter(p => p !== project));
   form.querySelector('.error').textContent = '';
   $('move').showModal();
 }
@@ -430,15 +578,15 @@ function bindWorkspace() {
       const p = await api.saveProject({ id, ...Object.fromEntries(new FormData(form)) });
       $('editor').close();
       if (id) {
-        Object.assign(project, p);
-        $('project-picker').innerHTML = projectOptions(projects);
-        $('project-picker').value = p.id;
+        Object.assign(projects.find(q => q.id === id), p);
+        $('project-picker').innerHTML = projectOptions(openProjects());
+        $('project-picker').value = project.id;
         render();
         renderChat();
       } else {
         projects.push(p);
         desks.set(p.id, { tabs: ['project'], active: 'project', form: newForm(), views: new Map() });
-        await switchProject(p);
+        await switchProject(p, state.view === 'projects' ? 'projects' : undefined);   // made while sorting, it is where runs go next
       }
     } catch (err) { form.querySelector('.error').textContent = errText(err); }
     finally { $('save-project').disabled = false; }
@@ -469,7 +617,12 @@ function bindWorkspace() {
     overview: () => openTab('project'), tool: el => openTool(el.dataset.view), tab: el => resumeTab(el.dataset.key),
     'close-tab': el => closeTab(el.dataset.key), 'move-run': moveRun, 'rename-run': renameRun, 'trash-run': trashRun,
     'star-run': () => labelRun({ star: !rowOf(state.run).star }).catch(err => alert(errText(err))),
-    'create-project': () => editProject(true), 'edit-project': () => editProject(false), 'delete-project': deleteProject,
+    'create-project': () => editProject(), 'edit-project': el => editProject(el?.dataset.id ? projectOf(el) : project),
+    'delete-project': () => deleteProject(projects.find(p => p.id === $('project-form').dataset.id)),
+    projects: () => resumeTab('projects'), 'open-project': el => switchProject(projectOf(el)),
+    'projects-tab': el => { sorting.tab = el.dataset.tab; render(); refocus(`[data-action=projects-tab][data-tab=${sorting.tab}]`); },
+    'archive-project': el => archiveProject(projectOf(el), true), 'restore-project': el => archiveProject(projectOf(el), false),
+    'sort-move': moveSorted, 'sort-clear': () => { sorting.picked.clear(); syncSort(); $('sort-filter').focus(); },
     'ask-project': () => { showChat(true); chatInput.focus(); },
     'dismiss-need': el => {
       const all = [...dismissed(), el.dataset.key];
@@ -482,6 +635,28 @@ function bindWorkspace() {
     'tour-back': () => showTourStep(tourStep - 1),
     'tour-next': () => tourStep < tourSteps.length - 1 ? showTourStep(tourStep + 1) : $('tour').close(),
   });
+  main.addEventListener('change', e => {
+    const el = e.target, group = el.closest('.sort-group');
+    if (el.id === 'sort-to') sorting.to = el.value;
+    if (!group) return;
+    for (const box of el.name === 'run' ? [el] : group.querySelectorAll('.sort-row:not([hidden]) input')) {
+      if (el.checked) sorting.picked.add(box.value);
+      else sorting.picked.delete(box.value);
+    }
+    sorting.note = '';
+    syncSort();
+  });
+  main.addEventListener('input', e => {
+    if (e.target.id !== 'sort-filter') return;
+    sorting.query = e.target.value;
+    syncSort();
+  });
+  main.addEventListener('toggle', e => {   // it does not bubble
+    const id = e.target.dataset?.project;
+    if (!id) return;
+    if (e.target.open) sorting.shut.delete(id);
+    else sorting.shut.add(id);
+  }, true);
   bindPalette();
   bindStudio();
   bindAnalysis();
@@ -497,7 +672,7 @@ function bindWorkspace() {
 // The first-run tour. style.css ties each step to the part of the screen it is about, so a re-render cannot lose it.
 const tourSteps = [
   ['welcome', 'Welcome to MLAgent', 'Bring a table. MLAgent trains and compares models on it, then helps you check and ship the best one. This tour shows where everything is. You can skip it and take it later from the command palette.'],
-  ['projects', 'Projects', 'A project keeps its datasets, runs and notes together. Switch between projects here, or add one with +.'],
+  ['projects', 'Projects', 'A project keeps its datasets, runs and notes together. Switch between projects here, or add one with +. All projects shows every project and sorts runs between them.'],
   ['data', 'Prepare your data', 'Data Studio opens a table so you can check, clean and query it. Features builds new inputs from its columns.'],
   ['train', 'Train models', 'New run takes you from a table to ranked models. Agent Lab plans the next experiments for you to approve. Code holds your scripts and notebooks.'],
   ['ship', 'Ship the winner', 'Reproduce rebuilds a winning model and checks that the scores match. Production registers, serves and monitors it.'],
@@ -558,8 +733,9 @@ function searchCommands() {
   for (const m of studioState().library) add(studioName(m), () => openStudioVersion(m.id), 'Dataset · ' + when(m.created));
   if (!state.form.busy) add('New project', actions['create-project']);
   add('Edit project brief', actions['edit-project']);
-  if (project.id !== 'local') add('Delete project', deleteProject);
+  if (project.id !== 'local') add('Delete project', () => deleteProject());
   add('Project overview', actions.overview);
+  add('All projects · Open, archive and sort runs', actions.projects);
   add('Toggle assistant', actions['chat-toggle']);
   add('Switch theme', () => $('theme-toggle').click());
   add('Take the tour', startTour, 'Help');
@@ -578,13 +754,13 @@ function searchCommands() {
     if (r !== state.live && rowOf(r)) {
       add('Rename run', renameRun);
       add(rowOf(r).star ? 'Remove star from run' : 'Star run', actions['star-run']);
-      if (projects.length > 1) add('Move run', moveRun);
+      if (openProjects().length > 1) add('Move run', moveRun);
       add('Move run to Trash', trashRun);
     }
   }
-  for (const p of projects) add(p.name, () => switchProject(p), 'Project');
+  for (const p of openProjects()) add(p.name, () => switchProject(p), 'Project');
   for (const row of state.runs) {
-    const p = projects.find(p => p.id === row.project);
+    const p = openProjects().find(p => p.id === row.project);
     if (p) add(`${tableName(row)} · ${row.target} · ${row.name || (row.winner ? modelName(row.winner.model) : row.status || 'No model')}`,
       () => switchProject(p, runKey(row.dir)), `${p.name} · ${row.planner || ''} · ${row.dir}`);
   }

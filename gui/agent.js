@@ -18,7 +18,7 @@ function newLab(saved={memory:{},history:[],pending:{}}) {
 }
 const labState = () => desk().lab ??= newLab();
 // Each research thread reviews its own proposal.
-const labPending = () => labState().saved.pending[researchId()] || null;
+const labPending = (d = desk()) => (d.lab ??= newLab()).saved.pending[researchId(d)] || null;
 const labParents = () => projectRuns().filter(r=>r.winner && r.status==='completed' && r.data && r.datasetId);
 function labMemory() {
   const {memory,history} = labState().saved, pending = labPending();
