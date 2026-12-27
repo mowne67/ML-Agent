@@ -27,13 +27,13 @@ else
   mv "$APP/electron" "$APP/mlagent"
 fi
 mkdir "$RESOURCES/app"
-cp -R compiled setup.cjs update.cjs replay.cjs replay.css replay.js production.cjs production.css production.js developer.cjs runtime.py index.html main.js preload.js renderer.js analysis.js features.js research.js workspace.js workspace.cjs agent.cjs agent.js agent.css experiments.js experiments.css evaluation.js evaluation.css studio.js studio.cjs studio.css theme.js themes.cjs chat-context.cjs style.css icon.svg fonts "$RESOURCES/app/"
+cp -R compiled setup.cjs update.cjs replay.cjs replay.css replay.js production.cjs production.css production.js developer.cjs runtime.py index.html main.js preload.js renderer.js analysis.js features.js research.js workspace.js workspace.cjs agent.cjs agent.js agent.css experiments.js experiments.css evaluation.js evaluation.css studio.js studio.cjs studio.css theme.js themes.cjs chat-context.cjs connections.cjs style.css icon.svg fonts "$RESOURCES/app/"
 node -e 'const fs = require("node:fs"); const pkg = require("./package.json"); fs.writeFileSync(process.argv[1], JSON.stringify({name: pkg.name, productName: "MLAgent", desktopName: "mlagent.desktop", main: pkg.main, version: pkg.version}) + "\n");' "$RESOURCES/app/package.json"
 ENGINE="$RESOURCES/engine"
 if UV=$(command -v uv); then
   mkdir -p "$ENGINE/docs"
   cp -R ../mlagent ../pyproject.toml ../uv.lock "$ENGINE/"
-  cp ../docs/guide.md "$ENGINE/docs/"
+  cp -R ../docs/guide.md ../docs/skills "$ENGINE/docs/"
   find "$ENGINE" -name __pycache__ -prune -exec rm -rf {} +
   cp -L "$UV" "$ENGINE/uv" && chmod 755 "$ENGINE/uv"
 else

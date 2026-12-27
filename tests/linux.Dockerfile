@@ -2,6 +2,14 @@
 FROM node:24-bookworm-slim AS node
 FROM ghcr.io/astral-sh/uv:latest AS uv
 
+# What the libraries are installed from, without the app's own version: a release changes that,
+# and would otherwise install every library again.
+FROM node AS libraries
+WORKDIR /libraries
+COPY pyproject.toml uv.lock gui/package.json gui/package-lock.json ./
+RUN sed -i '/^name = "mlagent"$/{n;s/^version = .*/version = "0"/}' pyproject.toml uv.lock \
+ && sed -i '1,/node_modules\//s/"version": "[^"]*"/"version": "0.0.0"/' package.json package-lock.json
+
 FROM ubuntu:24.04 AS display
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth dbus-x11 xdotool imagemagick fonts-dejavu-core
@@ -17,9 +25,9 @@ USER dev
 WORKDIR /src
 # Without compiled bytecode every container would compile the libraries again.
 ENV UV_COMPILE_BYTECODE=1
-COPY --chown=dev pyproject.toml uv.lock README.md ./
+COPY --chown=dev --from=libraries /libraries/pyproject.toml /libraries/uv.lock ./
 RUN uv sync --frozen --no-install-project --managed-python --python 3.12
-COPY --chown=dev gui/package.json gui/package-lock.json gui/
+COPY --chown=dev --from=libraries /libraries/package.json /libraries/package-lock.json gui/
 RUN cd gui && npm ci --ignore-scripts && node node_modules/esbuild/install.js && node node_modules/electron/install.js
 COPY --chown=dev . .
 RUN uv sync --frozen && npm --prefix gui run build:code
