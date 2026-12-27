@@ -373,6 +373,39 @@ plans for you to review in Agent Lab and never starts training. Each research
 thread can hold one open proposal. Claude Code, Codex and OpenCode each start the
 server themselves, next to any servers you configured.
 
+### Assistant connections
+
+The assistant can also use services outside your computer. They are off until you switch them on
+under **Connections** in **Assistant settings**:
+
+- **Kaggle** searches datasets, notebooks, competitions and forums. To train on a dataset it
+  finds, search for its name under **Search Kaggle** in **New run**.
+- **Hugging Face** searches models, datasets and papers.
+- **Add your own** takes the name and address of any MCP server that needs no sign-in, such as an
+  MLflow tracking server on this computer at `http://localhost:5000/mcp`. The address must start with
+  `https://` unless the server is on this computer.
+
+No account is used, so Kaggle and Hugging Face show what is public and may limit how often you ask.
+For a server that needs a key or a sign-in, add it in Claude Code, Codex or OpenCode itself.
+The assistant finds it there, and that agent's own permission settings apply to it.
+
+Searches and reads on Kaggle and Hugging Face run by themselves. Anything else, such as a
+submission or an upload, shows a card to allow or deny, in *Auto* as well as in *Ask first*. A
+server you added shows a card for every call. What the assistant sends to a connection leaves this
+computer. It is told never to send rows or values from your data unless you ask for that.
+While a connection is on, Codex brings its other approvals to you too, even if your Codex settings
+send them to an automatic reviewer. Connections need OpenCode 2 or newer.
+
+Connections are for the assistant only. The planner that proposes experiments never gets them.
+
+### Assistant skills
+
+The assistant reads a guide before it works with scikit-learn or statsmodels: on pipelines,
+evaluation, regression diagnostics and time series models. The guides are plain text in
+`docs/skills`, adapted from Scientific Agent Skills by K-Dense Inc. (MIT license). There is
+nothing to switch on. It uses the library versions that are installed and does not add packages
+unless you ask.
+
 ### macOS app
 
 On macOS, `npm run app` (inside `gui/`) installs a double-clickable `/Applications/MLAgent.app`.
