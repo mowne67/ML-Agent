@@ -53,7 +53,7 @@ const ROUTINE_STOPS = new Set([undefined, null, 'goal_reached', 'queue_complete'
 
 function newForm() {
   return {
-    step: 0, task: 'supervised', data: null, columns: [], nRows: 0, target: '', use: 'rows', groupCol: '', timeCol: '',
+    step: 0, task: 'supervised', data: null, columns: [], nRows: 0, target: '', targetTask: '', use: 'rows', groupCol: '', timeCol: '',
     holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 14, ensemble: true, reuse: true,
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
@@ -134,6 +134,19 @@ function flagReason(prof, c) {
     return { why: 'Has a different value on every row, like an ID.', ask: 'IDs rarely carry signal and often leak row order.', allow: 'Use it anyway.' };
   }
   return { why: 'Has the same value on every row, so it cannot help.', ask: '', allow: null };
+}
+
+const TARGET_TASKS = [['', 'Whatever its values suggest'], ['classification', 'Categories'], ['regression', 'A number']];
+
+// What the check left out or guessed about the target, for the person to confirm.
+function targetNotes(prof, f) {
+  const once = Object.entries(prof.class_balance || {}).filter(([, rows]) => rows === 1).map(([name]) => `“${name}”`);
+  return [
+    prof.blank_targets ? `${plural(prof.blank_targets, 'row')} ${prof.blank_targets === 1 ? 'has' : 'have'} no ${prof.target} and ${prof.blank_targets === 1 ? 'is' : 'are'} left out.` : '',
+    once.length ? `${once.slice(0, 3).join(', ')}${once.length > 3 ? ` and ${once.length - 3} more` : ''} ${once.length === 1 ? 'appears' : 'appear'} in one row only, too few to learn or to check.` : '',
+    !f.targetTask && prof.classes?.length > 4 && prof.classes.every((c) => typeof c === 'number')
+      ? 'Every value counts as its own category. If they are amounts or ratings, choose “A number” under Edit prediction.' : '',
+  ].filter(Boolean);
 }
 
 function taskSentence(prof) {
@@ -342,6 +355,7 @@ function renderNew() {
   if (f.step === 1) {
     html += `<section class="step">
       <label class="field"><span>Column to predict</span><select data-field="target">${opts(f.target)}</select></label>
+      <label class="field"><span>Predict it as</span><select data-field="targetTask">${studioOptions(TARGET_TASKS, f.targetTask)}</select></label>
       <fieldset>
         <legend>Where will this model make predictions?</legend>
         <label class="choice"><input type="radio" name="use" value="rows" ${f.use === 'rows' ? 'checked' : ''}>
@@ -382,6 +396,7 @@ function renderNew() {
         <button class="link" data-action="setup-step" data-step="1">Edit prediction</button></div>
       <div class="facts">
         <p>${esc(taskSentence(p))} ${f.use === 'groups' ? 'Grouped by ' + esc(f.groupCol) : f.use === 'time' ? 'Ordered by ' + esc(f.timeCol) : 'Shuffled rows'} · ${plural(dev, 'row')} for search · ${hold ? plural(hold, 'row') + ' held out for one final check' : 'Cross-validation only'}</p>
+        ${targetNotes(p, f).map((note) => `<p>${esc(note)}</p>`).join('')}
       </div>
       ${leaks.map((c) => leakCard(p, c, f)).join('')}
       ${kinds.length ? `<h3>Dates and text</h3><ul class="flags">${kinds.map((c) => partsOffer(p, c, f)).join('')}</ul>` : ''}
@@ -1103,7 +1118,7 @@ async function setData(data, { fresh = false } = {}) {
 function runOptions() {
   const f = state.form;
   return {
-    sourceRun: f.sourceRun, seed: f.seed, folds: f.folds, data: f.data, target: f.target, holdout: Number(f.holdout) / 100,
+    sourceRun: f.sourceRun, seed: f.seed, folds: f.folds, data: f.data, target: f.target, targetTask: f.targetTask, holdout: Number(f.holdout) / 100,
     groupCol: f.use === 'groups' ? f.groupCol : '', timeCol: f.use === 'time' ? f.timeCol : '',
   };
 }
@@ -1218,7 +1233,7 @@ const actions = {
     if (state.form.data && !confirm('Replace the current setup with this fork?')) return;
     openTab('new');
     if (!await setData(c.data, { fresh: true })) return;
-    Object.assign(state.form, { sourceRun: run.dir, metric:c.metric, forkAllowed:c.allow, features:c.features || null, target: c.target, holdout: c.holdout * 100,
+    Object.assign(state.form, { sourceRun: run.dir, metric:c.metric, forkAllowed:c.allow, features:c.features || null, target: c.target, targetTask: c.task || '', holdout: c.holdout * 100,
       use: c.group_col ? 'groups' : c.time_col ? 'time' : 'rows', groupCol: c.group_col || state.form.columns.find(col => col !== c.target),
       timeCol: c.time_col || state.form.columns.find(col => col !== c.target), seed: c.seed, folds: c.folds,
       planner: run.planner==='manual' ? 'fake' : plannerParts(run.planner).kind === 'openai' ? 'llm' : plannerParts(run.planner).kind,
@@ -1366,14 +1381,15 @@ main.addEventListener('change', (e) => {
     main.querySelector(`[data-field="${field}"]`).focus({ preventScroll: true });
     return;
   }
+  if (field === 'target' || field === 'targetTask') f.metric = null;   // the other task has other metrics
   if (field === 'target') {
-    f.metric = null;
+    f.targetTask = '';
     for (const key of ['groupCol','timeCol']) {
       if (f[key] === f.target) f[key] = f.columns.find(c => c !== f.target) ?? '';
     }
   }
   // Anything that changes which rows or columns the run sees makes the review stale.
-  if (['target', 'groupCol', 'timeCol'].includes(field)) {
+  if (['target', 'targetTask', 'groupCol', 'timeCol'].includes(field)) {
     f.features = f.featureDraft = f.review = f.error = null;
     render();
     main.querySelector(`[data-field="${field}"]`).focus({ preventScroll: true });
@@ -1712,7 +1728,7 @@ function runContext() {
       winner: f.result?.winner, metric: f.result?.metric,
     });
     return [`Table: ${f.data} (${plural(f.nRows, 'row')}; columns: ${f.columns.join(', ')}).`,
-      `Column to predict: ${f.target || 'not chosen'}. Holdout: ${f.holdout}% of rows.`,
+      `Column to predict: ${f.target || 'not chosen'}${f.targetTask ? `, as ${f.targetTask}` : ''}. Holdout: ${f.holdout}% of rows.`,
       f.use === 'groups' ? `Rows are grouped by ${f.groupCol}; the model must work on unseen groups.` : '',
       f.use === 'time' ? `Rows are ordered by ${f.timeCol}; the model must predict the future.` : '',
       f.review ? `The gate will keep these columns out of training: ${f.review.profile.excluded.join(', ') || 'none'}.` : '',

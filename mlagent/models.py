@@ -107,8 +107,8 @@ class _Blend(BaseEstimator):
 
     def fit(self, X, y):
         classify = isinstance(self, ClassifierMixin)
-        a, b, ya, yb = train_test_split(X, y, test_size=.25, random_state=self.seed,
-                                         stratify=y if classify else None)
+        even = classify and np.unique(y, return_counts=True)[1].min() > 1   # one row cannot be on both sides
+        a, b, ya, yb = train_test_split(X, y, test_size=.25, random_state=self.seed, stratify=y if even else None)
         fitted = [(k, clone(m).fit(a, ya)) for k, m in self.estimators]
         stack = StackingClassifier if classify else StackingRegressor
         self.model_ = stack(estimators=fitted, cv="prefit").fit(b, yb)

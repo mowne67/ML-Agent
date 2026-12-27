@@ -6,17 +6,19 @@ returns plain data, which is what makes the evidence trustworthy.
 
 from __future__ import annotations
 
+import csv
 import json
 import platform
 import time
 from datetime import date, datetime, timezone
 from importlib.metadata import distributions
+from itertools import islice
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
-from pandas.api.types import is_bool_dtype, is_datetime64_any_dtype, is_numeric_dtype
+from pandas.api.types import is_bool_dtype, is_datetime64_any_dtype, is_float_dtype, is_numeric_dtype
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
@@ -57,7 +59,44 @@ def load_data(path: str | Path) -> pd.DataFrame:
         return pd.read_parquet(path)
     if path.suffix.lower() == ".xlsx":
         return pd.read_excel(path)
-    return pd.read_csv(path)
+    return _load_csv(path)
+
+
+def _load_csv(path: Path) -> pd.DataFrame:
+    """A CSV as spreadsheets and databases really write it. A plain UTF-8 file with commas is
+    read exactly as pandas reads it, because saved runs recognise their data by its contents."""
+    if path.suffix.lower() not in {".csv", ".tsv", ".txt"}:   # compressed, for one
+        return pd.read_csv(path)
+    with path.open("rb") as stream:
+        wide = stream.read(2) in (b"\xff\xfe", b"\xfe\xff")
+    sep = _separator(path, "utf-16" if wide else "utf-8-sig")
+    try:
+        frame = pd.read_csv(path, sep=sep, encoding="utf-16" if wide else None)
+    except UnicodeDecodeError:
+        # ponytail: anything else is taken as Western European Windows text. Other alphabets come out
+        # as wrong letters, the same ones each time. Ask for the encoding if people bring such files.
+        frame = pd.read_csv(path, sep=sep, encoding="cp1252", encoding_errors="replace")
+    if sep != ",":
+        # The comma is free to mark decimals here, as in 1.234,50.
+        for name in frame.select_dtypes(exclude=["number", "bool"]):
+            text = frame[name].dropna().astype(str).str.strip()
+            if text.str.contains(",").any() and text.str.fullmatch(r"[+-]?(\d+|\d{1,3}(\.\d{3})+)(,\d+)?").all():
+                plain = text.str.replace(".", "", regex=False).str.replace(",", ".", regex=False)
+                frame[name] = plain.astype(float).reindex(frame.index)
+    return frame
+
+
+def _separator(path: Path, encoding: str) -> str:
+    """The first of , ; tab and | that splits the opening rows into equally many fields. A comma otherwise."""
+    for sep in ",;\t|":
+        try:
+            with path.open(encoding=encoding, errors="replace", newline="") as stream:
+                widths = {len(row) for row in islice(csv.reader(stream, delimiter=sep), 20) if row}
+        except (csv.Error, UnicodeError):   # an unclosed quote, for one
+            continue
+        if len(widths) == 1 and widths.pop() > 1:
+            return sep
+    return ","
 
 
 def infer_task(y: pd.Series) -> str:
@@ -66,6 +105,23 @@ def infer_task(y: pd.Series) -> str:
     nunique = y.nunique(dropna=True)
     integral = np.allclose(y.dropna() % 1, 0)
     return "classification" if integral and nunique <= 20 else "regression"
+
+
+def resolve_task(y: pd.Series, chosen: str | None = None) -> str:
+    """What the target is, or what the user says it is when the values allow that."""
+    task, name = chosen or infer_task(y), repr(y.name)
+    number = is_numeric_dtype(y) and not is_bool_dtype(y)
+    if task == "regression":
+        if not number:
+            raise ValueError(f"{name} holds no numbers, so it cannot be predicted as a number.")
+        return task
+    if number and (y.dropna() % 1 != 0).any():
+        raise ValueError(f"{name} holds fractions, so it cannot be predicted as categories.")
+    counts = y.value_counts()
+    if 2 * (counts == 1).sum() > counts.sum():
+        raise ValueError(f"Most values of {name} appear in one row only, so there are no categories to learn. "
+                         + ("Predict it as a number instead." if number else "Choose another column to predict."))
+    return task
 
 
 def default_metric(task: str, y: pd.Series) -> str:
@@ -87,8 +143,11 @@ def scorer(metric: str):
         return average_precision_score(np.asarray(y) == model.classes_[1], p)
 
     def neg_log_loss(model, X, y):
-        # The stock scorer fails on a fold that happens to miss a class.
-        return -log_loss(y, model.predict_proba(X), labels=model.classes_)
+        # The stock scorer fails on a fold that happens to miss a class. A class the model never
+        # met has no column of its own: the model gave it no chance, and is charged for that.
+        labels = np.union1d(model.classes_, y)
+        p = pd.DataFrame(model.predict_proba(X), columns=model.classes_).reindex(columns=labels, fill_value=0)
+        return -log_loss(y, p.to_numpy(), labels=labels)
 
     return {"average_precision": average_precision, "neg_log_loss": neg_log_loss}.get(metric, base)
 
@@ -103,8 +162,22 @@ def check_target(df: pd.DataFrame, target: str) -> None:
         raise ValueError(f"target column {target!r} has {int(df[target].isna().sum())} missing values")
 
 
+def labeled(df: pd.DataFrame, target: str) -> pd.DataFrame:
+    """The rows whose answer is known. The others cannot teach or test a model. Rows keep
+    their index, which is how a saved prediction finds its source row."""
+    if target not in df.columns or not df[target].isna().any():
+        return df
+    df = df[df[target].notna()].copy()
+    if df.empty:
+        raise ValueError(f"target column {target!r} is empty")
+    # Blanks turned whole numbers into decimals and true/false into objects.
+    y = df[target].infer_objects()
+    df[target] = y.astype("int64") if is_float_dtype(y) and (y % 1 == 0).all() and y.abs().max() < 2**53 else y
+    return df
+
+
 def split_holdout(df: pd.DataFrame, target: str, frac: float, seed: int = 0,
-                  group_col: str | None = None, time_col: str | None = None):
+                  group_col: str | None = None, time_col: str | None = None, task: str | None = None):
     """Set rows aside before anything looks at the data. Returns (dev, holdout or None).
 
     Profiling, the leakage scan, the planner and the search all see only `dev`, so the
@@ -127,13 +200,14 @@ def split_holdout(df: pd.DataFrame, target: str, frac: float, seed: int = 0,
     if not frac:
         return df, None
     groups = df[group_col].to_numpy() if group_col else None
-    dev, hold = _split_once(infer_task(df[target]), df[target], frac, seed, groups, bool(time_col))
+    dev, hold = _split_once(resolve_task(df[target], task), df[target], frac, seed, groups, bool(time_col))
     return df.iloc[dev], df.iloc[hold]
 
 
 def _split_once(task, y, frac, seed, groups=None, ordered=False):
     """One train/test split as positions: the last `frac` of rows when ordered,
-    whole groups when grouped, stratified on the target otherwise."""
+    whole groups when grouped, stratified on the target otherwise. A class with a single
+    row stays in training: the other side could only ever get it wrong."""
     idx = np.arange(len(y))
     if ordered:
         cut = len(y) - max(1, round(len(y) * frac))
@@ -142,8 +216,16 @@ def _split_once(task, y, frac, seed, groups=None, ordered=False):
         # ponytail: not stratified, and frac is a share of groups rather than rows.
         # A StratifiedGroupKFold fold would fix both if class balance drifts.
         return next(GroupShuffleSplit(n_splits=1, test_size=frac, random_state=seed).split(idx, groups=groups))
-    stratify = y if task == "classification" else None
-    return train_test_split(idx, test_size=frac, random_state=seed, stratify=stratify)
+    if task != "classification":
+        return train_test_split(idx, test_size=frac, random_state=seed)
+    codes, classes = pd.factorize(y)
+    single = np.bincount(codes)[codes] == 1
+    idx, alone = idx[~single], idx[single]
+    # Every class needs a row on both sides, which a small table with many classes cannot give.
+    n_test = int(np.ceil(len(idx) * frac))
+    room = min(n_test, len(idx) - n_test) >= len(classes) - len(alone)
+    train, test = train_test_split(idx, test_size=frac, random_state=seed, stratify=y.iloc[idx] if room else None)
+    return np.concatenate([train, alone]), test
 
 
 RANGE_LEVEL = .9
@@ -255,13 +337,14 @@ def bootstrap(metric, y, pred, proba=None, classes=None, draws=200, seed=0):
     return [round(float(v), 6) for v in np.quantile(scores, [0.025, 0.975])]
 
 
-def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: bool = False) -> dict:
+def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: bool = False,
+            task: str | None = None) -> dict:
     """Schema, missingness, cardinality, imbalance and leakage candidates."""
     check_target(df, target)
     y = df[target]
     X = df.drop(columns=[target])
 
-    task = infer_task(y)
+    task = resolve_task(y, task)
     columns = {
         c: {
             "dtype": "numeric" if is_numeric_dtype(X[c]) and not is_bool_dtype(X[c]) else "categorical",

@@ -82,8 +82,19 @@ On a table of 50,000 rows or more, each candidate is scored on 10,000 rows first
 (`--screen-rows`, `0` disables). A candidate that trails the leader on every fold and
 by more than twice the fold spread is not trained on the full table.
 
-Data can be a CSV, Parquet or Excel (`.xlsx`, first sheet) file. `--metric` takes any
+Data can be a CSV, Parquet or Excel (`.xlsx`, first sheet) file. A CSV can separate its
+fields with commas, semicolons, tabs or `|`. Without commas between the fields, `1.234,50` is
+read as a number. Text can be UTF-8, UTF-16 or Western European Windows text (cp1252). Convert
+files in other encodings to UTF-8 first, or their letters come out wrong. `--metric` takes any
 sklearn scorer name, such as `average_precision` or `neg_log_loss`.
+
+Rows without a target value are left out, and the run says how many. With three classes or
+more, a class with one row stays in training and out of the holdout. With two classes, one row
+of a class is too few to train on, and ROC AUC, the default metric, needs one in every fold.
+
+A target of text, or of whole numbers with at most 20 different values, is predicted as
+categories. Any other number is predicted as a number. `--task regression` or
+`--task classification` overrides this, for example for a rating from 1 to 10.
 
 Each run writes a predictor, schema, leaderboard, run record and report to
 `runs/<timestamp>/` by default. `report.html` is one file with charts and no outside
@@ -153,8 +164,11 @@ the command palette with **Cmd/Ctrl+K** and choose **Take the tour**.
    **On new rows like these** shuffles rows at random. **On new groups** keeps all rows of
    one customer, for example, together. **On future data** trains on earlier rows and tests
    on the most recent ones. **Rows for final check** is the share held out until the end,
-   20% unless you change it.
-3. Select **Check the data**. Decide on each suspected leak, then set the metric, planner,
+   20% unless you change it. **Predict it as** is worth setting for ratings and counts: with
+   at most 20 different whole numbers they are taken as **Categories** unless you choose
+   **A number**.
+3. Select **Check the data**. It says how many rows have no value to predict and are left
+   out, and which classes have a single row. Decide on each suspected leak, then set the metric, planner,
    time limit and experiment limit under **Search settings**. The defaults are the offline
    sequence, 300 seconds and 14 experiments.
 4. Select **Start run**. The page follows the search and opens on the winner when it ends.
@@ -470,6 +484,12 @@ each other.
 **Outside inputs** are columns you know ahead of time, such as a price or a holiday
 flag. Add rows for the periods to forecast with those columns filled in and the value
 left blank. A regression on the inputs then competes with the other methods.
+
+**Missing periods.** Up to a quarter of the periods in a series may be missing or blank. By
+default each one repeats the value one season earlier, or the last known value when there is
+no season length. Backtests do not score these periods. Choose **Count as zero** when no row
+means that nothing happened, such as a shop that is closed on Sundays. The result says how
+many periods were filled. On the command line, add `"gaps":"zero"` to the options.
 
 The time axis must be unique within each series. Set a horizon, 2–10
 expanding-window backtests and an optional period in observations. A weekly cycle on daily data uses 7. Leave two full cycles

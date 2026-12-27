@@ -215,6 +215,7 @@ def html(record: dict, folder) -> str:
               "The best of several tries looks a little better than it is. Trust the kept-aside score over the validation score."
               if hold else "The best of several tries looks a little better than it is, and no rows were kept aside to check it.",
               "The score holds for rows like these. It says nothing about data that has changed since.",
+              *([f"{prof['blank_targets']:,} rows had no value to predict and were left out."] if prof.get("blank_targets") else []),
               *(["Columns flagged as possible leaks were kept on request: " + escape(", ".join(prof["allowed"])) + "."]
                 if prof.get("allowed") else [])]
     out.append("<h2>How far to trust it</h2><ul>" + "".join(f"<li>{t}</li>" for t in limits) + "</ul>")

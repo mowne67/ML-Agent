@@ -245,6 +245,8 @@ function splitFlags(o) {
   const flags = [`--holdout=${num(o.holdout, 'holdout', 0, 0.5)}`];
   flags.push(`--group-col=${o.groupCol ? str(o.groupCol, 'group column') : ''}`);
   flags.push(`--time-col=${o.timeCol ? str(o.timeCol, 'time column') : ''}`);
+  if (!['', 'classification', 'regression'].includes(o.targetTask ?? '')) throw new Error('unknown task');
+  flags.push(`--task=${o.targetTask || 'auto'}`);
   if (o.features !== undefined) flags.push('--features=' + JSON.stringify(o.features));
   if (o.seed != null) flags.push(`--seed=${num(o.seed, 'seed', 0, 4294967295)}`);
   if (o.folds != null) flags.push(`--folds=${num(o.folds, 'folds', 2, 100)}`);

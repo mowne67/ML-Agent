@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Read CSV files as spreadsheets really save them: separated by semicolons, tabs or `|`, with
+  decimal commas, and in Windows or UTF-16 encoding.
+- Leave out rows without a target value and say how many, instead of refusing the table.
+- Train when one of several classes has a single row. The row stays in training and out of the
+  holdout.
+- Choose whether a target is predicted as categories or as a number, with **Predict it as** in
+  New run or `--task`. Ratings and counts were always taken as categories.
+- Forecast series with missing periods. They repeat an earlier value, or count as zero for
+  days when nothing happened, and backtests do not score values that were filled in.
+- Say what is wrong when a two-class table has too few rows of one class.
+
 ## 0.25.0
 
 - Run the desktop app on Linux, x64 and arm64. A `.deb` for Debian and Ubuntu and a `.tar.gz`
