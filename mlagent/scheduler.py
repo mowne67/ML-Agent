@@ -61,6 +61,14 @@ def update_scoring(root: Path, registry: Path, model: str, source: str, output: 
         return entry
 
 
+def cancel(root: Path, keys: list[str]) -> None:
+    """Drop schedules whose data or project is about to be deleted."""
+    folder = root / '.schedules'
+    with run_lease(folder):
+        for key in keys:
+            (folder / f'{key}.json').unlink(missing_ok=True)
+
+
 def _score(due: dict) -> dict:
     """One scoring job in its own process, through the same door the app uses."""
     request = {'action': 'batch', 'model': due['model'], 'input': due['data'], 'output': due['output']}

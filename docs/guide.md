@@ -200,6 +200,11 @@ Desktop runs use the active project. CLI forks with a known `--parent-run` and n
 configured scheduled runs inherit their source project when first indexed. Schedules
 still apply to a dataset and target across the checkout.
 
+**Edit project** → **Delete project** moves the project's runs, dataset versions, registered
+models, analyses, code and conversations to the system Trash and stops its schedules. The
+project itself cannot be restored. A run put back in `runs/` opens in **Local workspace**, which
+cannot be deleted. Stop the project's run and empty its queue first. Empty the Trash to free the disk space.
+
 ### Tabs
 
 Tabs hold open runs and a setup that has data. Each names its data and target above the
@@ -220,6 +225,9 @@ to copy the discussion, linked work, current setup and reference run. Each threa
 has its own setup draft during the session. **New run** returns to that draft.
 Saved datasets, feature sets, code files, runs, project memory and the single pending
 Agent Lab proposal are shared within the project.
+**Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
+the Trash. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
+be deleted. Empty it with **Clear conversation** in the assistant settings.
 Unsent messages and attachments survive tab switches during the session.
 After **Reset setup** or a dataset replacement, **Restore setup** brings back
 the previous draft until you dismiss it, replace it again, start training or
@@ -352,6 +360,11 @@ rows and 512 columns. Processing runs in memory.
 - **Save as new version** keeps the full query result or transformation and its
   recipe. **Versions** lets you branch from an older version or snapshot a changed
   local source file again. **Train on v…** uses the selected saved version.
+- **Versions** → **Delete** moves one version to the system Trash, and **Delete all versions**
+  moves the whole dataset. Do this after importing the wrong file or a sensitive one, or to
+  save disk space, then empty the Trash. Runs trained on a deleted version keep their models and scores
+  but can no longer be resumed, forked or checked against its rows. Schedules that read it stop. To undo
+  it, put the folder back and reopen MLAgent.
 - Studio supplies column names and summary counts to the project assistant when
   you ask a question. Exploration covers the whole snapshot before training splits.
   Keep a final evaluation set separate and fit learned transformations in training folds.
@@ -382,6 +395,7 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
    and edit it to branch. Run details show the fitted selection and let you
    compare raw input permutation importance between winners on matching
    validation partitions. Correlated inputs can mask each other's importance.
+5. **×** beside a saved set deletes it for good. Runs and setups that use it keep their own copy.
 
 Python expressions accept `x`, numeric constants, arithmetic (+, -, *, /),
 `abs`, `sqrt` and `log1p`. For example, use `sqrt(x * x + 1)`. The interpreter

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Delete dataset versions, feature sets, threads and whole projects. Dataset versions,
+  conversations and a project's runs and files move to the system Trash. MLAgent first says
+  which runs trained on the data, and stops the schedules that need it.
+- Refresh a dataset from its file after its first version was deleted.
+
 ## 0.25.0
 
 - Run the desktop app on Linux, x64 and arm64. A `.deb` for Debian and Ubuntu and a `.tar.gz`

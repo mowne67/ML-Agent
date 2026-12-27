@@ -42,6 +42,9 @@ def test_scheduler_catches_up_once_and_records_real_run(tmp_path):
     assert run['config']['seed'] == 17
     assert run['config']['metric'] == 'accuracy'
     assert scheduler.tick(tmp_path, now=now) is False
+    assert cli.main(['schedule', 'cancel', f'--root={tmp_path}', '--keys', 'missing', entry['key']]) == 0
+    assert scheduler.entries(tmp_path) == []
+    scheduler.update(tmp_path, source, 'daily')
     scheduler.update(tmp_path, source, 'off')
     assert scheduler.entries(tmp_path) == []
 

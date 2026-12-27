@@ -23,7 +23,11 @@ require(path.join(root, 'gui/main.js'));
 child.spawn = spawn;
 // Never touch the real Trash.
 const trash = path.join(root, 'trash');
-shell.trashItem = async folder => { fs.mkdirSync(trash, { recursive: true }); fs.renameSync(folder, path.join(trash, path.basename(folder))); };
+shell.trashItem = async file => {
+  fs.mkdirSync(trash, { recursive: true });
+  const to = path.join(trash, path.basename(file));
+  fs.renameSync(file, fs.existsSync(to) ? `${to} ${fs.readdirSync(trash).length}` : to);
+};
 // A two-class run for the cut-off checks trains beside the interface checks.
 const binary = path.join(root, 'binary');
 const training = new Promise((resolve, reject) => child.execFile('.venv/bin/python',
@@ -445,6 +449,75 @@ app.whenReady().then(async () => {
   await exec("actions['open-live']().then(() => actions.stop())");
   await until("!state.live");
   assert.equal(await exec("state.run.savedStatus"), 'completed');
+  // Deleting threads, feature sets, dataset versions and the project. Nothing may keep pointing at what is gone.
+  assert.equal(await exec("project.name"), 'Wine study');
+  await exec("window.asked = ''; window.confirm = text => { asked = text; return true; }; 0");
+  await exec("window.told = ''; window.alert = text => { told = text; }; 0");
+  const wine = await exec('project.id'), space = path.join(root, 'runs', '.workspace');
+  assert.ok(await exec("document.querySelector('[data-action=thread-delete]').hidden"));
+  const [alternate] = await exec("project.threads.map(t => t.id)");
+  await exec(`changeThread('${alternate}')`);
+  await until("currentResearch().name === 'Alternate' && chat.items.some(i => i.type === 'data')");
+  await exec("actions['thread-branch'](); $('thread-form').elements.title.value='Leaf'; $('thread-form').requestSubmit()");
+  await until("currentResearch().name === 'Leaf'");
+  await exec(`changeThread('${alternate}'); actions['thread-delete']()`);
+  await until("researchId() === 'main' && project.threads.length === 2");
+  assert.deepEqual(await exec("[...$('thread-list').children].map(b => b.textContent.trim())"), ['Main', 'Leaf', 'Blank']);
+  assert.ok(fs.existsSync(path.join(trash, `${wine}.${alternate}.chat.json`)) && !fs.existsSync(path.join(space, `${wine}.${alternate}.chat.json`)));
+  await exec("actions.features()");
+  await until("state.view === 'features'");
+  await exec("main.querySelector('[data-action=fe-delete]').click()");
+  await until("!featureSets().length && !main.querySelector('.fe-saved')");
+  await exec("openStudioVersion(studioState().library.find(m => m.version === 2).id)");
+  await until("!studioState().busy && studioState().meta?.version === 2");
+  await exec("setData(studioState().meta.path)");
+  await until("!state.form.busy && state.form.data.endsWith('Wine-v2.parquet')");
+  await exec("actions.studio()");
+  await until("state.view === 'studio'");
+  await section('Versions');
+  await exec("main.querySelector('[aria-label=\"Delete v1\"]').click()");
+  await until("!studioState().busy && studioState().library.length === 1");
+  assert.equal(await exec("studioState().meta.version + main.querySelectorAll('.version-entry').length"), 3);
+  // A schedule on the version blocks the delete while it trains, and is removed with it afterwards.
+  const [version] = await exec("studioState().library.map(m => ({ id: m.id, path: m.path }))");
+  const schedule = path.join(root, 'runs', '.schedules', 'abc.json');
+  const planned = last => fs.writeFileSync(schedule, JSON.stringify({ key: 'abc', data: version.path, target: 'target', every: 'daily', next: 9e9, last }));
+  fs.mkdirSync(path.dirname(schedule));
+  planned({ running: true, at: 1, dir: 'x' });
+  await exec("refreshSchedules()");
+  await exec("main.querySelector('[aria-label=\"Delete v2\"]').click()");
+  await until("!studioState().busy && studioState().error");
+  assert.match(await exec("studioState().error"), /scheduled job is using this/);
+  assert.ok(fs.existsSync(version.path));
+  planned(null);
+  await exec("main.querySelector('[aria-label=\"Delete v2\"]').click()");
+  await until("!studioState().busy && !studioState().library.length");
+  assert.match(await exec("asked"), /3 runs trained on this data[\s\S]*Schedules that read it stop/);
+  assert.ok(!fs.existsSync(schedule) && fs.existsSync(path.join(trash, version.id, 'Wine-v2.parquet')));
+  assert.equal(await exec("state.form.data || studioState().meta || main.querySelector('.source-file[title*=Wine]') || ''"), '');
+  // The reference run trained on the deleted version. Its thread opens the library instead of failing to import it.
+  await exec("updateFocus({ run: projectRuns().find(r => r.data.endsWith('Wine-v2.parquet')).dir, data: undefined }); actions.overview().then(() => actions['thread-data']())");
+  await until("state.view === 'studio' && !studioState().busy");
+  assert.equal(await exec("studioState().error + studioState().library.length"), '0');
+  const doomed = await exec("projectRuns().map(r => r.dir)");
+  assert.equal(doomed.length, 3);
+  await exec("refreshRuns().then(() => actions.overview())");
+  await exec("actions['edit-project'](); $('delete-project').click()");
+  await until("project.id === 'local' && !$('editor').open && !projects.some(p => p.name === 'Wine study')");
+  assert.match(await exec("asked"), /Its 3 runs, 0 dataset versions/);
+  await until("!state.runs.some(r => r.project !== 'local')");
+  assert.ok(doomed.every(dir => fs.existsSync(path.join(trash, dir, 'run.json')) && !fs.existsSync(path.join(root, 'runs', dir))));
+  assert.ok(!fs.readdirSync(space, { recursive: true }).some(name => name.includes(wine)));
+  assert.equal(await exec("$('project-picker').options.length + JSON.stringify(localStorage).includes('Wine study')"), 1);
+  await exec("actions['edit-project']()");
+  assert.ok(await exec("$('delete-project').hidden && state.runs.length === 1"));
+  await exec("$('editor').close()");
+  assert.equal(await exec('told'), '');
+  // A run put back from the Trash opens in Local workspace.
+  fs.renameSync(path.join(trash, doomed[0]), path.join(root, 'runs', doomed[0]));
+  await exec('refreshRuns()');
+  assert.equal(await exec(`state.runs.find(r => r.dir === '${doomed[0]}').project`), 'local');
+  assert.deepEqual(errors, []);
   console.log('Electron workspace smoke test passed');
   app.quit();
 }).catch(err => { console.error(err); app.exit(1); });

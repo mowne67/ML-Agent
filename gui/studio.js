@@ -12,6 +12,9 @@ function openStudioVersion(id) {
   openTab('studio');
   return studioRequest({action: 'open', id});
 }
+// A run can outlive the dataset version it trained on. A moved run may use one of another project.
+const versionGone = path => /[\\/]\.workspace[\\/]datasets[\\/]/.test(path)
+  && ![...desks.values()].some(d => d.studio?.library.some(m => m.path === path));
 const studioName = m => `${m.name} · v${m.version}`;
 const studioNum = v => v == null ? '—' : v.toLocaleString(undefined, { maximumSignificantDigits: 6 });
 const studioCols = d => d.stats.columns.map(c => c.name);
@@ -76,6 +79,40 @@ async function studioRequest(options) {
   }
 }
 
+// Runs load their table as they start, so one that waits still needs it.
+const trainingOn = paths => [state.live?.running && state.live, ...state.queued].some(r => r && paths.has(r.data));
+
+async function deleteVersions(list) {
+  const owner = project, d = studioState(), here = desk();
+  const paths = new Set(list.map(m => m.path)), name = list.length > 1 ? `all ${list.length} versions of “${list[0].name}”` : `“${studioName(list[0])}”`;
+  if (d.busy || state.form.busy) return alert('Wait for the current step to finish.');
+  if (trainingOn(paths)) return alert('A run is training on this data or waiting to. Stop it or remove it from the queue first.');
+  const used = state.runs.filter(r => paths.has(r.data)).length;
+  const scheduled = [...Object.values(schedules), ...scoring].some(s => paths.has(s.data));
+  if (!confirm([`Move ${name} to the Trash?`,
+    used && `${plural(used, 'run')} trained on this data. Their models and scores stay, but they can no longer be resumed, forked or checked against its rows.`,
+    scheduled && 'Schedules that read it stop.',
+    'To undo this, put the folder back and reopen MLAgent.'].filter(Boolean).join(' '))) return;
+  d.busy = 'delete';
+  d.error = '';
+  render();
+  try {
+    await api.trashDatasets(owner.id, list.map(m => m.id));
+    const library = d.library.filter(m => !paths.has(m.path));
+    // Every thread of the project can have the version open or in a run setup.
+    for (const s of [here, ...(here.threadDrafts?.values() || [])]) {
+      if (paths.has(s.studio?.meta?.path)) s.studio = newStudio();
+      if (s.studio) Object.assign(s.studio, { library, diff: null, other: '' });
+      if (paths.has(s.form.data)) s.form = newForm();
+      if (paths.has(s.previousSetup?.data)) s.previousSetup = null;
+    }
+    if (project === owner) state.form = here.form;
+    if (scheduled) refreshSchedules();
+  } catch (err) { d.error = errText(err); }
+  d.busy = false;
+  if (project === owner) render();
+}
+
 function importStudio(source) {
   const d = studioState();
   if (source && !d.busy) return studioRequest({ action: 'import', source });
@@ -89,8 +126,8 @@ function renderStudio() {
     <div class="actions">${m ? '<button class="btn" data-action="library">All datasets</button>' : ''}
     <button class="btn ${m ? '' : 'primary'}" data-action="studio-pick">${icon('upload')} Import file</button>
     ${m ? '<button class="btn primary" data-action="studio-train">Train on v' + m.version + '</button>' : ''}</div></header>`;
-  const status = d.busy ? `<div role="status" class="studio-status"><span class="busy">${({ import: 'Profiling dataset', open: 'Opening version', page: 'Reading rows', correlation: 'Calculating correlations', preview: 'Preparing preview', save: 'Saving version', diff: 'Comparing versions', connect: 'Reading the source', refresh: 'Reading the source' })[d.busy]}…</span>
-    <button class="link" data-action="studio-cancel">Cancel</button></div>` : '';
+  const status = d.busy ? `<div role="status" class="studio-status"><span class="busy">${({ import: 'Profiling dataset', open: 'Opening version', page: 'Reading rows', correlation: 'Calculating correlations', preview: 'Preparing preview', save: 'Saving version', diff: 'Comparing versions', connect: 'Reading the source', refresh: 'Reading the source', delete: 'Moving to the Trash' })[d.busy]}…</span>
+    ${d.busy === 'delete' ? '' : '<button class="link" data-action="studio-cancel">Cancel</button>'}</div>` : '';
   const error = d.error ? `<p class="error studio-error" role="alert">${esc(d.error)}</p>` : '';
   return `<div class="studio">${status}${error}<div ${d.busy ? 'inert' : ''}>${head}${m ? studioDocument(d) : studioLibrary(d)}</div></div>`;
 }
@@ -123,7 +160,7 @@ function studioDiff(d) {
 
 function studioLibrary(d) {
   const latest = latestVersions(d.library);
-  const recent = [...new Set(projectRuns().map(r => r.data).filter(p => p && !d.library.some(m => m.path === p || m.recipe.source === p)))];
+  const recent = [...new Set(projectRuns().map(r => r.data).filter(p => p && !versionGone(p) && !d.library.some(m => m.path === p || m.recipe.source === p)))];
   return `<section class="studio-drop" data-drop="studio">
     ${icon('table')}<div><h2>Drop a table to create a snapshot</h2><p>CSV, Parquet or Excel · First worksheet · Up to 500 MB</p></div>
     <select aria-label="Import a sample" data-studio="sample"><option value="">Try a sample…</option><option value="wine">Wine</option><option value="diabetes">Diabetes</option><option value="breast_cancer">Breast cancer</option></select>
@@ -229,21 +266,23 @@ function studioTransform(d) {
 
 function studioHistory(d) {
   const history = d.library.filter(m => m.family === d.meta.family);
-  const source = history.find(m => !m.parent)?.recipe.source;
+  const source = history.findLast(m => m.recipe.source)?.recipe.source;
   return `<div class="studio-tools"><h2>Version history</h2>
-    ${source && !/^(demo|kaggle|db):/.test(source) ? '<button class="btn" data-action="studio-refresh">Snapshot source again</button>' : ''}</div><p class="studio-note">Open any version to train on it or branch from it. Changes below are relative to each parent. Compare shows what moved between any version and the open one.</p>
+    ${source && !/^(demo|kaggle|db):/.test(source) ? '<button class="btn" data-action="studio-refresh">Snapshot source again</button>' : ''}
+    ${history.length > 1 ? '<button class="btn" data-action="studio-delete">Delete all versions</button>' : ''}</div><p class="studio-note">Open any version to train on it or branch from it. Changes below are relative to each parent. Compare shows what moved between any version and the open one.</p>
     ${d.diff ? studioDiff(d) : ''}
     ${history.map(m => {
       const parent = history.find(r => r.id === m.parent);
-      const t = m.recipe;
+      const t = m.recipe, joined = t.other && d.library.find(r => r.id === t.other);
       const added = m.columns.filter(c => !parent?.columns.includes(c));
       const dropped = parent?.columns.filter(c => !m.columns.includes(c)) || [];
       return `<article class="version-entry"><div class="studio-tools"><strong>v${m.version}${parent ? ' from v' + parent.version : ''} · ${esc(operations[t.op] || (t.op === 'sql' ? 'SQL query' : 'Import'))}</strong>
         <span class="dim">${esc(when(m.created))}</span><button class="btn" data-action="studio-open" data-id="${esc(m.id)}" ${m.id === d.meta.id ? 'disabled' : ''}>${m.id === d.meta.id ? 'Current' : 'Open'}</button>
-        ${m.id === d.meta.id ? '' : `<button class="btn" data-action="studio-diff" data-id="${esc(m.id)}">Compare</button>`}</div>
+        ${m.id === d.meta.id ? '' : `<button class="btn" data-action="studio-diff" data-id="${esc(m.id)}">Compare</button>`}
+        <button class="btn" data-action="studio-delete" data-id="${esc(m.id)}" aria-label="Delete v${m.version}">Delete</button></div>
         <p>${plural(m.rows,'row')} · ${plural(m.columns.length,'column')}${parent ? ' · Δ rows ' + (m.rows-parent.rows) : ''}</p>
         ${parent && added.length ? '<p>Added ' + esc(added.join(', ')) + '</p>' : ''}${dropped.length ? '<p>Removed ' + esc(dropped.join(', ')) + '</p>' : ''}
-        <pre>${esc(t.sql || t.source || [t.column, t.value].filter(Boolean).join(' → '))}${t.other ? '\nJoined with ' + esc(studioName(d.library.find(r => r.id === t.other))) : ''}</pre></article>`;
+        <pre>${esc(t.sql || t.source || [t.column, t.value].filter(Boolean).join(' → '))}${t.other ? '\nJoined with ' + (joined ? esc(studioName(joined)) : 'a deleted version') : ''}</pre></article>`;
     }).join('')}`;
 }
 
@@ -296,6 +335,10 @@ function bindStudio() {
     'studio-matrix': () => studioRequest({action:'correlation', columns:studioState().corrNames}),
     'studio-refresh': () => studioRequest({ action: 'refresh' }),
     'studio-diff': el => studioRequest({ action: 'diff', other: el.dataset.id }),
+    'studio-delete'(el) {
+      const { library, meta } = studioState();
+      return deleteVersions(library.filter(m => el.dataset.id ? m.id === el.dataset.id : m.family === meta.family));
+    },
     'studio-save': () => studioRequest({action:'save', token:studioState().preview.token}),
     'studio-page': el => changePage({ offset: Number(el.dataset.offset) }),
     'studio-clear': () => studioRequest({ action: 'page' }),

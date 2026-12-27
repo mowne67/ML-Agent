@@ -252,6 +252,8 @@ class Studio:
             raise ValueError("Choose a saved dataset version.")
         if self.cache is None or self.cache[0]["id"] != key:
             folder = self.root / key
+            if not (folder / "version.json").is_file():
+                raise ValueError("This dataset version was deleted.")
             meta = json.loads((folder / "version.json").read_text())
             file = folder / Path(meta["path"]).name
             frame = pd.read_parquet(file)
@@ -306,7 +308,11 @@ class Studio:
             self.cache = kept
             return diff(before, frame)
         if action == "refresh":
-            original = next(m for m in self.library() if m["id"] == meta["family"])
+            # The first version may be gone. A later snapshot of the same file names it too.
+            original = next((m for m in reversed(self.library())
+                             if m["family"] == meta["family"] and "source" in m["recipe"]), None)
+            if original is None:
+                raise ValueError("The versions read from a file were deleted. Import the file again.")
             source = original["recipe"]["source"]
             if source.startswith(("demo:", "kaggle:", "db:")):
                 raise ValueError("Refresh is available for local files.")

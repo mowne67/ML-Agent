@@ -141,13 +141,14 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("query", help="search words, or owner/dataset for tables")
 
     scheduler = sub.add_parser("schedule", help="manage persistent background reruns, batch scoring and drift checks")
-    scheduler.add_argument("action", choices=("list", "set", "score", "worker"))
+    scheduler.add_argument("action", choices=("list", "set", "score", "cancel", "worker"))
     scheduler.add_argument("--registry", help="score: the project's production folder")
     scheduler.add_argument("--model", help="score: registered model name; its production version is used")
     scheduler.add_argument("--data", help="score: table to read each time")
     scheduler.add_argument("--output", help="score: CSV to replace each time")
     scheduler.add_argument("--root", default="runs")
     scheduler.add_argument("--run-dir")
+    scheduler.add_argument("--keys", nargs="+", default=[], help="cancel: keys of the schedules to remove, from list")
     scheduler.add_argument("--every", choices=("daily", "weekly", "off"), default="daily")
 
     page = sub.add_parser("report", help="write report.html for a completed run")
@@ -262,6 +263,8 @@ def _schedule(args):
         scheduler.serve(root)
     elif args.action == "list":
         print(json.dumps(scheduler.entries(root)))
+    elif args.action == "cancel":
+        scheduler.cancel(root, args.keys)
     elif args.action == "score":
         if not (args.registry and args.model and args.data and (args.output or args.every == "off")):
             raise ValueError("--registry, --model, --data and --output are required")

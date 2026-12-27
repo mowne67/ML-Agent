@@ -26,7 +26,9 @@ function selectReference(row) {
 }
 
 function recordWork(type, ref, label, target = threadOwner()) {
-  api.threadArtifact(target.owner, target.id, {type, ref, label:label.slice(0,500)})
+  // A run can finish after its thread was deleted. Main then keeps the link.
+  const known = projects.find(p => p.id === target.owner)?.threads?.some(t => t.id === target.id);
+  api.threadArtifact(target.owner, known ? target.id : 'main', {type, ref, label:label.slice(0,500)})
     .catch(err => alert('Could not save a thread link. ' + errText(err)));
 }
 
@@ -39,9 +41,11 @@ function artifactCard(m) {
       ${d.busy ? '<p class="busy">Working…</p>' : labReview(d,pending)}
       ${d.error ? '<p role="alert">'+esc(d.error)+'</p>' : ''}</details></li>`;
   }
-  const available = m.type !== 'run' || projectRuns().some(r => r.dir === m.ref) || projectLive()?.dir === m.ref;
+  const available = m.type === 'run' ? projectRuns().some(r => r.dir === m.ref) || projectLive()?.dir === m.ref
+    : m.type === 'data' ? studioState().library.some(v => v.id === m.ref)
+    : m.type === 'features' ? featureSets().some(s => s.id === m.ref) : true;
   return `<li class="artifact"><button data-action="artifact" data-type="${esc(m.type)}" data-ref="${esc(m.ref)}" ${available?'':'disabled'}>
-    ${icon(artifactIcons[m.type])}<span>${esc(m.label)}<small>${available ? esc(when(m.at)) : 'Run no longer in this project'}</small></span>${icon('next')}</button></li>`;
+    ${icon(artifactIcons[m.type])}<span>${esc(m.label)}<small>${available ? esc(when(m.at)) : 'No longer in this project'}</small></span>${icon('next')}</button></li>`;
 }
 
 function researchContext() {
@@ -60,6 +64,7 @@ let lastThreadMarkup;
 function renderResearch() {
   const d = desk(), focus = researchFocus(), row = referenceRun();
   const thread = currentResearch(), list = $('thread-list');
+  document.querySelector('[data-action=thread-delete]').hidden = thread.id === 'main';
   const children = new Map();
   for (const t of threadList()) {
     const parent = t.parent || '';
@@ -99,13 +104,13 @@ function changeThread(id, branch = false) {
   const library = studioState().library;
   const stash = d.threadDrafts ??= new Map();
   rememberView();
-  stash.set(researchId(), {active:currentTab(), form:state.form, previous:d.previousSetup, studio:d.studio, lab:labState().draft, views:d.views, tabs:d.tabs});
+  stash.set(researchId(), {active:currentTab(), form:state.form, previousSetup:d.previousSetup, studio:d.studio, lab:labState().draft, views:d.views, tabs:d.tabs});
   const saved = stash.get(id);
   const form = saved?.form || (branch ? structuredClone(state.form) : newForm());
   d.threadId = id;
   d.focus = null;
   d.form = state.form = form;
-  d.previousSetup = saved?.previous;
+  d.previousSetup = saved?.previousSetup;
   d.views = saved?.views || new Map();
   d.tabs = saved?.tabs || ['project'];
   d.studio = saved?.studio || newStudio();
@@ -155,6 +160,7 @@ function updateGoalButton() {
 function bindResearch() {
   chatInput.addEventListener('input', updateGoalButton);
   document.querySelector('[data-action=thread-branch]').innerHTML = icon('branch');
+  document.querySelector('[data-action=thread-delete]').innerHTML = icon('trash');
   function create(branch) {
     if (threadBusy()) return alert('Finish the current action before creating a thread.');
     $('thread-picker').hidePopover();
@@ -191,6 +197,20 @@ function bindResearch() {
     if (history.value !== key) return;
     log.innerHTML = saved.items.filter(i=>['user','text','note'].includes(i.kind)).map(renderItem).join('') || '<li>No earlier messages here.</li>';
   };
+  async function deleteThread() {
+    const owner = project, d = desk(), thread = currentResearch();
+    if (thread.id === 'main') return alert('The main thread belongs to the project. Use Clear conversation in the assistant settings instead.');
+    if (threadBusy()) return alert('Finish the current action before deleting a thread.');
+    if (!confirm(`Delete the thread “${thread.name}”? Its conversation moves to the Trash. Saved runs, datasets, feature sets and code stay in the project. This cannot be undone in the app.`)) return;
+    $('thread-picker').hidePopover();
+    changeThread('main');
+    try {
+      owner.threads = await api.trashThread(owner.id, thread.id);
+      d.threadDrafts.delete(thread.id);
+      localStorage.removeItem(focusKey(owner.id, thread.id));
+    } catch (err) { alert(errText(err)); }
+    renderResearch();
+  }
   $('tabs').addEventListener('click', e => {
     if (narrowWindow.matches && e.target.closest('button')) showChat(false);
   });
@@ -201,14 +221,14 @@ function bindResearch() {
       if (el.dataset.id !== researchId()) return changeThread(el.dataset.id);
       actions['show-thread']();
     },
-    'thread-create':()=>create(false), 'thread-branch':()=>create(true),
+    'thread-create':()=>create(false), 'thread-branch':()=>create(true), 'thread-delete':deleteThread,
     'thread-run':()=>openTab(runKey(referenceRun().dir)),
     'thread-data':()=>{
-      const id = researchFocus().data;
+      const id = studioState().library.find(m=>m.id===researchFocus().data)?.id;
       if (id) return studioState().meta?.id===id ? openTab('studio') : openStudioVersion(id);
       if (state.form.data) return actions['studio-source']();
       const data = referenceRun()?.data;
-      if (data) { openTab('studio'); return importStudio(data); }
+      if (data && !versionGone(data)) { openTab('studio'); return importStudio(data); }
       return openTab('studio');
     },
     'thread-features':async()=>{
