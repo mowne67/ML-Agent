@@ -737,7 +737,8 @@ function searchCommands() {
   add('Project overview', actions.overview);
   add('All projects · Open, archive and sort runs', actions.projects);
   add('Toggle assistant', actions['chat-toggle']);
-  add('Switch theme', () => $('theme-toggle').click());
+  add('Switch between dark and light', () => $('theme-toggle').click());
+  add('Themes · Use any VS Code theme', actions.themes);
   add('Take the tour', startTour, 'Help');
   if (openWork().includes(currentTab())) add('Close current tab', () => closeTab(currentTab()));
   if (state.live?.running) add('Go to active run', () => switchProject(projects.find(p => p.id === state.live.project), runKey(state.live.dir)));

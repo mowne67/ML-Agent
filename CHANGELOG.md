@@ -8,6 +8,9 @@
   and choose the project they go to.
 - Archive a project to take it out of the picker and the command palette. Its files
   stay, and **Restore** brings it back.
+- Use any VS Code colour theme. The new palette button beside the app name searches Open VSX,
+  the open extension registry, or opens a `.vsix` or theme file. The theme colours the whole app,
+  the code editor and the terminal. Dark and light mode each remember their own theme.
 
 ## 0.26.0
 

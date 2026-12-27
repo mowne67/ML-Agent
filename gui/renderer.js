@@ -982,6 +982,8 @@ function drawField(canvas) {
   const ctx = canvas.getContext('2d');
   canvas.width = 1800;
   canvas.height = 520;
+  // A VS Code theme brings its own colour, set on the root; the app's palette keeps the blue to violet sweep.
+  const themed = document.documentElement.style.getPropertyValue('--signal');
   for (let row = 0; row < 44; row++) {
     const t = row / 43;
     for (let x = 0; x <= 1800; x += 12) {
@@ -989,13 +991,19 @@ function drawField(canvas) {
       if (edge < .22) continue;
       const y = 365 + 210*t - 174*edge + 116*Math.sin(x/173 + t*3.8)
         + 58*Math.sin(x/104 - t*2.6);
-      ctx.fillStyle = `hsla(${216 + 44*t}, 85%, 64%, ${(edge-.22)*(.38+t*.65)})`;
+      ctx.globalAlpha = Math.min(1, (edge-.22)*(.38+t*.65));
+      ctx.fillStyle = themed || `hsl(${216 + 44*t}, 85%, 64%)`;
       ctx.beginPath();
       ctx.arc(x, y, 1.6 + 1.65*t, 0, 2*Math.PI);
       ctx.fill();
     }
   }
 }
+
+document.addEventListener('themechange', () => {
+  const canvas = main.querySelector('.data-intake canvas');
+  if (canvas) drawField(canvas);
+});
 
 function updateSplit() {
   const input = main.querySelector('[data-field="holdout"]');
