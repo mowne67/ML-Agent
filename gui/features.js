@@ -38,10 +38,11 @@ function renderFeatures() {
     <b>${esc(s.recipe.name)}</b><small>${plural(s.recipe.steps.length,'derived feature')}${s.recipe.keep ? ' · top '+s.recipe.keep : ''}</small></button>
     <button class="btn quiet icon" data-action="fe-delete" data-id="${esc(s.id)}" aria-label="Delete ${esc(s.recipe.name)} v${s.version}" title="Delete">×</button></div>`;
   }).join('');
-  const head=`<header class="head"><div><h1>Feature Engineering Studio</h1><p class="dim">${f.review ?
+  const head=`<header class="head"><div><h1>${f.review ? setupTitle(f) : 'Feature Engineering Studio'}</h1><p class="dim">${f.review ?
     esc(basename(f.data))+' · Predicting '+esc(f.target)+' · '+plural(f.review.dev_rows,'development row') :
     'Choose a target and check the data to see eligible inputs.'}</p></div>
-    <button class="btn" data-action="choose-task" data-task="supervised">${f.review ? 'Back to setup' : 'Set up a run'}</button></header>`;
+    <button class="btn" data-action="choose-task" data-task="supervised">${f.review ? 'Back to setup' : 'Set up a run'}</button></header>
+    ${f.review && f.task === 'supervised' ? setupProgress(f) : ''}`;
   if (!f.review) return `<div class="page xp">${head}<h2>Saved feature sets</h2>${library || '<p class="dim">Save a set to reuse it with another run in this project.</p>'}</div>`;
   const p=f.review.profile, op=d.op, input=d.input;
   // A date or text column that hardly repeats is left out, but its parts can be used.

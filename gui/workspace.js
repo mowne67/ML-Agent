@@ -21,22 +21,20 @@ function projectOptions(list) {
   return list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
 }
 
-// The rail lists the tools in the order of the work. `opens` is what the first visit does:
-// it follows the thread's focus.
+// The rail lists what belongs to the whole project. A step of a setup stays in New run, and an action on
+// one run stays on that run's page, so neither has to guess what it is about.
+// `opens` is what the first visit does: it follows the thread's focus.
 const projectTools = {
   project: { name: 'Overview', glyph: 'overview', badge: 'needs-badge' },
-  studio: { name: 'Data Studio', glyph: 'table', group: 'Data', opens: 'thread-data' },
-  features: { name: 'Features', glyph: 'features', opens: 'thread-features' },
-  new: { name: 'New run', glyph: 'run', group: 'Train' },
+  studio: { name: 'Data Studio', glyph: 'table', opens: 'thread-data' },
   lab: { name: 'Agent Lab', glyph: 'lab', badge: 'lab-badge', opens: 'thread-plan' },
   code: { name: 'Code', glyph: 'code', opens: 'thread-code' },
-  replay: { name: 'Reproduce', glyph: 'replay', group: 'Ship', opens: 'reproduce' },
   production: { name: 'Production', glyph: 'production', badge: 'prod-badge' },
 };
 
 async function initWorkspace() {
   $('project-nav').innerHTML = Object.entries(projectTools).map(([view, tool]) =>
-    `${tool.group ? `<h2>${tool.group}</h2>` : ''}<button data-action="tool" data-view="${view}">${icon(tool.glyph)}${tool.name}${tool.badge ? `<span id="${tool.badge}"></span>` : ''}</button>`
+    `<button data-action="tool" data-view="${view}">${icon(tool.glyph)}${tool.name}${tool.badge ? `<span id="${tool.badge}"></span>` : ''}</button>`
   ).join('');
   const [workspace, runs] = await Promise.all([api.workspace(), api.listRuns()]);
   state.runs = runs;
@@ -47,7 +45,7 @@ async function initWorkspace() {
   if (!saved.project && !remembered('mlagent.tour')) remember('mlagent.tour', 'due');
   for (const p of projects) {
     const s = saved.sessions?.[p.id];
-    const valid = new Set(['new', 'features', 'studio', 'lab', 'code', 'production', 'replay', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
+    const valid = new Set(['new', 'features', 'studio', 'lab', 'code', 'production', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
     const tabs = ['project', ...(s?.tabs || []).filter(k => valid.has(k))];
     desks.set(p.id, { threadId:p.threads?.some(t=>t.id===s?.thread) ? s.thread : 'main', tabs, active: tabs.includes(s?.active) ? s.active : 'project', form: newForm(), views: new Map(),
       lab: newLab(workspace.agents[p.id]), studio: newStudio(workspace.datasets?.[p.id] || []) });
@@ -61,7 +59,7 @@ function rememberView() {
   const view = { scroll: main.scrollTop, expanded: state.expanded };
   const run = state.run;
   // Retain only open studio sessions. Their pending requests update the same object.
-  if (run?.evaluation || run?.studio) {
+  if (run?.evaluation || run?.studio || run?.reproduce) {
     view.run = run;
     view.mtime = projectRuns().find(r => r.dir === run.dir)?.mtime;
   }
@@ -167,23 +165,22 @@ const openWork = () => desk().tabs.filter(k => k.startsWith('run:') || k === 'ne
 function openTool(k) {
   const { opens } = projectTools[k];
   if (k === currentTab()) return;
-  // Reproduce follows the run on screen, even when another one was checked before.
-  if (opens && (!desk().tabs.includes(k) || k === 'replay' && state.run?.hasRecipe)) return actions[opens]();
-  return resumeTab(k);
+  return opens && !desk().tabs.includes(k) ? actions[opens]() : resumeTab(k);
 }
 
 function renderTabs() {
   const version = studioState().library.find(m => m.id === researchFocus().data);
   const source = version ? studioName(version) : state.form.data && basename(state.form.data);
-  const about = { studio: source, features: state.form.features?.name, lab: labPending() && 'Review plan', code: researchFocus().file };
+  const about = { studio: source, lab: labPending() && 'Review plan', code: researchFocus().file };
+  const mark = (link, here) => here ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current');
   for (const link of $('project-nav').querySelectorAll('button')) {
     const k = link.dataset.view;
     link.title = [projectTools[k].name, about[k]].filter(Boolean).join(' · ');
-    if (k === currentTab()) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+    mark(link, k === currentTab());
   }
-  if (state.view === 'projects') $('all-projects').setAttribute('aria-current', 'page');
-  else $('all-projects').removeAttribute('aria-current');
+  mark($('all-projects'), state.view === 'projects');
+  const open = state.view === 'features' ? 'new' : currentTab();   // Features is a step of the setup
+  mark($('new-run'), open === 'new');
   $('project-count').textContent = openProjects().length;
   needsBadge();
   $('tabs').innerHTML = openWork().map(k => {
@@ -192,7 +189,7 @@ function renderTabs() {
     const [data, target, name, at = ''] = k === 'new' ? [basename(state.form.data), '', 'New run'] : !r ? ['', '', k.slice(4)]
       : [tableName(r), r.target, r.running ? 'Training' : r.waiting ? 'Waiting' : runName(r), r.mtime && whenShort(r.mtime)];
     const label = [data, target, name, at].filter(Boolean).join(' · ');
-    return `<div class="tab" ${k === currentTab() ? 'aria-current="page"' : ''}>
+    return `<div class="tab" ${k === open ? 'aria-current="page"' : ''}>
       <button data-action="tab" data-key="${esc(k)}" title="${esc(label)}"><small><span>${esc(data)}</span>${target ? `<i>${esc(target)}</i>` : ''}</small><span>${esc(name)}</span><time>${esc(at)}</time></button>
       <button data-action="close-tab" data-key="${esc(k)}" aria-label="Close ${esc(label)}">×</button></div>`;
   }).join('');
@@ -676,9 +673,10 @@ function bindWorkspace() {
 const tourSteps = [
   ['welcome', 'Welcome to MLAgent', 'Bring a table. MLAgent trains and compares models on it, then helps you check and ship the best one. This tour shows where everything is. You can skip it and take it later from the command palette.'],
   ['projects', 'Projects', 'A project keeps its datasets, runs and notes together. Switch between projects here, or add one with +. All projects shows every project and sorts runs between them.'],
-  ['data', 'Prepare your data', 'Data Studio opens a table so you can check, clean and query it. Features builds new inputs from its columns.'],
-  ['train', 'Train models', 'New run takes you from a table to ranked models. Agent Lab plans the next experiments for you to approve. Code holds your scripts and notebooks.'],
-  ['ship', 'Ship the winner', 'Reproduce rebuilds a winning model and checks that the scores match. Production registers, serves and monitors it.'],
+  ['data', 'Prepare your data', 'Data Studio opens a table so you can check, clean and query it. Each version you save stays in the project.'],
+  ['train', 'Train models', '+ New takes you from a table to ranked models, and can build new features on the way. Your runs are listed here. Open one to diagnose, try, improve or reproduce it.'],
+  ['improve', 'Go further', 'Agent Lab plans the next experiments for you to approve. Code holds your scripts and notebooks.'],
+  ['ship', 'Ship the winner', 'Production registers a winning model, serves it and monitors it.'],
   ['assistant', 'Ask the assistant', 'Ask about your data, your results or how the app works. It uses your own Claude Code, Codex or OpenCode login.'],
   ['palette', 'Find anything', 'The command palette searches every command, project and run. This tour is in there too.'],
   ['start', 'Start here', 'Choose what you want to do with your table. If you do not have one yet, New run has sample datasets that need no account.'],
@@ -732,7 +730,10 @@ function searchCommands() {
   add('Feature Engineering Studio', actions.features);
   add('Data Studio · Explore datasets and SQL', actions.studio);
   add('Code · Python scripts, notebooks and terminal', actions.code);
-  add('Reproduce · Verify or rebuild the winning model', () => actions.reproduce());
+  const subject = state.run ? state.run.winnerId != null && rowOf(state.run) : workflowRun();
+  if (subject?.hasRecipe) add('Reproduce · Verify or rebuild the winning model',
+    () => actions.workflow({ dataset: { step: 'reproduce', dir: subject.dir } }), workflowLabel(subject));
+  add('Open replay ZIP', actions['replay-import']);
   add('Production · Registry, deployment and monitoring', actions.production);
   add('Agent Lab · Goals, memory and proposals', actions.lab);
   for (const m of studioState().library) add(studioName(m), () => openStudioVersion(m.id), 'Dataset · ' + when(m.created));

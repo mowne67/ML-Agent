@@ -116,7 +116,7 @@ app.whenReady().then(async () => {
   assert.equal(await exec("$('theme-list').querySelector(':checked').dataset.mode"), 'light');
   assert.deepEqual(await look(), ['rgb(255, 255, 255)', 'light']);
   await blends();
-  assert.equal(strips.size, 6, 'both panels have their own colour in all three themes: ' + [...strips]);
+  assert.equal(strips.size, 3, 'the rail and the tab bar share one colour, a new one in each theme: ' + [...strips]);
   await exec("$('theme-toggle').click()");
   const reloaded = loaded();
   win.webContents.reload();
@@ -295,6 +295,14 @@ app.whenReady().then(async () => {
   assert.ok(await exec("main.querySelector('[data-action=start]').disabled"));
   await input('[data-field=maxExperiments]', '2');
   assert.ok(await exec("main.querySelector('[data-action=start]:enabled')"));
+  assert.deepEqual(await exec("[...$('project-nav').children].map(b => b.dataset.view)"), ['project', 'studio', 'lab', 'code', 'production']);
+  // Features is a step of the setup, and the steps lead back out of it.
+  const step = "main.querySelector('.setup-progress [aria-current=step]').textContent.trim()";
+  await exec("main.querySelector('.setup-progress [data-step=features]').click()");
+  assert.deepEqual(await exec(`[state.view, main.querySelector('h1').textContent, ${step}, $('new-run').getAttribute('aria-current')]`), ['features', 'New run', '3Features', 'page']);
+  await exec("main.querySelector('.setup-progress [data-step=\"1\"]').click()");
+  await until("state.view === 'new' && state.form.step === 1");
+  assert.equal(await exec(step), '2Target');
   await exec("actions.features()");
   await exec(`$('fe-step').elements.name.value='interaction';
     $('fe-step').requestSubmit();`);
@@ -347,6 +355,7 @@ app.whenReady().then(async () => {
   // The current run is marked in both places, inside the visible part of the list. Its tab names data, target and time.
   assert.ok(await exec(`(() => { const row = document.querySelector('#runs [aria-current]').getBoundingClientRect(), list = $('runs').getBoundingClientRect();
     return row.top >= list.top && row.bottom <= list.bottom; })()`));
+  assert.equal(await exec("main.querySelector('h1').textContent"), await exec("document.querySelector('#runs [aria-current] .t').textContent"));
   assert.match(await exec("document.querySelector('.tab[aria-current] button').innerText"), /Wine-v2\.parquet\s+\S+\s+\S.*\s+\d/);
   // Tabs that do not fit are listed in a menu.
   assert.ok(await exec("$('all-tabs').hidden"));
@@ -484,7 +493,7 @@ app.whenReady().then(async () => {
   await exec("refreshRuns()");
   await exec("actions['open-run']({dataset:{dir:'binary'}})");
   await until("state.view === 'run' && document.querySelector('.verdict')");
-  assert.deepEqual(await exec("[...main.querySelectorAll('nav[aria-label=Run] button')].map(b => b.textContent.trim().split(' ')[0])"), ['Results','Diagnose','Try','Experiments','Code']);
+  assert.deepEqual(await exec("[...main.querySelectorAll('nav[aria-label=Run] button')].map(b => b.textContent.trim().split(' ')[0])"), ['Results','Diagnose','Try','Experiments','Reproduce','Code']);
   await exec("actions.evaluation()");
   await until("state.run.evaluation.result && !state.run.evaluation.busy");
   await exec(`for (const [key,value] of [['miss','50'],['alarm','1']]) {
