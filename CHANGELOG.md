@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.29.0
 
 - Let the assistant search Kaggle and Hugging Face, or an MCP server you add. Switch them on
   under **Connections** in **Assistant settings**. Searches run by themselves; a submission,
