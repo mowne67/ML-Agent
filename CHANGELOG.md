@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.30.0
 
+- Put the app's settings on one page. **Settings**, at the bottom of the sidebar or **Cmd/Ctrl+,**,
+  holds themes, connections and the assistant's choices, which sat in separate pop-ups.
+- Choose what a new run starts with: planner, rows for the final check, limits, ensemble and earlier
+  runs. Save a Kaggle or OpenAI key without editing `.env`, switch notifications off, and check for
+  updates.
 - Make the left rail a tree. The project holds **Overview**, **Data Studio**, **Agent Lab**,
   **Code** and **Production**, and **Runs** holds each table's runs, with **+ New** beside it.
 - Move **Features** into **New run**, whose steps are now **Data**, **Target**, **Features** and
