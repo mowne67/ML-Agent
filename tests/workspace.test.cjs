@@ -93,6 +93,38 @@ test('feature versions branch without changing saved inputs or crossing projects
   assert.throws(() => store.saveFeatures('local', recipe, first.id), /Unknown parent/);
 });
 
+test('deleting a feature set or thread keeps what branched from it, and never reuses a version', t => {
+  const root = fixture(t);
+  const store = workspace(root);
+  const p = store.save(brief);
+  const [a, b, c] = [null, 0, 1].reduce((sets, from) => [...sets, store.saveFeatures(p.id, { name: 'Dates', steps: [] }, sets[from]?.id)], []);
+  store.removeFeatures(p.id, b.id);
+  assert.deepEqual(store.project(p.id).featureSets.map(s => [s.version, s.parent]), [[1, undefined], [3, a.id]]);
+  assert.equal(store.saveFeatures(p.id, { name: 'Dates', steps: [] }, c.id).version, 4);
+  assert.throws(() => store.removeFeatures(p.id, b.id), /already deleted/);
+  assert.throws(() => store.removeFeatures('local', a.id), /already deleted/);
+
+  const first = store.createThread(p.id, 'Trial', 'main'), branch = store.createThread(p.id, 'Trial B', first.id);
+  const chat = store.chatFile('research:' + p.id + ':' + first.id);
+  fs.writeFileSync(chat, '{}');
+  assert.deepEqual(store.removeThread(p.id, first.id), [{ ...branch, parent: 'main' }]);
+  assert.equal(fs.existsSync(chat), false);
+  for (const id of ['main', first.id, '../projects']) assert.throws(() => store.removeThread(p.id, id), /Unknown thread/);
+});
+
+test('deleting a project leaves the others alone and never strands a run', t => {
+  const store = workspace(fixture(t));
+  const p = store.save(brief), other = store.save({ ...brief, name: 'Other' });
+  store.assign('mine', p.id);
+  store.assign('theirs', other.id);
+  store.remove(p.id);
+  assert.deepEqual(store.read().projects.map(q => q.id), ['local', other.id]);
+  // Put back from the Trash, its run opens in Local workspace.
+  assert.deepEqual(store.group([{ dir: 'mine' }, { dir: 'theirs' }]).map(r => r.project), ['local', other.id]);
+  assert.throws(() => store.remove('local'), /cannot be deleted/);
+  assert.throws(() => store.remove(p.id), /Unknown project/);
+});
+
 test('research threads have project-bound paths and validated branch parents', t => {
   const store = workspace(fixture(t));
   const p = store.save(brief);

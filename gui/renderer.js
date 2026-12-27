@@ -27,6 +27,7 @@ const ICONS = {
   next: '<path d="m9 6 6 6-6 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   table: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M4 9h16M4 15h16M10 9v12"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/>',
   upload: '<path d="M12 16V4m-4 4 4-4 4 4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   clusters: '<circle cx="7" cy="7" r="2"/><circle cx="6" cy="16" r="2"/><circle cx="15" cy="9" r="2"/><circle cx="17" cy="17" r="2"/><path d="m9 7 4 2M8 16l7 1"/>',

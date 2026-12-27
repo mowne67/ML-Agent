@@ -52,6 +52,8 @@ function production({root, runs, python, projects, dialog, collectJson, startSch
     if(params.output) data.saved=path.basename(params.output);
     return data;
   }
-  return {request,close(){for(const worker of workers.values()) worker.close();workers.clear();}};
+  // Ends the project's worker, and the model server it runs.
+  function release(id) { workers.get(id)?.close(); workers.delete(id); }
+  return {request,release,close(){for(const worker of workers.values()) worker.close();workers.clear();}};
 }
 module.exports={production};

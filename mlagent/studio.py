@@ -250,8 +250,10 @@ class Studio:
     def load(self, key):
         if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
             raise ValueError("Choose a saved dataset version.")
+        folder = self.root / key
+        if not (folder / "version.json").exists():
+            raise ValueError("This dataset version was deleted.")
         if self.cache is None or self.cache[0]["id"] != key:
-            folder = self.root / key
             meta = json.loads((folder / "version.json").read_text())
             file = folder / Path(meta["path"]).name
             frame = pd.read_parquet(file)
@@ -306,7 +308,11 @@ class Studio:
             self.cache = kept
             return diff(before, frame)
         if action == "refresh":
-            original = next(m for m in self.library() if m["id"] == meta["family"])
+            # The first import, or the oldest later snapshot of its source when that one was deleted.
+            original = next((m for m in reversed(self.library())
+                             if m["family"] == meta["family"] and m["recipe"].get("source")), None)
+            if original is None:
+                raise ValueError("The version this was imported as was deleted. Import the file again.")
             source = original["recipe"]["source"]
             if source.startswith(("demo:", "kaggle:", "db:")):
                 raise ValueError("Refresh is available for local files.")

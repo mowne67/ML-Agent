@@ -23,6 +23,8 @@
 .xp .ev-controls { margin-bottom:32px; }
 @container (max-width:640px) { .xp-layout { grid-template-columns:1fr; } .xp-list { max-height:210px; border:0; } }
 
+.fe-set { display:flex; align-items:center; gap:4px; }
+.fe-set .xp-entry { flex:1; min-width:0; }
 .fe .fe-step { display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--rule); }
 .fe-step span { flex:1; overflow-wrap:anywhere; }
 .fe .dim, .fe .note { font-size:13px; margin:10px 0; }

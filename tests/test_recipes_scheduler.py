@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from mlagent import cli, scheduler
 from mlagent.controller import RunConfig
 
@@ -44,6 +46,21 @@ def test_scheduler_catches_up_once_and_records_real_run(tmp_path):
     assert scheduler.tick(tmp_path, now=now) is False
     scheduler.update(tmp_path, source, 'off')
     assert scheduler.entries(tmp_path) == []
+
+
+def test_deleting_something_drops_only_the_schedules_that_need_it(tmp_path):
+    for key, extra in {'table': {'data': 'gone.parquet'}, 'run': {'source_run': 'gone'}, 'scoring': {'project': 'gone'},
+                       'other': {'source_run': 'kept', 'project': 'kept'},
+                       'busy': {'project': 'working', 'last': {'running': True}}}.items():
+        (tmp_path / '.schedules').mkdir(exist_ok=True)
+        (tmp_path / '.schedules' / f'{key}.json').write_text(json.dumps({'key': key, 'data': 'kept.csv', **extra}))
+    left = lambda: [s['key'] for s in scheduler.entries(tmp_path)]
+    scheduler.forget(str(tmp_path), data=['gone.parquet'])
+    assert left() == ['busy', 'other', 'run', 'scoring']
+    scheduler.forget(str(tmp_path), runs=['gone'], project='gone')
+    with pytest.raises(ValueError, match='Try again'):   # its run would outlive the project
+        scheduler.forget(str(tmp_path), runs=['kept'], project='working')
+    assert left() == ['busy', 'other']
 
 
 def test_rescheduling_during_training_keeps_new_settings(tmp_path, monkeypatch):

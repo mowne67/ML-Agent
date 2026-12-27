@@ -54,10 +54,34 @@ function workspace(root) {
         !Array.isArray(recipe.steps) || recipe.steps.length > 32 || JSON.stringify(recipe).length > 24000)
       throw new Error('Invalid feature set');
     if (parent && !sets.some(s => s.id === parent)) throw new Error('Unknown parent set');
-    const entry = { id: randomUUID(), recipe, parent, version: sets.length + 1 };
+    const entry = { id: randomUUID(), recipe, parent, version: Math.max(0, ...sets.map(s => s.version)) + 1 };
     sets.push(entry);
     write(data);
     return entry;
+  }
+  // Take one entry out of a project's list. What branched from it now branches from its parent.
+  function take(id, kind, entry) {
+    const data = read();
+    const list = project(id, data)[kind] || [];
+    const at = list.findIndex(x => x.id === entry);
+    if (at < 0) throw new Error('It was already deleted.');
+    const [gone] = list.splice(at, 1);
+    for (const x of list) if (x.parent === entry) x.parent = gone.parent;
+    write(data);
+    return list;
+  }
+  const removeFeatures = (id, set) => take(id, 'featureSets', set);
+  function removeThread(id, thread) {
+    fs.rmSync(chatFile('research:' + id + ':' + thread), { force: true });
+    return take(id, 'threads', thread);
+  }
+  // Only the index entry. Runs it held fall back to Local workspace if they are put back from the Trash.
+  function remove(id) {
+    const data = read();
+    if (project(id, data).id === 'local') throw new Error('This project cannot be deleted. Runs without a project belong to it.');
+    data.projects = data.projects.filter(p => p.id !== id);
+    data.assignments = Object.fromEntries(Object.entries(data.assignments).filter(([, owner]) => owner !== id));
+    write(data);
   }
   function assign(dir, id) {
     const data = read();
@@ -121,7 +145,7 @@ function workspace(root) {
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, id + (key.startsWith('draft:') ? '.draft.json' : '.chat.json'));
   }
-  return { read, project, save, saveFeatures, assign, label, group, createThread, chatFile };
+  return { read, project, save, remove, saveFeatures, removeFeatures, assign, label, group, createThread, removeThread, chatFile };
 }
 
 module.exports = { workspace };

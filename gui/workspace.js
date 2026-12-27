@@ -345,7 +345,30 @@ function editProject(create) {
   $('save-project').textContent = create ? 'Create project' : 'Save changes';
   for (const field of ['name', 'goal', 'notes']) form.elements[field].value = create ? '' : project[field];
   form.querySelector('.error').textContent = '';
+  $('delete-project').hidden = create || project.id === 'local';
   $('editor').showModal();
+}
+
+async function deleteProject() {
+  const p = project, home = projects.find(q => q.id === 'local'), error = $('project-form').querySelector('.error');
+  if (threadBusy()) return alert('Finish the current action before deleting this project.');
+  const paths = new Set(studioState().library.map(m => m.path)), outside = runsOn(paths).filter(r => r.project !== p.id).length;
+  if (dataInUse(paths)) return alert('A run is using this project’s data or waiting for it. Stop it or take it out of the queue first.');
+  if (!confirm(`Move “${p.name}” to the Trash?\n\nThis takes its ${plural(projectRuns().length, 'run')}, ${plural(studioState().library.length, 'dataset version')}, registered models, code, notes and conversations with it. Its schedules, Python sessions and model server stop.${outside ? ` ${plural(outside, 'run')} in other projects trained on its data. Scores and models stay, but looking up rows, forking and reproducing need it.` : ''}\n\nThe project cannot be put back as a whole. A run you put back from the Trash opens in ${home.name}.`)) return;
+  $('delete-project').disabled = $('save-project').disabled = true;
+  error.textContent = '';
+  try {
+    await api.trashProject(p.id);
+    projects = projects.filter(q => q !== p);
+    if (state.live?.project === p.id) state.live = null;   // a failed run is still held as the live one
+    if (state.lastRun?.project === p.id) state.lastRun = null;
+    $('editor').close();
+    await switchProject(home);
+    desks.delete(p.id);
+    saveSession();
+  } catch (err) { error.textContent = errText(err); }
+  finally { $('delete-project').disabled = $('save-project').disabled = false; }
+  await refreshWorkspace();
 }
 
 const runInChat = () => chat.working === state.run.dir || chat.queue.some(q => q.thread === state.run.dir);
@@ -441,6 +464,7 @@ function bindWorkspace() {
     'close-tab': el => closeTab(el.dataset.key), 'move-run': moveRun, 'rename-run': renameRun, 'trash-run': trashRun,
     'star-run': () => labelRun({ star: !rowOf(state.run).star }).catch(err => alert(errText(err))),
     'create-project': () => editProject(true), 'edit-project': () => editProject(false),
+    'delete-project': deleteProject,
     'ask-project': () => { showChat(true); chatInput.focus(); },
     'dismiss-need': el => {
       const all = [...dismissed(), el.dataset.key];
@@ -518,6 +542,7 @@ function searchCommands() {
   }
   add('New research thread',actions['thread-create']);
   add('Branch current thread',actions['thread-branch']);
+  if (researchId() !== 'main') add('Delete current thread', deleteThread);
   for (const t of threadList()) add(t.name,()=>changeThread(t.id),'Thread');
   add('Feature Engineering Studio', actions.features);
   add('Data Studio · Explore datasets and SQL', actions.studio);
@@ -528,6 +553,7 @@ function searchCommands() {
   for (const m of studioState().library) add(studioName(m), () => openStudioVersion(m.id), 'Dataset · ' + when(m.created));
   if (!state.form.busy) add('New project', actions['create-project']);
   add('Edit project brief', actions['edit-project']);
+  if (project.id !== 'local') add('Delete project', () => { editProject(false); deleteProject(); });
   add('Project overview', actions.overview);
   add('Toggle assistant', actions['chat-toggle']);
   add('Switch theme', () => $('theme-toggle').click());

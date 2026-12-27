@@ -361,6 +361,10 @@ function developer({root,runs,projects,python,send,dialog,shell}) {
     if(!result.components.some(k=>k!=='scorer')) throw Error('Only an estimator or transformer can be packaged.');
     return {name:result.module,source:read(path.join(saved,'source.py'))};
   }
-  return {request,component,close(){for(const key of jobs.keys()) stop(key);}};
+  function release(id) {
+    if(updating.has(id)) throw Error('Wait for the Python environment to finish updating.');
+    for(const key of jobs.keys()) if(key.startsWith(id+':')) stop(key);
+  }
+  return {request,component,release,close(){for(const key of jobs.keys()) stop(key);}};
 }
 module.exports={developer,pipelineScript};

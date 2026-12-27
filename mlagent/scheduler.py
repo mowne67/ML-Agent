@@ -61,6 +61,18 @@ def update_scoring(root: Path, registry: Path, model: str, source: str, output: 
         return entry
 
 
+def forget(root, runs=(), data=(), project=None) -> None:
+    """Drop the schedules that need something about to be deleted: these runs, these tables or this project."""
+    folder = Path(root) / '.schedules'
+    with run_lease(folder):
+        found = [e for e in entries(Path(root)) if e['data'] in data or e.get('source_run') in runs
+                 or project and e.get('project') == project]
+        if any((e.get('last') or {}).get('running') for e in found):
+            raise ValueError('A scheduled job is using this now. Try again when it finishes.')
+        for entry in found:
+            (folder / f"{entry['key']}.json").unlink(missing_ok=True)
+
+
 def _score(due: dict) -> dict:
     """One scoring job in its own process, through the same door the app uses."""
     request = {'action': 'batch', 'model': due['model'], 'input': due['data'], 'output': due['output']}

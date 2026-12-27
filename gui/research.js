@@ -26,6 +26,8 @@ function selectReference(row) {
 }
 
 function recordWork(type, ref, label, target = threadOwner()) {
+  // A run can outlast the thread that started it.
+  if (target.id !== 'main' && !projects.find(p => p.id === target.owner)?.threads?.some(t => t.id === target.id)) return;
   api.threadArtifact(target.owner, target.id, {type, ref, label:label.slice(0,500)})
     .catch(err => alert('Could not save a thread link. ' + errText(err)));
 }
@@ -39,9 +41,11 @@ function artifactCard(m) {
       ${d.busy ? '<p class="busy">Working…</p>' : labReview(d,pending)}
       ${d.error ? '<p role="alert">'+esc(d.error)+'</p>' : ''}</details></li>`;
   }
-  const available = m.type !== 'run' || projectRuns().some(r => r.dir === m.ref) || projectLive()?.dir === m.ref;
+  const available = m.type === 'run' ? projectRuns().some(r => r.dir === m.ref) || projectLive()?.dir === m.ref
+    : m.type === 'data' ? studioState().library.some(v => v.id === m.ref)
+    : m.type !== 'features' || featureSets().some(s => s.id === m.ref);
   return `<li class="artifact"><button data-action="artifact" data-type="${esc(m.type)}" data-ref="${esc(m.ref)}" ${available?'':'disabled'}>
-    ${icon(artifactIcons[m.type])}<span>${esc(m.label)}<small>${available ? esc(when(m.at)) : 'Run no longer in this project'}</small></span>${icon('next')}</button></li>`;
+    ${icon(artifactIcons[m.type])}<span>${esc(m.label)}<small>${available ? esc(when(m.at)) : 'No longer in this project'}</small></span>${icon('next')}</button></li>`;
 }
 
 function researchContext() {
@@ -82,7 +86,25 @@ function renderResearch() {
     const active = list.querySelector('[aria-current]');
     if (active) list.scrollTop = active.offsetTop - list.clientHeight / 2;
   }
+  document.querySelector('[data-action=thread-delete]').disabled = thread.id === 'main';
   renderTabs();
+}
+
+async function deleteThread() {
+  const owner = project, t = currentResearch();
+  if (t.id === 'main') return;
+  if (threadBusy()) return alert('Finish the current action before deleting this thread.');
+  $('thread-picker').hidePopover();
+  if (!confirm(`Delete the thread “${t.name}” and its conversation? This cannot be undone. The runs, datasets and files it links to stay in the project.`)) return;
+  changeThread('main');
+  try {
+    owner.threads = await api.deleteThread(owner.id, t.id);
+  } catch (err) { return alert(errText(err)); }
+  const d = desks.get(owner.id);
+  d.threadDrafts.delete(t.id);
+  if (d.lab) delete d.lab.saved.pending[t.id];
+  localStorage.removeItem(focusKey(owner.id, t.id));
+  renderResearch();
 }
 
 function threadBusy() {
@@ -155,6 +177,7 @@ function updateGoalButton() {
 function bindResearch() {
   chatInput.addEventListener('input', updateGoalButton);
   document.querySelector('[data-action=thread-branch]').innerHTML = icon('branch');
+  document.querySelector('[data-action=thread-delete]').innerHTML = icon('trash');
   function create(branch) {
     if (threadBusy()) return alert('Finish the current action before creating a thread.');
     $('thread-picker').hidePopover();
@@ -201,14 +224,14 @@ function bindResearch() {
       if (el.dataset.id !== researchId()) return changeThread(el.dataset.id);
       actions['show-thread']();
     },
-    'thread-create':()=>create(false), 'thread-branch':()=>create(true),
+    'thread-create':()=>create(false), 'thread-branch':()=>create(true), 'thread-delete':deleteThread,
     'thread-run':()=>openTab(runKey(referenceRun().dir)),
     'thread-data':()=>{
       const id = researchFocus().data;
-      if (id) return studioState().meta?.id===id ? openTab('studio') : openStudioVersion(id);
+      if (studioState().library.some(m=>m.id===id)) return studioState().meta?.id===id ? openTab('studio') : openStudioVersion(id);
       if (state.form.data) return actions['studio-source']();
       const data = referenceRun()?.data;
-      if (data) { openTab('studio'); return importStudio(data); }
+      if (data && !snapshotGone(data)) { openTab('studio'); return importStudio(data); }
       return openTab('studio');
     },
     'thread-features':async()=>{

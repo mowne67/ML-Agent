@@ -80,19 +80,19 @@ ipcMain.handle('analyze',async (_e,project,data,task,options)=>{
   const result=await collectJson(['analyze',task,'--options='+JSON.stringify(options),'--out='+out,'--',str(data,'data')]);
   return {...result,id,created:Date.now()};
 });
+function savedVersions(project) {
+  const root = studioFolder(project);
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root).filter(id => /^[0-9a-f]{32}$/.test(id)).flatMap(id => {
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(root, id, 'version.json'), 'utf8'));
+      return [{ ...meta, id, path: path.join(root, id, path.basename(meta.path)) }];
+    } catch { return []; }
+  }).sort((a, b) => b.created.localeCompare(a.created));
+}
 ipcMain.handle('workspace', () => {
   const list = projects.read().projects;
-  const datasets = {};
-  for (const p of list) {
-    const root = studioFolder(p.id);
-    if (!fs.existsSync(root)) continue;
-    datasets[p.id] = fs.readdirSync(root).filter(id => /^[0-9a-f]{32}$/.test(id)).flatMap(id => {
-      try {
-        const meta = JSON.parse(fs.readFileSync(path.join(root, id, 'version.json'), 'utf8'));
-        return [{ ...meta, path: path.join(root, id, path.basename(meta.path)) }];
-      } catch { return []; }
-    }).sort((a, b) => b.created.localeCompare(a.created));
-  }
+  const datasets = Object.fromEntries(list.map(p => [p.id, savedVersions(p.id)]));
   const agents = Object.fromEntries(list.map(p=>{
     try { return [p.id,lab.read(p.id)]; }
     catch { return [p.id,{memory:{},history:[],pending:{},loadError:true}]; }
@@ -101,6 +101,7 @@ ipcMain.handle('workspace', () => {
   return { projects: list, root: RUNS, datasets, agents };
 });
 ipcMain.handle('save-features', (_e, id, recipe, parent) => projects.saveFeatures(id, recipe, parent));
+ipcMain.handle('delete-features', (_e, id, set) => projects.removeFeatures(id, set));
 ipcMain.handle('save-project', (_e, fields) => projects.save(fields));
 ipcMain.handle('move-run', (_e, dir, id) => {
   savedRun(dir);
@@ -115,16 +116,53 @@ ipcMain.handle('label-run', (_e, dir, label) => {
   savedRun(dir);
   projects.label(dir, label);
 });
+const python = (code, arg) => new Promise((resolve, reject) => execFile(PYTHON,
+  ['-c', `import json, pathlib, sys\narg = json.loads(sys.argv[1])\n${code}`, JSON.stringify(arg)],
+  { cwd: ROOT }, (error, _out, err) => (error ? reject(new Error(lastLine(err))) : resolve())));
+// A schedule or a terminal can still be training into an unfinished run. Python holds its lock while it does.
+async function checkIdle(folders) {
+  const open = folders.filter((folder) => {
+    try { return JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed'; } catch { return true; }
+  });
+  if (open.length) await python('from mlagent.persistence import run_lease\nfor folder in arg:\n  with run_lease(pathlib.Path(folder)): pass', open);
+}
+// Schedules that would fail every day once these runs, tables or this project are gone.
+async function dropSchedules(gone) {
+  if (fs.existsSync(path.join(RUNS, '.schedules'))) await python('from mlagent.scheduler import forget\nforget(**arg)', { root: RUNS, ...gone });
+}
+ipcMain.handle('trash-datasets', async (_e, project, ids) => {
+  const root = studioFolder(projects.project(project).id);
+  const gone = savedVersions(project).filter((m) => ids.includes(m.id));
+  await dropSchedules({ data: gone.map((m) => m.path) });
+  for (const m of gone) await shell.trashItem(path.join(root, m.id));
+});
+// The index entry goes last, so a failure part-way leaves a project that can be deleted again.
+ipcMain.handle('trash-project', async (_e, id) => {
+  if (projects.project(id).id === 'local') throw new Error('This project cannot be deleted. Runs without a project belong to it.');
+  if (turn) throw new Error('Wait for the agent to finish, or stop it, first.');
+  const owners = projects.read().assignments;
+  const runs = Object.keys(owners).filter((dir) => owners[dir] === id && !dir.startsWith('.') && fs.existsSync(insideRuns(dir)));
+  if (owners[activeDir] === id || waiting.some((w) => w.project === id || owners[w.dir] === id)) {
+    throw new Error('Stop this project’s run, and take its waiting runs out of the queue, first.');
+  }
+  await checkIdle(runs.map(insideRuns));
+  await dropSchedules({ project: id, runs, data: savedVersions(id).map((m) => m.path) });
+  developer.release(id);
+  production.release(id);
+  await replays.request(id, { action: 'cancel' });
+  await lab.request(id, { action: 'cancel' });
+  // Everything a project owns is .workspace/<kind>/<id> or .workspace/<id>.<something>.
+  const space = path.join(RUNS, '.workspace');
+  const owned = fs.readdirSync(space).map((name) => path.join(space, name, ...(name.startsWith(id + '.') ? [] : [id]))).filter((item) => fs.existsSync(item));
+  for (const item of [...runs.map(insideRuns), ...owned]) await shell.trashItem(item);
+  projects.remove(id);
+  for (const key of threads.keys()) if (runs.includes(key) || key.split(':')[1] === id) threads.delete(key);
+});
 ipcMain.handle('trash-run', async (_e, dir) => {
   const folder = savedRun(dir);
   if (dir === activeDir) throw new Error('Stop this run before moving it to the Trash.');
   if (waiting.some((w) => w.dir === dir)) throw new Error('Remove this run from the queue before moving it to the Trash.');
-  if (JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed') {
-    // A schedule or a terminal can still be training into it. Python holds this lock while it does.
-    await new Promise((resolve, reject) => execFile(PYTHON, ['-c',
-      'import sys, pathlib; from mlagent.persistence import run_lease\nwith run_lease(pathlib.Path(sys.argv[1])): pass', folder],
-    { cwd: ROOT }, (error, _out, err) => (error ? reject(new Error(lastLine(err))) : resolve())));
-  }
+  await checkIdle([folder]);
   await shell.trashItem(folder);   // its name and project stay in the index, so putting it back restores them
   threads.delete(dir);
 });
@@ -811,6 +849,14 @@ ipcMain.handle('create-thread', (_e, owner, name, parent) => {
     saveThread(branch);
   }
   return entry;
+});
+
+ipcMain.handle('delete-thread', (_e, owner, id) => {
+  if (turn) throw new Error('Wait for the agent to finish, or stop it, first.');
+  const left = projects.removeThread(owner, id);
+  threads.delete(researchKey(owner, id));
+  lab.forget(owner, id);
+  return left;
 });
 
 ipcMain.handle('thread-artifact', (_e, owner, id, item) => {

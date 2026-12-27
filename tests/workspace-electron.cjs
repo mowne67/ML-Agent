@@ -21,9 +21,14 @@ child.spawn = (command, args, options) => {
 };
 require(path.join(root, 'gui/main.js'));
 child.spawn = spawn;
-// Never touch the real Trash.
+// Never touch the real Trash. Like it, this one renames what is already there.
 const trash = path.join(root, 'trash');
-shell.trashItem = async folder => { fs.mkdirSync(trash, { recursive: true }); fs.renameSync(folder, path.join(trash, path.basename(folder))); };
+shell.trashItem = async folder => {
+  let to = path.join(trash, path.relative(fs.realpathSync(path.join(root, 'runs')), folder));
+  while (fs.existsSync(to)) to += ' 2';
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.renameSync(folder, to);
+};
 // A two-class run for the cut-off checks trains beside the interface checks.
 const binary = path.join(root, 'binary');
 const training = new Promise((resolve, reject) => child.execFile('.venv/bin/python',
@@ -423,6 +428,40 @@ app.whenReady().then(async () => {
   await until("chat.items.some(i=>i.text==='Setup question')");
   assert.equal(await exec("state.view"), 'studio');
   assert.ok(await exec("chat.items.some(i=>i.text==='Setup question')"));
+  // Threads, feature sets and dataset versions can be deleted, whatever still points at them.  One of the three runs was moved to another project.
+  assert.ok(await exec("document.querySelector('[data-action=thread-delete]').disabled"));
+  await exec("changeThread(project.threads.find(t => t.name === 'Blank').id)");
+  await exec("document.querySelector('[data-action=thread-delete]').click()");
+  await until("$('thread-list').children.length === 2 && researchId() === 'main'");
+  await exec("actions.features(); actions['fe-load']({dataset:{id:featureSets()[0].id}}); setData('demo:wine')");
+  await until("document.querySelector('[data-action=review]:enabled')");
+  await exec("actions.features(); main.querySelector('[data-action=fe-delete]').click()");
+  await until("!featureSets().length && !main.querySelector('.fe-set')");
+  await exec("actions.review()");   // the setup still holds the deleted set
+  assert.equal(await exec("featureDraft().recipe.steps[0].name"), 'interaction');
+  await exec("actions['fe-apply']()");
+  assert.equal(await exec("featureDraft().error || state.form.features.steps[0].name"), 'interaction');
+  assert.equal(await exec("featureSets().length"), 1);
+  const versions = () => exec("JSON.stringify(studioState().library.map(m => ({id:m.id, version:m.version, path:m.path})))").then(JSON.parse);
+  const [v2, v1] = await versions();
+  fs.mkdirSync(path.join(root, 'runs/.schedules'));
+  fs.writeFileSync(path.join(root, 'runs/.schedules/a.json'), JSON.stringify({ key: 'a', data: v2.path, target: 'target', every: 'daily', next: 4e9, last: null }));
+  await exec(`setData(${JSON.stringify(v2.path)})`);
+  await exec(`openStudioVersion('${v2.id}')`);
+  await until("!studioState().busy && studioState().meta");
+  await section('Versions');
+  await exec(`main.querySelector('[data-action=studio-delete][data-id="${v1.id}"]').click()`);
+  await until("!studioState().busy && studioState().library.length === 1");
+  assert.match(await exec("main.querySelector('.version-entry').textContent"), /^v2 · SQL query/);
+  assert.equal(await exec('state.form.data'), v2.path);
+  await exec("window.asked = ''; window.confirm = text => { asked = text; return true; }; main.querySelector('.version-entry [data-action=studio-delete]').click()");
+  await until("!studioState().busy && !studioState().library.length && !studioState().meta");
+  assert.match(await exec('asked'), /Wine · v2[\s\S]*3 runs trained on this data/);
+  assert.ok(!fs.existsSync(v1.path) && !fs.existsSync(v2.path) && fs.existsSync(v2.path.replace(path.join(root, 'runs'), trash)));
+  assert.deepEqual(fs.readdirSync(path.join(root, 'runs/.schedules')).filter(f => f.endsWith('.json')), []);
+  assert.deepEqual(await exec("[state.form.data, main.querySelector('.source-file')]"), [null, null]);
+  await exec("actions['thread-data']()");
+  assert.equal(await exec("studioState().error"), '');
   assert.deepEqual(errors, []);
   // A second run waits its turn and can be taken out of the queue.
   const prepare = async () => {
@@ -445,6 +484,21 @@ app.whenReady().then(async () => {
   await exec("actions['open-live']().then(() => actions.stop())");
   await until("!state.live");
   assert.equal(await exec("state.run.savedStatus"), 'completed');
+  // A project goes with everything it owns. Local workspace and its files stay.
+  const doomed = await exec('project.id'), space = path.join(root, 'runs/.workspace');
+  const kept = fs.readdirSync(path.join(root, 'runs')).length - await exec('projectRuns().length');
+  await exec("actions.code()");
+  await until("desk().code?.root.isConnected");
+  await exec("actions['edit-project'](); $('delete-project').click()");
+  await until("project.id === 'local' && projects.length === 1 && state.runs.every(r => r.project === 'local')");
+  assert.equal(await exec("$('editor').open || $('project-picker').options.length !== 1"), false);
+  assert.equal(fs.readdirSync(path.join(root, 'runs')).length, kept);
+  assert.deepEqual(fs.readdirSync(space, { recursive: true }).filter(f => f.includes(doomed)), []);
+  assert.doesNotMatch(fs.readFileSync(path.join(space, 'projects.json'), 'utf8'), new RegExp(doomed));
+  assert.ok(fs.readdirSync(path.join(trash, '.workspace')).some(f => f === doomed + '.chat.json'));
+  await exec("actions['edit-project']()");
+  assert.ok(await exec("$('delete-project').hidden"));
+  assert.deepEqual(errors, []);
   console.log('Electron workspace smoke test passed');
   app.quit();
 }).catch(err => { console.error(err); app.exit(1); });
