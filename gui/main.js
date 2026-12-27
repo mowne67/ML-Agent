@@ -2,10 +2,19 @@
 const { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, shell } = require('electron');
 
 nativeTheme.themeSource = 'dark';   // renderer restores the saved palette before its first paint
-ipcMain.handle('set-theme', (_e, theme) => {
+ipcMain.handle('set-theme', (_e, theme, paper) => {
   if (theme !== 'light' && theme !== 'dark') throw new Error('unknown theme');
   nativeTheme.themeSource = theme;
-  if (win && !win.isDestroyed()) win.setBackgroundColor(theme === 'dark' ? '#191c23' : '#ffffff');
+  if (win && !win.isDestroyed()) win.setBackgroundColor(/^#[0-9a-f]{6}$/.test(paper) ? paper : theme === 'dark' ? '#191c23' : '#ffffff');
+});
+const themes = require('./themes.cjs');
+const web = (url, options) => net.fetch(url, options);
+ipcMain.handle('theme-search', (_e, query) => themes.search(web, str(query, 'search').slice(0, 80)));
+ipcMain.handle('theme-install', (_e, id) => themes.install(web, str(id, 'extension')));
+ipcMain.handle('theme-open', async () => {
+  const { filePaths: [file] } = await dialog.showOpenDialog(win, { properties: ['openFile'],
+    filters: [{ name: 'VS Code themes', extensions: ['vsix', 'json', 'jsonc', 'tmTheme'] }] });
+  return file ? themes.open(file) : [];
 });
 const fs = require('node:fs');
 const path = require('node:path');

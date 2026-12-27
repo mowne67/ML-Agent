@@ -2,7 +2,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('mlagent', {
-  setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
+  setTheme: (theme, paper) => ipcRenderer.invoke('set-theme', theme, paper),
+  themeSearch: (query) => ipcRenderer.invoke('theme-search', query),
+  themeInstall: (id) => ipcRenderer.invoke('theme-install', id),
+  themeOpen: () => ipcRenderer.invoke('theme-open'),
   updateState: () => ipcRenderer.invoke('update-state'),
   update: () => ipcRenderer.invoke('update'),
   onUpdate: (fn) => ipcRenderer.on('update-event', (_e, state) => fn(state)),

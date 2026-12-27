@@ -152,8 +152,29 @@ queue is kept in memory, so quitting the app drops it after asking. Select an ex
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button beside the app name to switch between dark and light mode. The app
-starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
+starts in dark mode and remembers your choice. The palette button next to it opens
+[Themes](#themes). **Assistant** opens or closes the chat panel. In narrow windows,
 the assistant starts closed so the dataset and experiment results have room.
+
+### Themes
+
+MLAgent can wear any VS Code colour theme. Choose the palette button beside the app name, or
+**Themes** in the command palette.
+
+- Type a name such as Dracula, Catppuccin or Tokyo Night, press **Search** and choose **Add**.
+  The search covers Open VSX, the open extension registry, and leaves out icon themes.
+- Some themes are only on the VS Code Marketplace. Download the extension's `.vsix` there and
+  choose **Open theme file…**. A theme's `.json` or `.tmTheme` file works too.
+- Adding an extension adds all its themes and switches to one of them. Select another in the
+  list to try it, or **Remove** the extension.
+
+A theme colours the window, the code editor and the terminal. MLAgent adjusts a text colour that
+would be hard to read, so a shade can differ from VS Code. Dark and light mode each remember
+their own theme, and the sun/moon button switches between the two. Select **MLAgent Dark** or
+**MLAgent Light** to go back.
+
+Added themes stay on this computer and work offline. MLAgent contacts Open VSX only when
+you search or add a theme. It reads the colours and never runs an extension's code.
 
 ## First steps in the app
 
