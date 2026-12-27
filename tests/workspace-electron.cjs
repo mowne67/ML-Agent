@@ -89,7 +89,21 @@ app.whenReady().then(async () => {
     "name": "Plum", "type": "dark", "colors": { "editor.background": "#2b1030", "editor.foreground": "#f0e0f4", "button.background": "#e08a2e", }, }`);
   dialog.showOpenDialog = async () => ({ filePaths: [themeFile] });
   const look = () => exec("(s => [s.backgroundColor, document.documentElement.dataset.theme])(getComputedStyle(document.body))");
+  // The strip behind the macOS window buttons carries on the colour of the panel below it, whatever the theme.
+  win.webContents.setBackgroundThrottling(false);   // a covered window would hand back an old frame
+  const bar = await exec("parseFloat(getComputedStyle(document.body).paddingTop)");
+  assert.equal(bar > 0, process.platform === 'darwin');
+  const pixel = async (x, y) => (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 4).toString('hex');
+  const strips = new Set();
+  const blends = async () => {
+    await exec("$('themes').close(); new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    for (const x of [100, 600]) {
+      strips.add(await pixel(x, 2));
+      assert.equal(await pixel(x, 2), await pixel(x, bar + 2));
+    }
+  };
   const plain = await look();
+  await blends();
   await exec("openPalette(); $('command').value = 'any vs code theme'; searchCommands(); $('results').querySelector('button').click()");
   assert.equal(await exec("$('themes').open"), true);
   await exec("document.querySelector('[data-action=theme-file]').click()");
@@ -97,8 +111,12 @@ app.whenReady().then(async () => {
   dialog.showOpenDialog = pickFile;
   assert.deepEqual(await look(), ['rgb(43, 16, 48)', 'dark']);
   assert.equal(await exec("$('theme-list').querySelector(':checked').value"), 'From a file/Plum');
-  await exec("$('themes').querySelector('[data-action=cancel]').click(); $('theme-toggle').click()");
+  await exec("$('themes').querySelector('[data-action=cancel]').click()");
+  await blends();
+  await exec("$('theme-toggle').click()");
   assert.deepEqual(await look(), ['rgb(255, 255, 255)', 'light']);
+  await blends();
+  assert.equal(strips.size, 6, 'both panels have their own colour in all three themes: ' + [...strips]);
   await exec("$('theme-toggle').click()");
   const reloaded = loaded();
   win.webContents.reload();

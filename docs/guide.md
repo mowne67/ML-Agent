@@ -169,9 +169,9 @@ MLAgent can wear any VS Code colour theme. Choose the palette button beside the 
   list to try it, or **Remove** the extension.
 
 A theme colours the window, the code editor and the terminal. MLAgent adjusts a text colour that
-would be hard to read, so a shade can differ from VS Code. Dark and light mode each remember
-their own theme, and the sun/moon button switches between the two. Select **MLAgent Dark** or
-**MLAgent Light** to go back.
+would be hard to read, so a shade can differ from VS Code. On a Mac the title bar takes the
+theme's colours too. Dark and light mode each remember their own theme, and the sun/moon button
+switches between the two. Select **MLAgent Dark** or **MLAgent Light** to go back.
 
 Added themes stay on this computer and work offline. MLAgent contacts Open VSX only when
 you search or add a theme. It reads the colours and never runs an extension's code.
