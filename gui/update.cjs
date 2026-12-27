@@ -71,8 +71,9 @@ function updater({ bundle, folder, version, fetch, onChange }) {
   };
   return {
     state: () => state,
+    // Resolves to what went wrong, if anything did.
     async check() {
-      if (busy) return;
+      if (busy) return 'An update is being checked or downloaded already.';
       busy = true;
       try {
         const release = await latest(fetch, version);
@@ -84,7 +85,7 @@ function updater({ bundle, folder, version, fetch, onChange }) {
         }
         state = { version: release.version, ready: !!staged };
         onChange(state);
-      } catch (error) { console.error('Update check:', error.message); }   // offline, most often
+      } catch (error) { console.error('Update check:', error.message); return error.message; }   // offline, most often
       finally { busy = false; }
     },
     // Synchronous, because it runs as the app quits.

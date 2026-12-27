@@ -96,7 +96,7 @@ app.whenReady().then(async () => {
   const pixel = async (x, y) => (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 4).toString('hex');
   const strips = new Set();
   const blends = async () => {
-    await exec("$('themes').close(); new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    await exec("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
     for (const x of [100, 600]) {
       strips.add(await pixel(x, 2));
       assert.equal(await pixel(x, 2), await pixel(x, bar + 2));
@@ -104,26 +104,26 @@ app.whenReady().then(async () => {
   };
   const plain = await look();
   await blends();
-  await exec("openPalette(); $('command').value = 'any vs code theme'; searchCommands(); $('results').querySelector('button').click()");
-  assert.equal(await exec("$('themes').open"), true);
+  await exec("openPalette(); $('command').value = 'vs code themes'; searchCommands(); $('results').querySelector('button').click()");
+  await until("state.view === 'settings' && !$('settings').hidden && $('theme-list').checkVisibility()");
   await exec("document.querySelector('[data-action=theme-file]').click()");
   await until("$('theme-status').textContent === 'Now using Plum.'");
   dialog.showOpenDialog = pickFile;
   assert.deepEqual(await look(), ['rgb(43, 16, 48)', 'dark']);
   assert.equal(await exec("$('theme-list').querySelector(':checked').value"), 'From a file/Plum');
-  await exec("$('themes').querySelector('[data-action=cancel]').click()");
   await blends();
   await exec("$('theme-toggle').click()");
+  assert.equal(await exec("$('theme-list').querySelector(':checked').dataset.mode"), 'light');
   assert.deepEqual(await look(), ['rgb(255, 255, 255)', 'light']);
   await blends();
-  assert.equal(strips.size, 6, 'both panels have their own colour in all three themes: ' + [...strips]);
+  assert.equal(strips.size, 3, 'the rail and the tab bar share one colour, a new one in each theme: ' + [...strips]);
   await exec("$('theme-toggle').click()");
   const reloaded = loaded();
   win.webContents.reload();
   await reloaded;
   await until("document.querySelector('.overview')");
   assert.deepEqual(await look(), ['rgb(43, 16, 48)', 'dark']);
-  await exec("actions.themes(); document.querySelector('[data-action=theme-remove]').click(); $('themes').close()");
+  await exec("openSettings('appearance').then(() => { document.querySelector('[data-action=theme-remove]').click(); document.querySelector('[data-action=settings-back]').click(); })");
   assert.deepEqual(await look(), plain);
   await exec(`
     document.querySelector('[data-action=create-project]').click();
@@ -144,7 +144,31 @@ app.whenReady().then(async () => {
   assert.match(contexts[0], /docs\/guide\.md in that folder is the complete guide/);
   // Connections are off until chosen; then Claude Code gets the servers and must ask before using them.
   assert.ok(!launches[0].includes('--settings') && !contexts[0].includes('outside services'));
-  await exec("document.body.classList.contains('chat-hidden') && actions['chat-toggle'](); $('agent-options').showPopover(); $('chat-links').querySelector('details').open=true; $('chat-links').querySelector('[name=kaggle]').click(); $('link-form').elements.name.value='kaggle'; $('link-form').elements.url.value='https://example.com/mcp'; $('link-form').requestSubmit()");
+  // Settings opens from the assistant, keeps the page behind it, and its pickers are the panel's own.
+  await exec("document.querySelector('#project-nav [data-view=lab]').click()");
+  await until("state.view === 'lab'");
+  await exec("document.body.classList.contains('chat-hidden') && actions['chat-toggle'](); $('agent-options').showPopover(); $('agent-options').querySelector('[data-section=connections]').click()");
+  await until("$('chat-links').checkVisibility() && !$('theme-list').checkVisibility() && !$('project-nav').checkVisibility()");
+  const picked = (id, value) => exec(`(s => { s.value = '${value}'; s.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector('${id}'))`);
+  await picked('[data-for=chat-access]', 'ask');
+  assert.equal(await exec("prefs.access + $('chat-access').value"), 'askask');
+  await picked('#chat-access', 'auto');
+  assert.equal(await exec("document.querySelector('[data-for=chat-access]').value + prefs.access"), 'autoauto');
+  // Defaults reach a setup without a table; a value out of range is not kept. Keys go to .env and never come back.
+  await exec("openSettings('runs')");
+  await picked('#run-defaults [name=maxExperiments]', '9');
+  await picked('#run-defaults [name=budget]', '5');
+  assert.deepEqual(await exec("[state.form.maxExperiments, newForm().maxExperiments, newForm().budget]"), [9, 9, 300]);
+  await exec("document.querySelector('[data-action=runs-reset]').click()");
+  assert.deepEqual(await exec("[state.form.maxExperiments, $('run-defaults').elements.maxExperiments.value, $('run-defaults').elements.budget.value]"), [14, '14', '300']);
+  await exec("openSettings('keys'); $('KAGGLE_API_TOKEN').value = 'test-token'; $('KAGGLE_API_TOKEN').form.requestSubmit()");
+  await until("$('KAGGLE_API_TOKEN').value === '' && $('KAGGLE_API_TOKEN').form.querySelector('output').textContent !== 'Not set'");
+  assert.equal(fs.readFileSync(path.join(root, '.env'), 'utf8'), 'KAGGLE_API_TOKEN=test-token\n');
+  assert.ok(!(await exec("document.documentElement.outerHTML + JSON.stringify(localStorage)")).includes('test-token'));
+  await exec("api.saveKey('KAGGLE_API_TOKEN', '').then(showKeys)");
+  assert.equal(fs.readFileSync(path.join(root, '.env'), 'utf8'), '');
+  await exec("document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true })); openSettings('connections')");
+  await exec("$('chat-links').querySelector('[name=kaggle]').click(); $('link-form').elements.name.value='kaggle'; $('link-form').elements.url.value='https://example.com/mcp'; $('link-form').requestSubmit()");
   assert.deepEqual(await exec("prefs.connections"), { custom: [], kaggle: true });   // a taken name is refused
   await exec("$('link-form').elements.name.value='my-docs'; $('link-form').elements.name.dispatchEvent(new Event('input',{bubbles:true})); $('link-form').requestSubmit()");
   assert.match(await exec("$('chat-custom').textContent"), /my-docs/);
@@ -154,7 +178,9 @@ app.whenReady().then(async () => {
   assert.deepEqual(Object.keys(given('--mcp-config').mcpServers), ['kaggle', 'my-docs', 'mlagent']);
   assert.deepEqual(given('--settings').permissions.ask, ['mcp__kaggle', 'mcp__my-docs']);
   assert.match(contexts.at(-1), /outside services as MCP servers: kaggle, my-docs/);
-  await exec("$('chat-links').querySelector('[name=kaggle]').click(); $('chat-custom').querySelector('button').click(); $('agent-options').hidePopover(); actions['chat-toggle']()");
+  await exec("$('chat-links').querySelector('[name=kaggle]').click(); $('chat-custom').querySelector('button').click(); actions['chat-toggle'](); document.querySelector('[data-action=settings-back]').click()");
+  await until("state.view === 'lab' && $('settings').hidden && !desk().tabs.includes('settings')");
+  await exec("actions.overview()");
   assert.deepEqual(await exec("prefs.connections"), { custom: [], kaggle: false });
   assert.match(contexts[0], /project conversation[\s\S]*Identify the cultivar/);
   assert.equal(await exec("document.querySelector('#project-nav [aria-current]').dataset.view"), 'project');
@@ -269,6 +295,14 @@ app.whenReady().then(async () => {
   assert.ok(await exec("main.querySelector('[data-action=start]').disabled"));
   await input('[data-field=maxExperiments]', '2');
   assert.ok(await exec("main.querySelector('[data-action=start]:enabled')"));
+  assert.deepEqual(await exec("[...$('project-nav').children].map(b => b.dataset.view)"), ['project', 'studio', 'lab', 'code', 'production']);
+  // Features is a step of the setup, and the steps lead back out of it.
+  const step = "main.querySelector('.setup-progress [aria-current=step]').textContent.trim()";
+  await exec("main.querySelector('.setup-progress [data-step=features]').click()");
+  assert.deepEqual(await exec(`[state.view, main.querySelector('h1').textContent, ${step}, $('new-run').getAttribute('aria-current')]`), ['features', 'New run', '3Features', 'page']);
+  await exec("main.querySelector('.setup-progress [data-step=\"1\"]').click()");
+  await until("state.view === 'new' && state.form.step === 1");
+  assert.equal(await exec(step), '2Target');
   await exec("actions.features()");
   await exec(`$('fe-step').elements.name.value='interaction';
     $('fe-step').requestSubmit();`);
@@ -321,6 +355,7 @@ app.whenReady().then(async () => {
   // The current run is marked in both places, inside the visible part of the list. Its tab names data, target and time.
   assert.ok(await exec(`(() => { const row = document.querySelector('#runs [aria-current]').getBoundingClientRect(), list = $('runs').getBoundingClientRect();
     return row.top >= list.top && row.bottom <= list.bottom; })()`));
+  assert.equal(await exec("main.querySelector('h1').textContent"), await exec("document.querySelector('#runs [aria-current] .t').textContent"));
   assert.match(await exec("document.querySelector('.tab[aria-current] button').innerText"), /Wine-v2\.parquet\s+\S+\s+\S.*\s+\d/);
   // Tabs that do not fit are listed in a menu.
   assert.ok(await exec("$('all-tabs').hidden"));
@@ -458,7 +493,7 @@ app.whenReady().then(async () => {
   await exec("refreshRuns()");
   await exec("actions['open-run']({dataset:{dir:'binary'}})");
   await until("state.view === 'run' && document.querySelector('.verdict')");
-  assert.deepEqual(await exec("[...main.querySelectorAll('nav[aria-label=Run] button')].map(b => b.textContent.trim().split(' ')[0])"), ['Results','Diagnose','Try','Experiments','Code']);
+  assert.deepEqual(await exec("[...main.querySelectorAll('nav[aria-label=Run] button')].map(b => b.textContent.trim().split(' ')[0])"), ['Results','Diagnose','Try','Experiments','Reproduce','Code']);
   await exec("actions.evaluation()");
   await until("state.run.evaluation.result && !state.run.evaluation.busy");
   await exec(`for (const [key,value] of [['miss','50'],['alarm','1']]) {

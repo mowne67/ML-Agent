@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.30.0
+
+- Put the app's settings on one page. **Settings**, at the bottom of the sidebar or **Cmd/Ctrl+,**,
+  holds themes, connections and the assistant's choices, which sat in separate pop-ups.
+- Choose what a new run starts with: planner, rows for the final check, limits, ensemble and earlier
+  runs. Save a Kaggle or OpenAI key without editing `.env`, switch notifications off, and check for
+  updates.
+- Make the left rail a tree. The project holds **Overview**, **Data Studio**, **Agent Lab**,
+  **Code** and **Production**, and **Runs** holds each table's runs, with **+ New** beside it.
+- Move **Features** into **New run**, whose steps are now **Data**, **Target**, **Features** and
+  **Start**, and **Reproduce** onto each finished run, as a tab.
+- Title a finished run's page with the name it has in the list, instead of its target.
+- Fix **Reproduce** checking a different run from the one **Overview** shows.
+- Keep the replay checks of each run while you look at another one.
+
 ## 0.29.0
 
 - Let the assistant search Kaggle and Hugging Face, or an MCP server you add. Switch them on

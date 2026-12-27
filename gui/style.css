@@ -69,7 +69,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--signal); }
 .btn.icon { width: 34px; height: 34px; padding: 7px; }
 .btn.wide { width: 100%; }
 button:disabled { opacity: .5; cursor: default; }
-select, input[type="number"], input[type="search"], #link-form input {
+select, input[type="number"], input[type="search"], #link-form input, .key-form input {
   font-size: 13px; color: var(--fg); background: var(--surface); border: 1px solid var(--rule);
   border-radius: 6px; padding: 8px 10px; max-width: 100%; min-height: 36px;
 }
@@ -80,23 +80,31 @@ select { text-overflow: ellipsis; }
 .side > :not(.projects, .run-drawer) { flex-shrink: 0; }
 .brand { height: 58px; display: flex; align-items: center; gap: 7px; padding: 0 5px; font-size: 20px; font-weight: 670; letter-spacing: -.04em; }
 .brand img { width: 37px; height: 37px; margin-left: -3px; }
-.brand .btn { width: 26px; height: 30px; padding: 4px; }   /* both fit beside the name in the narrowest sidebar */
-.brand .btn + .btn { margin-left: -5px; }
-.project-switch { display: flex; align-items: center; gap: 6px; margin: 10px 0 16px; }
-.project-switch select { min-width: 0; flex: 1; font-weight: 560; padding-inline: 7px; }
-.project-switch .btn { flex: none; font-size: 20px; height: 36px; }
-/* Tools follow the order of the work. */
-#project-nav { display: grid; gap: 1px; padding-bottom: 10px; }
-#project-nav h2 { margin: 0; padding: 10px 11px 3px; font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--ink-dim); }
+.brand .btn { width: 26px; height: 30px; padding: 4px; }
+/* The rail is a tree. The project and its runs are the two headings, and what each holds hangs from a line below it. */
+.project-switch { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 6px; }
+.project-switch select { min-width: 0; field-sizing: content; padding-inline: 3px 2px; background: transparent; border-color: transparent; cursor: pointer; }
+.project-switch select:hover:not(:disabled) { background: var(--surface-hover); }
+.project-switch select, .run-head h2 { font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.project-switch .btn { flex: none; font-size: 20px; height: 32px; width: 28px; background: transparent; border-color: transparent; color: var(--dim); }
+.project-switch .btn:hover { background: var(--band); color: var(--signal); }
+#project-nav { display: grid; gap: 1px; margin: 0 0 14px 15px; }
+#project-nav, .side .runs { border-left: 1px solid var(--rule); padding-left: 6px; }
 #project-nav span:not(:empty) { margin-left: auto; font-size: 12px; font-weight: 560; color: var(--signal); }
-.run-drawer { border-top:1px solid var(--ink-rule); flex:1; min-height:130px; display:flex; flex-direction:column; }
-.run-head { display:flex; align-items:center; gap:12px; padding:10px 0 8px 8px; }
-#project-nav button, #all-projects { display: flex; align-items: center; gap: 11px; padding: 6px 11px; color: inherit; background: transparent; border: 0; border-radius: 7px; font-size: 13.5px; text-align: left; font-weight: 510; cursor: pointer; }
-:is(#project-nav button, #all-projects):hover { background: var(--surface-hover); }
-:is(#project-nav button, #all-projects)[aria-current] { color: var(--signal); font-weight: 630; }
-:is(#project-nav button, #all-projects)[aria-current], .runs button[aria-current] { background: var(--band); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--signal) 70%, transparent); }
-:is(#project-nav button, #all-projects):not(:hover, [aria-current]) svg { color: var(--ink-dim); }
-#all-projects span { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--ink-dim); }
+.run-drawer { border-top:1px solid var(--ink-rule); flex:1; min-height:170px; display:flex; flex-direction:column; }
+.run-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0 8px 8px; }
+#new-run { font-size:12px; padding:4px 9px; }
+#new-run[aria-current] { color:var(--signal); background:var(--band); border-color:color-mix(in srgb, var(--signal) 70%, transparent); }
+.run-drawer > .run-search { flex:none; margin-bottom:10px; }
+#project-nav button, #settings-nav button, #all-projects { display: flex; align-items: center; gap: 10px; padding: 6px 9px; color: inherit; background: transparent; border: 0; border-radius: 7px; font-size: 13.5px; text-align: left; font-weight: 510; cursor: pointer; }
+:is(#project-nav button, #settings-nav button, #all-projects):hover { background: var(--surface-hover); }
+:is(#project-nav button, #settings-nav button, #all-projects)[aria-current] { color: var(--signal); font-weight: 630; }
+:is(#project-nav button, #settings-nav button, #all-projects)[aria-current], .runs button[aria-current] { background: var(--band); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--signal) 70%, transparent); }
+:is(#project-nav button, #settings-nav button, #all-projects):not(:hover, [aria-current]) svg { color: var(--ink-dim); }
+#all-projects { gap: 4px; padding: 4px 9px 4px 5px; font-size: 12px; }
+#all-projects:not([aria-current]) { color: var(--ink-dim); }
+#all-projects svg { width: 15px; }
+#all-projects span { margin-left: auto; font-weight: 400; color: var(--ink-dim); }
 .side-label { display: flex; align-items: center; gap: 8px; margin: 0; }
 .side-title { margin: 0; font-size: 13px; font-weight: 610; }
 .run-count { font-size: 12px; color: var(--ink-dim); background: var(--surface); padding: 0 6px; border-radius: 5px; border: 1px solid var(--rule); }
@@ -109,7 +117,7 @@ select { text-overflow: ellipsis; }
 .project > :is(span, i), .tab small > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-style: normal; }
 .project i, .tab small i { flex: none; max-width: 50%; margin-left: -4px; }
 .project i::before, .tab small i::before { content: '· '; }
-.runs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.runs { list-style: none; margin: 0 0 0 15px; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .runs button { scroll-margin: 28px 0 6px; display: flex; align-items: baseline; gap: 7px; width: 100%; padding: 4px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-fg); text-align: left; cursor: pointer; }
 .runs button:hover { background: var(--surface); }
 .runs .t { min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -126,10 +134,11 @@ select { text-overflow: ellipsis; }
 .side-notice button:first-child { display: grid; gap: 2px; flex: 1; text-align: left; min-width: 0; }
 .side-notice span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-fg); }
 .side-notice button:hover { text-decoration: underline; }
-.side-foot { position: sticky; bottom: 0; z-index: 1; white-space: nowrap; display: flex; align-items: center; gap: 9px; padding: 14px 6px; background: var(--ink); color: var(--ink-fg); border: 0; border-top: 1px solid var(--ink-rule); cursor: pointer; font-size: 12px; }
+.side-feet { position: sticky; bottom: 0; z-index: 1; display: grid; margin-top: auto; padding: 6px 0; background: var(--ink); border-top: 1px solid var(--ink-rule); }
+.side-foot { white-space: nowrap; display: flex; align-items: center; gap: 9px; padding: 7px 6px; background: none; color: var(--ink-fg); border: 0; cursor: pointer; font-size: 12px; }
 .side-foot kbd { margin-left: auto; font: 12px var(--sans); color: var(--ink-dim); border: 1px solid var(--rule); padding: 2px 5px; border-radius: 5px; }
 .side-foot:hover, .side-foot:focus-visible { color: var(--signal); }
-.workspace-bar { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--rule); padding: 0 24px; }
+.workspace-bar { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 16px; background: var(--ink); box-shadow: inset 0 -1px var(--rule), 0 calc(-1 * var(--bar)) var(--ink); padding: 0 24px; }
 .toolbar-actions { display: flex; gap: 7px; align-items: center; }
 .btn.assistant-toggle { font-size: 13px; color: var(--fg); }
 .assistant-toggle svg { color: var(--signal); }
@@ -141,6 +150,7 @@ main { grid-column: 2; grid-row: 2; min-width: 0; overflow-y: auto; padding: 32p
 .page { max-width: 1100px; margin: 0 auto; }
 .head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 18px; margin-bottom: 29px; }
 .head > div:first-child { max-width: 68ch; }
+.head:has(+ .studio-sections) { margin-bottom: 0; }
 .head p.dim { font-size: 14px; max-width: 65ch; }
 .actions { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
 .actions .btn, .actions select { font-size: 12px; }
@@ -625,7 +635,10 @@ body.chat-hidden .chat { display: none; }
 /* The name gives way before the date, which tells runs of one model apart. */
 .tab button:first-child { min-width: 0; flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, max-content) max-content 1fr; align-content: center; gap: 2px 6px; text-align: left; }
 .tab button + button { flex: none; }
-.tab[aria-current] { color: var(--signal); box-shadow: inset 0 -2px var(--primary); }
+/* The open tab is one piece with the page below it, so the page's own tabs read as inside it. */
+.tab[aria-current] { color: var(--signal); }
+#tabs .tab { margin-top: 7px; padding-inline: 5px 3px; border: solid transparent; border-width: 1px 1px 0; border-radius: 9px 9px 0 0; }
+#tabs .tab[aria-current] { background: var(--paper); border-color: var(--rule); }
 .tab button { color: inherit; cursor: pointer; padding: 0 8px; height: 100%; background: transparent; border: 0; font-size: 13px; font-weight: 540; display: flex; gap: 7px; align-items: center; }
 .tab button:focus-visible { outline-offset: -2px; }
 .tab button:hover { color: var(--fg); }
@@ -640,7 +653,7 @@ body.chat-hidden .chat { display: none; }
   background: var(--surface); color: var(--fg); border-radius: 12px; border: 1px solid var(--rule); box-shadow: 0 8px 34px #10153026;
 }
 #tab-menu .tab { max-width: none; height: 46px; border-radius: 7px; }
-#tab-menu .tab[aria-current] { background: var(--band); box-shadow: none; }
+#tab-menu .tab[aria-current] { background: var(--band); }
 #tab-menu .tab:hover { background: var(--surface-hover); }
 .chat-scope { overflow-wrap: anywhere; }
 .recent { width: 100%; color: inherit; text-align: left; background: transparent; border: 0; border-top: 1px solid var(--rule); padding: 13px 8px; cursor: pointer; display: grid; grid-template-columns: 1.25fr 1fr auto; gap: 15px; font-size: 14px; font-weight: 550; }
@@ -659,9 +672,10 @@ dialog .error:empty { display: none; }
 /* The first-run tour. Its backdrop is the spotlight: it frames the part a step is about and its shadow dims the rest. */
 #tour { width: min(340px, 94vw); max-width: none; padding: 20px; }   /* a full-width card moves to where it fits instead of shrinking */
 #tour .dim { margin-right: auto; }
-[data-tour=assistant] .assistant-toggle, [data-tour=palette] .side-foot, [data-tour=start] .task-choices { anchor-name: --tour-from, --tour-to; }
-[data-tour=projects] #all-projects, [data-tour=data] #project-nav [data-view=studio], [data-tour=train] #project-nav [data-view=new], [data-tour=ship] #project-nav [data-view=replay] { anchor-name: --tour-from; }
-[data-tour=projects] .project-switch, [data-tour=data] #project-nav [data-view=features], [data-tour=train] #project-nav [data-view=code], [data-tour=ship] #project-nav [data-view=production] { anchor-name: --tour-to; }
+[data-tour=assistant] .assistant-toggle, [data-tour=palette] .side-foot[data-action=palette], [data-tour=start] .task-choices { anchor-name: --tour-from, --tour-to; }
+[data-tour=data] #project-nav [data-view=studio], [data-tour=ship] #project-nav [data-view=production] { anchor-name: --tour-from, --tour-to; }
+[data-tour=projects] #all-projects, [data-tour=train] .run-head, [data-tour=improve] #project-nav [data-view=lab] { anchor-name: --tour-from; }
+[data-tour=projects] .project-switch, [data-tour=train] .run-drawer > .run-search, [data-tour=improve] #project-nav [data-view=code] { anchor-name: --tour-to; }
 :root:not([data-tour=welcome]) #tour {
   position-anchor: --tour-from; position-area: right span-bottom; position-visibility: always; inset: auto; margin: 16px;
   position-try-fallbacks: right span-top, --tour-below, top span-right;
@@ -674,14 +688,34 @@ dialog .error:empty { display: none; }
   inset: max(2px, anchor(--tour-from top) - 5px) max(2px, anchor(--tour-to right) - 5px) max(2px, anchor(--tour-to bottom) - 5px) max(2px, anchor(--tour-from left) - 5px);
   background: none; border-radius: 10px; box-shadow: 0 0 0 2px var(--signal), 0 0 0 200vmax #0d112099;
 }
-#themes { width: min(560px, 94vw); }
-/* The two lists give way, so the search and the buttons stay in view. */
-#themes[open] { display: flex; flex-direction: column; }
-#themes > * { flex: none; }
-#themes > :is(#theme-list, #theme-results) { flex: 0 1 auto; overflow-y: auto; }
-#themes > :is(#theme-list, #theme-results:not(:empty)) { min-height: 72px; }
-#theme-list { margin-inline: -8px; }
-#theme-list fieldset { border: 0; margin: 0 0 8px; padding: 0; min-width: 0; }
+/* Settings takes over the rail, as a list of its sections. */
+body:not(.in-settings) :is(#settings-nav, [data-action=settings-back]), .in-settings .side > :not(.brand, #settings-nav, .side-notice, .side-feet), .in-settings .side-foot[data-action=settings] { display: none; }
+#settings-nav { display: grid; gap: 1px; margin-top: 6px; }
+#settings > section { max-width: 760px; margin: 0 auto; }
+#settings section > .dim { font-size: 13px; }
+#settings h2 { margin: 28px 0 10px; }
+.setting-group { margin-top: 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 13px 16px; font-weight: 550; }
+.setting + .setting, #chat-custom .setting { border-top: 1px solid var(--rule); }
+.setting > span { min-width: 0; overflow-wrap: anywhere; }
+.setting small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--dim); }
+.setting select { flex: none; width: 190px; max-width: 50%; }
+#run-defaults select { width: 300px; }
+.setting :is(select, input) { font-weight: 400; }
+.setting input { flex: none; width: 17px; height: 17px; margin: 0; }
+.setting input[type=number] { width: 100px; height: auto; }
+label.setting:has([type=checkbox]) { cursor: pointer; }
+.setting b { font-weight: inherit; }
+.setting kbd { flex: none; font: 12px var(--sans); color: var(--dim); border: 1px solid var(--rule); padding: 2px 7px; border-radius: 5px; }
+#run-defaults { margin-bottom: 14px; }
+.setting.key-form { display: grid; justify-content: stretch; gap: 8px; }
+.key-form > div { display: flex; gap: 8px; }
+.key-form input { flex: 1; width: auto; height: auto; min-width: 0; }
+.key-form output { font-size: 12px; font-weight: 400; color: var(--dim); }
+.key-form .error:empty { display: none; }
+#theme-list { padding: 8px; }
+#theme-list fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+#theme-list fieldset + fieldset { margin-top: 8px; }
 #theme-list legend { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0; padding: 4px 8px; font-size: 12px; color: var(--dim); }
 #theme-list legend .link { margin-left: auto; }
 #theme-list label { display: flex; align-items: center; gap: 10px; margin: 0; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
@@ -690,10 +724,9 @@ dialog .error:empty { display: none; }
 #theme-list input { width: auto; margin: 0; }
 .theme-swatch { display: flex; margin-left: auto; border-radius: 5px; overflow: hidden; border: 1px solid var(--rule); }
 .theme-swatch i { width: 15px; height: 15px; }
-#theme-search { display: flex; align-items: end; gap: 8px; border-top: 1px solid var(--rule); }
-#theme-search label { flex: 1; margin-bottom: 8px; }
-#theme-search .btn { margin-bottom: 8px; min-height: 36px; }
-#theme-status:not(:empty) { margin-top: 10px; }
+#theme-search { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+#theme-search input { flex: 1 1 200px; min-width: 0; }
+#theme-status:not(:empty), #theme-error:not(:empty) { margin-top: 10px; }
 #theme-results { list-style: none; margin: 8px 0 0; padding: 0; }
 #theme-results li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 13px; }
 #theme-results div { flex: 1; min-width: 0; }
@@ -785,13 +818,6 @@ dialog .error:empty { display: none; }
 }
 @media (max-height: 710px) {
   .brand { height: 46px; }
-  .project-switch { margin: 4px 0 9px; }
-}
-/* Short windows give the group headings' room to the runs. Screen readers still get the headings. */
-@media (max-height: 780px) {
-  #project-nav { gap: 0; padding-bottom: 7px; }
-  #project-nav h2 { position: absolute; opacity: 0; pointer-events: none; }
-  #project-nav h2 + button { margin-top: 7px; }
 }
 
 /* The native popover keeps the extra run controls in reach in short windows. */
@@ -808,8 +834,6 @@ dialog .error:empty { display: none; }
 
 /* Thread workspace */
 #theme-toggle { margin-left:auto; color:var(--dim); }
-.project-switch { margin:6px 0 10px; }
-.project-switch .btn { background:transparent; border-color:transparent; color:var(--dim); width:28px; }
 /* Threads are conversations, so they switch from the assistant header. */
 .thread-switch { display:flex; align-items:center; gap:6px; max-width:100%; padding:5px 8px; margin-left:-8px; background:none; border:0; border-radius:7px; color:inherit; font:inherit; cursor:pointer; anchor-name:--threads; }
 .thread-switch span { overflow:hidden; text-overflow:ellipsis; }
@@ -822,7 +846,6 @@ dialog .error:empty { display: none; }
 .thread-picker h3 { padding-left:8px; }
 .thread-picker button { background:none; color:var(--dim); border:0; border-radius:6px; cursor:pointer; font-size:18px; display:grid; place-items:center; height:28px; min-width:28px; }
 .thread-picker button:hover { background:var(--surface-hover); color:var(--signal); }
-.project-switch .btn:hover { background:var(--band); color:var(--signal); }
 #thread-list { position:relative; grid-column:1/-1; overflow:auto; align-self:stretch; }
 #thread-list button { display:flex; gap:9px; padding:0 9px 0 calc(11px + var(--depth) * 15px); width:100%; height:36px; font-size:13.5px; color:inherit; text-align:left; }
 #thread-list button[aria-current] { background:color-mix(in srgb, var(--signal) 10%, transparent); color:var(--signal); font-weight:610; }
@@ -839,17 +862,13 @@ dialog .error:empty { display: none; }
 #agent-options .chat-opts { grid-template-columns:1fr; padding:0 11px 14px; }
 #agent-options select { font-size:13px; }
 #agent-options button { font-size:12px; }
-#agent-options > button { color:var(--danger); }
-#chat-links { border-top:1px solid var(--rule); padding:12px 11px; font-size:13px; display:grid; gap:9px; }
-#chat-links h3 { padding:0; }
-#chat-links .check { margin-top:0; }
-#chat-links p { margin:0; font-size:12px; }
-#chat-custom { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
-#chat-custom:empty { display:none; }
-#chat-custom li { display:flex; gap:9px; justify-content:space-between; }
-#chat-custom span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#link-form { display:grid; gap:9px; padding-top:9px; }
-#link-form label { display:grid; gap:4px; }
+#agent-options > button { display:flex; }
+#agent-options > [data-action=chat-new] { color:var(--danger); }
+#chat-custom { list-style:none; margin:0; padding:0; }
+#link-form { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
+#link-form label { display:grid; gap:4px; flex:1 1 150px; font-size:13px; }
+#link-form label + label { flex-grow:2; }
+#link-form .btn { min-height:38px; }
 .assistant-title h2 { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px; font-weight:600; }
 .chat-head { padding:12px 16px 8px; gap:6px; }
 .chat-head select { padding:6px 7px; }
@@ -878,7 +897,7 @@ dialog .error:empty { display: none; }
 #history-dialog .chat-log { max-height:55vh; margin-block:14px; background:var(--tint); }
 #history-choice { width:100%; }
 
-@media(max-height:860px) { #project-nav button, #all-projects { padding-block:4px; } .project-switch { margin:4px 0 8px; } }
+@media(max-height:860px) { :is(#project-nav, #settings-nav) button { padding-block:4px; } }
 .thread-proposal { padding:12px; border-radius:10px; border:1px solid var(--rule); background:var(--surface); }
 .thread-proposal summary { cursor:pointer; color:var(--signal); font-weight:600; }
 .thread-proposal h2 { margin-block:10px; font-size:15px; }

@@ -47,7 +47,6 @@
   .wf-path span { grid-column: 2; }
 }
 .replay { max-width:860px; overflow-wrap:anywhere; }
-.replay>label { display:grid; font-size:13px; gap:6px; margin-bottom:22px; }
 .replay .wf-bar { margin-bottom:6px; }
 .replay p { margin:7px 0; font-size:13px; }
 .proofs { margin:18px 0; }

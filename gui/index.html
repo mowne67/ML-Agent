@@ -18,21 +18,34 @@
 </head>
 <body>
   <aside class="side">
-    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent</span><button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button><button class="btn icon quiet" type="button" data-action="themes" aria-label="Themes" title="Themes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.7 0 2.3-1.2 1.7-2.5-.7-1.6.2-3 2-3H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z"/><path d="M7.5 12h.01M9.5 8h.01M14.5 8h.01"/></svg></button></div>
-    <button id="all-projects" data-action="projects" title="See every project and sort runs between them"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>All projects<span id="project-count"></span></button>
+    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent</span><button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button></div>
+    <button id="all-projects" data-action="projects" title="See every project and sort runs between them"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>All projects<span id="project-count"></span></button>
     <div class="project-switch">
       <select id="project-picker" aria-label="Switch project"></select>
       <button class="btn icon" data-action="create-project" title="New project" aria-label="New project">+</button>
     </div>
     <nav id="project-nav" aria-label="Project tools"></nav>
+    <nav id="settings-nav" aria-label="Settings sections">
+      <button data-action="settings" data-section="general"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>General</button>
+      <button data-action="settings" data-section="appearance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.7 0 2.3-1.2 1.7-2.5-.7-1.6.2-3 2-3H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z"/><path d="M7.5 12h.01M9.5 8h.01M14.5 8h.01"/></svg>Appearance</button>
+      <button data-action="settings" data-section="runs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>New runs</button>
+      <button data-action="settings" data-section="assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg>Assistant</button>
+      <button data-action="settings" data-section="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0Zm6 9v4"/></svg>Connections</button>
+      <button data-action="settings" data-section="keys"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3"/></svg>API keys</button>
+    </nav>
     <div class="run-drawer">
       <div class="run-head"><h2 class="side-label side-title">Runs<span id="run-count" class="run-count">0</span></h2>
-    <label class="run-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="run-search" type="search" placeholder="Search" aria-label="Search runs"></label></div>
+        <button id="new-run" class="btn" data-action="new" title="New run" aria-label="New run">+ New</button></div>
+    <label class="run-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="run-search" type="search" placeholder="Search" aria-label="Search runs"></label>
     <ul id="runs" class="projects" aria-label="Runs, grouped by data and target"></ul>
     </div>
     <div id="run-notice" class="side-notice" role="status" aria-live="polite"></div>
     <div id="update-notice" class="side-notice" role="status" aria-live="polite"></div>
-    <button class="side-foot" data-action="palette" aria-keyshortcuts="Meta+k Control+k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12a3 3 0 1 0-3-3v14a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V5a3 3 0 1 0-3 3Z"/></svg>Command palette <kbd id="shortcut">⌘ K</kbd></button>
+    <div class="side-feet">
+    <button class="side-foot" data-action="settings-back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg>Back</button>
+    <button class="side-foot" data-action="settings" aria-keyshortcuts="Meta+, Control+,"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Settings <kbd data-key=",">⌘ ,</kbd></button>
+    <button class="side-foot" data-action="palette" aria-keyshortcuts="Meta+k Control+k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12a3 3 0 1 0-3-3v14a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V5a3 3 0 1 0-3 3Z"/></svg>Command palette <kbd data-key="K">⌘ K</kbd></button>
+    </div>
   </aside>
   <header class="workspace-bar">
     <button class="btn icon quiet navigation-toggle" data-action="navigation-toggle" aria-label="Toggle navigation" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
@@ -44,6 +57,92 @@
     </div>
   </header>
   <main id="main" tabindex="-1"></main>
+  <main id="settings" tabindex="-1" hidden>
+    <section data-section="general" aria-labelledby="general-title">
+      <h1 id="general-title">General</h1>
+      <div class="setting-group">
+        <label class="setting"><span>Notifications<small>When a scheduled run finishes, and when scheduled scoring fails or finds that the data has shifted.</small></span><input id="notify" type="checkbox"></label>
+        <div class="setting"><span><b id="version">MLAgent</b><small id="version-note" role="status">Looks for a newer version once a day.</small></span><button class="btn" id="update-check" data-action="update-check" hidden>Check for updates</button></div>
+        <div class="setting"><span>Tour<small>A short walk through each part of the window.</small></span><button class="btn" data-action="tour">Take the tour</button></div>
+      </div>
+      <h2>Keyboard shortcuts</h2>
+      <div class="setting-group">
+        <div class="setting"><span>Command palette</span><kbd data-key="K">⌘ K</kbd></div>
+        <div class="setting"><span>Settings</span><kbd data-key=",">⌘ ,</kbd></div>
+        <div class="setting"><span>Next open tab<small>Hold Shift for the one before.</small></span><kbd>Ctrl Tab</kbd></div>
+      </div>
+    </section>
+    <section data-section="appearance" aria-labelledby="appearance-title">
+      <h1 id="appearance-title">Appearance</h1>
+      <p class="dim">Dark and light mode each remember their own theme.</p>
+      <div id="theme-list" class="setting-group"></div>
+      <h2>Add a theme</h2>
+      <form id="theme-search" role="search">
+        <input type="search" name="query" maxlength="80" required aria-label="Find VS Code themes" placeholder="Dracula, Catppuccin, Tokyo Night…">
+        <button class="btn">Search</button>
+        <button class="btn" type="button" data-action="theme-file">Open theme file…</button>
+      </form>
+      <p class="dim">Searches Open VSX, the open extension registry. For a theme that is only on the VS Code Marketplace, open its .vsix or .json file.</p>
+      <p id="theme-status" class="dim" role="status"></p>
+      <p id="theme-error" class="error" role="alert"></p>
+      <ul id="theme-results"></ul>
+    </section>
+    <section data-section="runs" aria-labelledby="runs-title">
+      <h1 id="runs-title">New runs</h1>
+      <p class="dim">What a new setup starts with. You can still change each run before it starts.</p>
+      <form id="run-defaults" class="setting-group">
+        <label class="setting"><span>Planner<small>Proposes the experiments. OpenAI API needs a key under API keys.</small></span><select name="planner"></select></label>
+        <label class="setting"><span>Rows for final check<small>Percentage held out of the search. 0 leaves only cross-validation.</small></span><input type="number" name="holdout" min="0" max="50" step="any" required></label>
+        <label class="setting"><span>Time limit<small>Seconds.</small></span><input type="number" name="budget" min="10" max="86400" step="any" required></label>
+        <label class="setting"><span>Experiment limit<small>The baseline counts as one.</small></span><input type="number" name="maxExperiments" min="1" max="200" required></label>
+        <label class="setting"><span>Try an ensemble of the leaders<small>Used only if it beats the best single model.</small></span><input type="checkbox" name="ensemble"></label>
+        <label class="setting"><span>Start from earlier runs<small>Tries the best settings found so far on the same table and target first.</small></span><input type="checkbox" name="reuse"></label>
+      </form>
+      <button class="btn" data-action="runs-reset">Restore defaults</button>
+    </section>
+    <section data-section="assistant" aria-labelledby="assistant-settings-title">
+      <h1 id="assistant-settings-title">Assistant</h1>
+      <p class="dim">These are the same choices as in the assistant panel.</p>
+      <div class="setting-group">
+        <label class="setting"><span>Agent<small>Answers your messages, using your own login.</small></span><select data-for="chat-agent"></select></label>
+        <label class="setting"><span>Permissions<small id="access-note"></small></span><select data-for="chat-access"></select></label>
+        <label class="setting"><span>Model<small>Remembered for each agent.</small></span><select data-for="chat-model"></select></label>
+        <label class="setting"><span>Reasoning<small>More effort takes longer and uses more of your plan.</small></span><select data-for="chat-effort"></select></label>
+        <label class="setting"><span>Assistant mode<small>What the assistant concentrates on.</small></span><select data-for="chat-mode"></select></label>
+      </div>
+    </section>
+    <section data-section="connections" aria-labelledby="connections-title">
+      <h1 id="connections-title">Connections</h1>
+      <p class="dim">MCP servers the assistant can use. What it sends to a connection leaves this computer. Searches and reads on Kaggle and Hugging Face run by themselves. Anything else asks you first.</p>
+      <div id="chat-links" class="setting-group">
+        <label class="setting"><span>Kaggle<small>Datasets, notebooks and competitions</small></span><input type="checkbox" name="kaggle"></label>
+        <label class="setting"><span>Hugging Face<small>Models, datasets and papers</small></span><input type="checkbox" name="huggingface"></label>
+        <ul id="chat-custom" aria-label="Servers you added"></ul>
+      </div>
+      <h2>Add your own</h2>
+      <form id="link-form">
+        <label><span>Name</span><input name="name" required maxlength="31" pattern="[a-z0-9][a-z0-9\-]*" placeholder="mlflow" title="Small letters, digits and hyphens" autocomplete="off" spellcheck="false"></label>
+        <label><span>MCP server address</span><input name="url" type="url" required pattern="https://.+|http://(localhost|127\.0\.0\.1)([:\/].*)?" placeholder="https://…/mcp" title="An https:// address, or one on this computer" autocomplete="off"></label>
+        <button class="btn">Add</button>
+      </form>
+    </section>
+    <section data-section="keys" aria-labelledby="keys-title">
+      <h1 id="keys-title">API keys</h1>
+      <p class="dim">Saved as plain text in the .env file of the MLAgent folder, which only your account can read. Claude Code, Codex and OpenCode use their own login and need no key.</p>
+      <div class="setting-group">
+        <form class="setting key-form" data-key="KAGGLE_API_TOKEN">
+          <label for="KAGGLE_API_TOKEN">Kaggle<small>For Search Kaggle in New run. Create a token at kaggle.com/settings/api.</small></label>
+          <div><input id="KAGGLE_API_TOKEN" name="value" type="password" required maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">Save</button><button class="btn quiet" type="button" data-action="key-remove" aria-label="Remove the Kaggle key" hidden>Remove</button></div>
+          <output></output><p class="error" role="alert"></p>
+        </form>
+        <form class="setting key-form" data-key="OPENAI_API_KEY">
+          <label for="OPENAI_API_KEY">OpenAI<small>For the OpenAI API planner.</small></label>
+          <div><input id="OPENAI_API_KEY" name="value" type="password" required maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">Save</button><button class="btn quiet" type="button" data-action="key-remove" aria-label="Remove the OpenAI key" hidden>Remove</button></div>
+          <output></output><p class="error" role="alert"></p>
+        </form>
+      </div>
+    </section>
+  </main>
   <aside id="assistant-panel" class="chat" aria-label="Chat with a coding agent">
     <div class="assistant-title"><span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span><h2><button class="thread-switch" popovertarget="thread-picker" title="Switch thread"><span id="assistant-title">Main</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2>
     <div id="thread-picker" class="thread-picker" popover>
@@ -63,29 +162,16 @@
         <option value="auto">Auto</option>
         <option value="ask">Ask first</option>
       </select>
-      <button class="btn quiet icon" popovertarget="agent-options" aria-label="Assistant settings" title="Assistant settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button>
+      <button class="btn quiet icon" popovertarget="agent-options" aria-label="Assistant options" title="Assistant options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button>
     </header>
     <div id="agent-options" popover>
-      <h3>Assistant settings</h3>
+      <h3>Assistant options</h3>
       <div class="chat-opts">
       <label><span>Model</span><select id="chat-model"></select></label>
       <label><span>Reasoning</span><select id="chat-effort" aria-label="Reasoning effort"></select></label>
       <label><span>Assistant mode</span><select id="chat-mode"></select></label>
       </div>
-      <div id="chat-links" role="group" aria-labelledby="chat-links-title">
-        <h3 id="chat-links-title">Connections</h3>
-        <label class="check"><input type="checkbox" name="kaggle"><span>Kaggle<small>Datasets, notebooks and competitions</small></span></label>
-        <label class="check"><input type="checkbox" name="huggingface"><span>Hugging Face<small>Models, datasets and papers</small></span></label>
-        <ul id="chat-custom" aria-label="Servers you added"></ul>
-        <details><summary>Add your own</summary>
-          <form id="link-form">
-            <label><span>Name</span><input name="name" required maxlength="31" pattern="[a-z0-9][a-z0-9\-]*" placeholder="mlflow" title="Small letters, digits and hyphens" autocomplete="off" spellcheck="false"></label>
-            <label><span>MCP server address</span><input name="url" type="url" required pattern="https://.+|http://(localhost|127\.0\.0\.1)([:\/].*)?" placeholder="https://…/mcp" title="An https:// address, or one on this computer" autocomplete="off"></label>
-            <button class="btn">Add</button>
-          </form>
-        </details>
-        <p class="dim">What the assistant sends to a connection leaves this computer. Searches and reads on Kaggle and Hugging Face run by themselves. Anything else asks you first.</p>
-      </div>
+      <button class="btn quiet" data-action="settings" data-section="connections">Connections…</button>
       <button class="btn quiet" data-action="chat-new">Clear conversation</button>
     </div>
     <p class="chat-scope" id="chat-scope"></p>
@@ -144,19 +230,6 @@
     <div id="results" role="listbox" aria-label="Results"></div>
     <footer>↑ ↓ &nbsp; Navigate &emsp; ↵ &nbsp; Select &emsp; Esc &nbsp; Close</footer>
   </dialog>
-  <dialog id="themes" aria-labelledby="themes-title">
-    <h2 id="themes-title">Themes</h2>
-    <div id="theme-list"></div>
-    <form id="theme-search" role="search">
-      <label>Find VS Code themes<input type="search" name="query" maxlength="80" required placeholder="Dracula, Catppuccin, Tokyo Night…"></label>
-      <button class="btn">Search</button>
-    </form>
-    <p class="dim">Searches Open VSX, the open extension registry. For a theme that is only on the VS Code Marketplace, open its .vsix or .json file.</p>
-    <p id="theme-status" class="dim" role="status"></p>
-    <p id="theme-error" class="error" role="alert"></p>
-    <ul id="theme-results"></ul>
-    <div class="actions"><button class="btn" type="button" data-action="theme-file">Open theme file…</button><button class="btn primary" type="button" data-action="cancel">Done</button></div>
-  </dialog>
   <dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-text">
     <div aria-live="polite"><h2 id="tour-title"></h2><p id="tour-text"></p></div>
     <div class="actions"><span id="tour-count" class="dim"></span>
@@ -171,6 +244,7 @@
   <script src="features.js"></script>
   <script src="studio.js"></script>
   <script src="research.js"></script>
+  <script src="settings.js"></script>
   <script src="workspace.js"></script>
   <script src="production.js"></script>
   <script src="replay.js"></script>

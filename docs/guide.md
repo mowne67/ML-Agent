@@ -117,8 +117,8 @@ uv run mlagent predict runs/<timestamp> new_rows.csv --proba --out predictions.c
 
 ## Kaggle datasets
 
-Create an API token at https://www.kaggle.com/settings/api and put `KAGGLE_API_TOKEN=...` in
-`.env`, or run `uv run kaggle auth login`. Then search, and run on any table:
+Create an API token at https://www.kaggle.com/settings/api. Save it in the app under
+**Settings** → **API keys**, put `KAGGLE_API_TOKEN=...` in `.env`, or run `uv run kaggle auth login`. Then search, and run on any table:
 
 ```bash
 uv run mlagent kaggle search "heart disease"     # JSON: ref, title, size, licence
@@ -142,7 +142,7 @@ The app runs the same CLI. Before any training it shows which columns the gate w
 drop, with the evidence for each suspected leak, and asks whether you will know the
 value at prediction time. Dates and text that hardly repeat are listed too. Tick the
 offer to use their parts, such as month and weekday or the number of words. This adds
-ordinary steps to the run's feature set, so you can edit them in **Features**.
+ordinary steps to the run's feature set, so you can edit them in the **Features** step.
 
 While a run trains, its page shows the best score so far, how long is left and what
 comes next. When the search has gone flat it says so, and **Stop and keep best**
@@ -152,14 +152,31 @@ queue is kept in memory, so quitting the app drops it after asking. Select an ex
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button beside the app name to switch between dark and light mode. The app
-starts in dark mode and remembers your choice. The palette button next to it opens
-[Themes](#themes). **Assistant** opens or closes the chat panel. In narrow windows,
+starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
 the assistant starts closed so the dataset and experiment results have room.
+
+### Settings
+
+Choose **Settings** at the bottom of the sidebar or press **Cmd/Ctrl+,**. The sidebar then lists the
+sections, and **Back** returns to the page you came from. In a narrow window the menu button shows
+the list. Choices are saved as you make them.
+
+- **General** switches notifications about scheduled work on or off, shows the version, checks for
+  updates, starts the tour and lists the keyboard shortcuts.
+- **Appearance** holds the [themes](#themes).
+- **New runs** sets what a new setup starts with: planner, rows for the final check, time limit,
+  experiment limit, ensemble, and starting from earlier runs. A setup that already has a table keeps
+  its values. **Restore defaults** goes back to MLAgent's own.
+- **Assistant** has the agent, permissions, model, reasoning and mode. They are the same choices as in
+  the assistant panel, so a change in one place shows in the other.
+- **Connections** switches on [outside services](#assistant-connections) for the assistant.
+- **API keys** saves a Kaggle token and an OpenAI key in the `.env` file of the MLAgent folder, as plain
+  text that only your account can read. The app never shows a saved key again. **Remove** deletes it.
+  A key already set in your environment wins over a saved one.
 
 ### Themes
 
-MLAgent can wear any VS Code colour theme. Choose the palette button beside the app name, or
-**Themes** in the command palette.
+MLAgent can wear any VS Code colour theme. Open **Settings** → **Appearance**.
 
 - Type a name such as Dracula, Catppuccin or Tokyo Night, press **Search** and choose **Add**.
   The search covers Open VSX, the open extension registry, and leaves out icon themes.
@@ -182,14 +199,14 @@ you search or add a theme. It reads the colours and never runs an extension's co
 
 The first time you open the app, a short tour points at each part of the window. **Next**
 and **Back** move through it, and **Skip tour** or Escape ends it. To see it again, open
-the command palette with **Cmd/Ctrl+K** and choose **Take the tour**.
+the command palette with **Cmd/Ctrl+K** and choose **Take the tour**, or find it in **Settings** → **General**.
 
 ### Your first run
 
 1. On **Overview**, choose **Predict**, or open **New run**. Drop a CSV, Parquet or Excel
    file, choose **Browse files**, search Kaggle, or pick a sample dataset: Breast cancer,
    Wine or Diabetes. The samples need no account or download.
-2. Under **Prediction**, choose the **Column to predict** and where the model will be used.
+2. Under **Target**, choose the **Column to predict** and where the model will be used.
    **On new rows like these** shuffles rows at random. **On new groups** keeps all rows of
    one customer, for example, together. **On future data** trains on earlier rows and tests
    on the most recent ones. **Rows for final check** is the share held out until the end,
@@ -201,7 +218,7 @@ the command palette with **Cmd/Ctrl+K** and choose **Take the tour**.
    one you want to find, such as `fraud`. It starts on the second in sort order, which is
    `legit` for `fraud` and `legit`. Decide on each suspected leak, then set the metric, planner,
    time limit and experiment limit under **Search settings**. The defaults are the offline
-   sequence, 300 seconds and 14 experiments.
+   sequence, 300 seconds and 14 experiments. Change them in **Settings** → **New runs**.
 4. Select **Start run**. The page follows the search and opens on the winner when it ends.
 
 These planners choose what to try next:
@@ -209,7 +226,7 @@ These planners choose what to try next:
 - **Offline sequence** tries a fixed list of models. It needs no account and is the default.
 - **Optuna** runs an offline Bayesian search. It needs no account either.
 - **Claude Code**, **Codex** and **OpenCode** use the login of that command-line tool.
-- **OpenAI API** needs `OPENAI_API_KEY` in the environment.
+- **OpenAI API** needs a key. Save it under **Settings** → **API keys**, or set `OPENAI_API_KEY` in the environment.
 
 ### Ask about the app
 
@@ -220,10 +237,13 @@ says that one was not found, install that tool or choose another at the top of t
 
 ## Projects, tabs and threads
 
-The left rail holds the tools in the order of the work: **Data Studio** and
-**Features**, then **New run**, **Agent Lab** and **Code**, then **Reproduce** and
-**Production**. The project's runs are listed below them, grouped by data and target,
-with the model that won, the date and the score. The open run is outlined and kept in view.
+The left rail is a tree. Under the project's name is what belongs to the whole project:
+**Overview**, **Data Studio**, **Agent Lab**, **Code** and **Production**. Under **Runs** are
+the project's runs, grouped by data and target, with the model that won, the date and the
+score. The open run is outlined and kept in view. **+ New**, beside **Runs**, opens
+**New run**, whose steps are **Data**, **Target**, **Features** (optional) and **Start**. A
+finished run's page has the same name as its row in the list, and holds what you do with that
+run: the tabs **Results**, **Diagnose**, **Try it**, **Experiments** and **Reproduce**.
 
 Open **Overview** to see recent results, saved datasets and the project brief. At the
 top it lists what needs a decision: shifted data or failed scheduled scoring, a plan
@@ -283,7 +303,7 @@ tabs on this device. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through them. Clo
 continues. A sidebar notice links to the result when a background run finishes.
 If MLAgent is not the active app, a desktop notification says that the run finished.
 Returning to an open run during the session restores your work in its **Diagnose**,
-**Try it** and **Experiments** tabs, including inputs and predictions.
+**Try it**, **Experiments** and **Reproduce** tabs, including inputs and predictions.
 
 ### Threads
 
@@ -297,7 +317,7 @@ Saved datasets, feature sets, code files, runs, project memory and the single pe
 Agent Lab proposal are shared within the project.
 **Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
 the Trash and drops its open Agent Lab proposal. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
-be deleted. Empty it with **Clear conversation** in the assistant settings.
+be deleted. Empty it with **Clear conversation** in **Assistant options**.
 Unsent messages and attachments survive tab switches during the session.
 After **Reset setup** or a dataset replacement, **Restore setup** brings back
 the previous draft until you dismiss it, replace it again, start training or
@@ -343,7 +363,7 @@ out of project notes and scripts. Projects and threads share filesystem access.
   folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
   the agent wants beyond that appears as a card to allow or deny. OpenCode instead follows your own OpenCode
   permission settings, and *Ask first* switches it to its Plan agent, which cannot edit files but can still run commands.
-- **Model and effort** are chosen per agent in **Assistant settings** beside the permissions selector. Codex lists its own models.
+- **Model and effort** are chosen per agent in **Assistant options** beside the permissions selector, or in **Settings** → **Assistant**. Codex lists its own models.
   **Assistant mode** and **Clear conversation** are there too.
 - **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
   its diff. This needs the checkout to be a git repository; your staging area is not touched.
@@ -376,7 +396,7 @@ server themselves, next to any servers you configured.
 ### Assistant connections
 
 The assistant can also use services outside your computer. They are off until you switch them on
-under **Connections** in **Assistant settings**:
+in **Settings** → **Connections**:
 
 - **Kaggle** searches datasets, notebooks, competitions and forums. To train on a dataset it
   finds, search for its name under **Search Kaggle** in **New run**.
@@ -423,7 +443,7 @@ downloaded copy in **Privacy & Security**.
 The app keeps itself current. When it opens, and once a day after that, it asks GitHub for
 the latest release. It downloads a newer one in the background, checks it against the
 checksum GitHub publishes and installs it when you quit. **Restart now** in the sidebar
-installs it right away. An update waits while a run is training. If the app cannot replace
+installs it right away, and **Check for updates** in **Settings** → **General** asks at once. An update waits while a run is training. If the app cannot replace
 itself, the sidebar links to the download. This happens when it runs from a source checkout,
 or sits in a folder your account cannot change. The check sends nothing about your projects.
 
@@ -488,7 +508,7 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
 ## Feature Engineering Studio
 
 1. In **New run**, choose your data and target, set the split and check the
-   data. Open **Features**. The target, split keys and excluded inputs cannot
+   data. Open the **Features** step. The target, split keys and excluded inputs cannot
    be used as ordinary feature sources. Review flagged inputs in setup first.
 2. Name your set and add up to 32 transformations. Choose numeric interactions,
    quantile bins, value frequency, missing indicators, dates, text counts,
@@ -502,7 +522,8 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
    and edit it to branch. Run details show the fitted selection and let you
    compare raw input permutation importance between winners on matching
    validation partitions. Correlated inputs can mask each other's importance.
-5. **×** beside a saved set deletes it for good. Runs and setups that use it keep their own copy.
+5. To see the project's saved sets without a setup, choose **Feature Engineering Studio** in
+   the command palette. **×** beside a saved set deletes it for good. Runs and setups that use it keep their own copy.
 
 Python expressions accept `x`, numeric constants, arithmetic (+, -, *, /),
 `abs`, `sqrt` and `log1p`. For example, use `sqrt(x * x + 1)`. The interpreter
@@ -828,13 +849,13 @@ Studio** saves a DataFrame as a dataset version. The session answers between cel
 
 ## Reproduce a model
 
-The project overview follows the latest completed run. Select a different run
-to keep it in view as other experiments finish. The workflow links the input
+The project overview shows the run you opened last, or the latest completed one. Select a
+different run to keep it in view as other experiments finish. The workflow links the input
 version, winning pipeline, **Diagnose** tab, replay checks and registry entry.
 Use the links below it to plan another experiment, edit the queue or open the
 winner in Python.
 
-1. Select **More actions** → **Reproduce** on a completed run. Check the input, saved files and
+1. Open a completed run and select its **Reproduce** tab. Check the input, saved files and
    environment. If the source moved, choose the exact original table. Row order,
    types and index matter. For Kaggle inputs, supply the table locally.
 2. Choose **Rebuild winner**. MLAgent creates a separate run with its own
@@ -849,7 +870,7 @@ winner in Python.
    training plan, column names, fingerprints, scores and dependency versions.
    It omits predictors, credentials, local paths, agent notes and data rows.
    Including data adds **every row and label, including the holdout**. Treat
-   these archives as private. Import with **Open replay ZIP** in any project.
+   these archives as private. Import with **Open replay ZIP** on **Overview** in any project.
 
 The same workflow is available from the CLI. Use a fresh output directory
 for each rebuild.

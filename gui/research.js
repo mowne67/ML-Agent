@@ -104,7 +104,7 @@ function changeThread(id, branch = false) {
   const library = studioState().library;
   const stash = d.threadDrafts ??= new Map();
   rememberView();
-  stash.set(researchId(), {active:currentTab(), form:state.form, previousSetup:d.previousSetup, studio:d.studio, lab:labState().draft, views:d.views, tabs:d.tabs});
+  stash.set(researchId(), {active:d.active, form:state.form, previousSetup:d.previousSetup, studio:d.studio, lab:labState().draft, views:d.views, tabs:d.tabs});
   const saved = stash.get(id);
   const form = saved?.form || (branch ? structuredClone(state.form) : newForm());
   d.threadId = id;
@@ -199,7 +199,7 @@ function bindResearch() {
   };
   async function deleteThread() {
     const owner = project, d = desk(), thread = currentResearch();
-    if (thread.id === 'main') return alert('The main thread belongs to the project. Use Clear conversation in the assistant settings instead.');
+    if (thread.id === 'main') return alert('The main thread belongs to the project. Use Clear conversation in the assistant options instead.');
     if (threadBusy()) return alert('Finish the current action before deleting a thread.');
     if (!confirm(`Delete the thread “${thread.name}”? Its conversation moves to the Trash. Saved runs, datasets, feature sets and code stay in the project. This cannot be undone in the app.`)) return;
     $('thread-picker').hidePopover();
@@ -231,12 +231,6 @@ function bindResearch() {
       const data = referenceRun()?.data;
       if (data && !versionGone(data)) { openTab('studio'); return importStudio(data); }
       return openTab('studio');
-    },
-    'thread-features':async()=>{
-      const r=referenceRun();
-      if (state.form.data || !r?.data || !r.hasRecipe) return openTab('features');
-      await openTab(runKey(r.dir));
-      if (state.run?.dir===r.dir) return actions.fork({ dataset: { action: 'thread-features' } });
     },
     async 'chat-goal'() {
       const d = labState(), objective = chatInput.value.trim();
