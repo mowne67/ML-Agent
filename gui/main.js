@@ -101,6 +101,7 @@ ipcMain.handle('workspace', () => {
   return { projects: list, root: RUNS, datasets, agents };
 });
 ipcMain.handle('save-features', (_e, id, recipe, parent) => projects.saveFeatures(id, recipe, parent));
+ipcMain.handle('delete-features', (_e, id, set) => projects.removeFeatures(id, set));
 ipcMain.handle('save-project', (_e, fields) => projects.save(fields));
 ipcMain.handle('move-run', (_e, dir, id) => {
   savedRun(dir);
@@ -119,14 +120,66 @@ ipcMain.handle('trash-run', async (_e, dir) => {
   const folder = savedRun(dir);
   if (dir === activeDir) throw new Error('Stop this run before moving it to the Trash.');
   if (waiting.some((w) => w.dir === dir)) throw new Error('Remove this run from the queue before moving it to the Trash.');
-  if (JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed') {
-    // A schedule or a terminal can still be training into it. Python holds this lock while it does.
-    await new Promise((resolve, reject) => execFile(PYTHON, ['-c',
-      'import sys, pathlib; from mlagent.persistence import run_lease\nwith run_lease(pathlib.Path(sys.argv[1])): pass', folder],
-    { cwd: ROOT }, (error, _out, err) => (error ? reject(new Error(lastLine(err))) : resolve())));
-  }
+  await idle([folder]);
   await shell.trashItem(folder);   // its name and project stay in the index, so putting it back restores them
   threads.delete(dir);
+});
+const python = (args) => new Promise((resolve, reject) => execFile(PYTHON, args, { cwd: ROOT },
+  (error, _out, err) => (error ? reject(new Error(lastLine(err))) : resolve())));
+// A schedule or a terminal can still be training into an unfinished run. Python holds this lock while it does.
+async function idle(folders) {
+  const open = folders.filter((folder) => {
+    try { return JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed'; } catch { return true; }
+  });
+  if (open.length) await python(['-c', 'import sys, pathlib; from mlagent.persistence import run_lease\nfor p in sys.argv[1:]:\n  with run_lease(pathlib.Path(p)): pass', ...open]);
+}
+// Schedules that need something about to be deleted would fail, or train for a project that is gone.
+async function unschedule(needs) {
+  const folder = path.join(RUNS, '.schedules');
+  if (!fs.existsSync(folder)) return;
+  const found = fs.readdirSync(folder).filter((name) => name.endsWith('.json'))
+    .map((name) => JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8'))).filter(needs);
+  if (found.some((s) => s.last?.running)) throw new Error('A scheduled job is using this now. Try again when it finishes.');
+  if (found.length) await python(['-m', 'mlagent.cli', 'schedule', 'cancel', `--root=${RUNS}`, '--keys', ...found.map((s) => s.key)]);
+}
+ipcMain.handle('trash-datasets', async (_e, id, versions) => {
+  const root = studioFolder(projects.project(id).id);
+  if (!versions.every((v) => /^[0-9a-f]{32}$/.test(v))) throw new Error('Choose a saved dataset version.');
+  const folders = versions.map((v) => path.join(root, v));
+  await unschedule((s) => folders.includes(path.dirname(String(s.data))));
+  studio.close(root);   // the worker keeps the open version in memory
+  for (const folder of folders) if (fs.existsSync(folder)) await shell.trashItem(folder);
+});
+ipcMain.handle('trash-thread', async (_e, id, thread) => {
+  const key = `research:${id}:${thread}`, file = projects.chatFile(key);
+  if (turn?.thread === key) throw new Error('Stop the agent conversation before deleting this thread.');
+  if (fs.existsSync(file)) await shell.trashItem(file);
+  threads.delete(key);
+  return projects.removeThread(id, thread);
+});
+ipcMain.handle('trash-project', async (_e, id) => {
+  projects.project(id);
+  if (id === 'local') throw new Error('Local workspace cannot be deleted.');
+  listRuns();   // gives every run its owner
+  const { assignments } = projects.read();
+  if (activeDir && assignments[activeDir] === id || waiting.some((w) => (w.project || assignments[w.dir]) === id)) {
+    throw new Error('Stop this project’s run and empty its queue before deleting it.');
+  }
+  if (turn && deskOf(turn.thread).project === id) throw new Error('Stop the agent conversation before deleting this project.');
+  const dirs = Object.keys(assignments).filter((dir) => assignments[dir] === id
+    && path.basename(dir) === dir && !dir.startsWith('.') && fs.existsSync(path.join(RUNS, dir)));
+  const folders = dirs.map((dir) => path.join(RUNS, dir));
+  await idle(folders);
+  await unschedule((s) => s.project === id || assignments[s.source_run] === id
+    || String(s.data).startsWith(studioFolder(id) + path.sep));
+  developer.close(id);
+  production.close(id);
+  studio.close(studioFolder(id));
+  replays.request(id, { action: 'cancel' });
+  // The project leaves the index last, so a failure on the way can be tried again.
+  for (const item of [...folders, ...projects.files(id)]) await shell.trashItem(item);
+  projects.removeProject(id);
+  for (const key of threads.keys()) if (key.includes(id) || dirs.includes(key)) threads.delete(key);
 });
 const isCheckout = (dir) => !!dir && fs.existsSync(path.join(dir, 'mlagent', 'cli.py'));
 
@@ -382,7 +435,8 @@ const shapeOf = (r) => ({
   rows: (r.profile?.n_rows ?? 0) + (r.validation_protocol?.holdout_rows ?? 0), features: r.profile?.n_features ?? 0,
 });
 
-ipcMain.handle('list-runs', () => {
+ipcMain.handle('list-runs', listRuns);
+function listRuns() {
   if (!fs.existsSync(RUNS)) return [];
   return require('./replay.cjs').attachVersions(RUNS,projects.group(fs.readdirSync(RUNS, { withFileTypes: true })
     .filter((d) => d.isDirectory() && fs.existsSync(path.join(RUNS, d.name, 'run.json')))
@@ -403,7 +457,7 @@ ipcMain.handle('list-runs', () => {
     })
     .filter(Boolean)
     .sort((a, b) => b.mtime - a.mtime)));
-});
+}
 
 ipcMain.handle('read-run', (_e, dir) => {
   const r = JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'run.json'), 'utf8'));
@@ -953,6 +1007,7 @@ ipcMain.handle('chat-send', (_e, o) => {
 
   const opts = { message, files, access: o.access === 'ask' ? 'ask' : 'auto', model: o.model || null, effort: o.effort || null };
   const run = { claude: claudeTurn, codex: codexTurn, opencode: opencodeTurn }[o.agent](opts, t, context, out);
+  run.thread = t.dir;
   turn = run;
   run.proc.stdin.on('error', () => { /* the process failed to start; 'error' below reports it */ });
   run.proc.stderr.on('data', (d) => { err = (err + d).slice(-8000); });

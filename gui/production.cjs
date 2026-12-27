@@ -52,6 +52,6 @@ function production({root, runs, python, projects, dialog, collectJson, startSch
     if(params.output) data.saved=path.basename(params.output);
     return data;
   }
-  return {request,close(){for(const worker of workers.values()) worker.close();workers.clear();}};
+  return {request,close(id){for(const [key,worker] of workers) if(!id || key===id) {worker.close();workers.delete(key);}}};
 }
 module.exports={production};

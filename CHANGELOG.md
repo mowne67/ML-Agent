@@ -21,6 +21,10 @@
   or `--positive`. Average precision, the cut-off in Diagnose, the chance in Try it and a
   registered threshold follow it. It was always the second class in sort order, such as
   `legit` of `fraud` and `legit`, and still is when nothing is chosen.
+- Delete dataset versions, feature sets, threads and whole projects. Dataset versions,
+  conversations and a project's runs and files move to the system Trash. MLAgent first says
+  which runs trained on the data, and stops the schedules that need it.
+- Refresh a dataset from its file after its first version was deleted.
 
 ## 0.25.0
 

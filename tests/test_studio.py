@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import duckdb
 import numpy as np
@@ -97,6 +98,19 @@ def test_refresh_local_source_preserves_old_rows(tmp_path):
     assert fresh["meta"]["version"] == 2
     assert fresh["stats"]["rows"] == 2
     assert studio.load(first["id"])[2]["rows"] == 1
+    # Deleting the first version leaves the refresh to the next one read from that file.
+    shutil.rmtree(tmp_path / "library" / first["id"])
+    studio = Studio(tmp_path / "library")
+    third = studio.request(dict(action="refresh", id=fresh["meta"]["id"]))["meta"]
+    assert third["version"] == 3 and third["parent"] == fresh["meta"]["id"]
+    token = studio.request(dict(action="preview", id=third["id"], recipe={"op": "sql", "sql": "select x from data"}))["token"]
+    derived = studio.request(dict(action="save", id=third["id"], token=token))["meta"]
+    for meta in (fresh["meta"], third):
+        shutil.rmtree(tmp_path / "library" / meta["id"])
+    with pytest.raises(ValueError, match="Import the file again"):
+        studio.request(dict(action="refresh", id=derived["id"]))
+    with pytest.raises(ValueError, match="was deleted"):
+        studio.load(third["id"])
 
 
 def test_version_diff_and_database_import(tmp_path, sample):
