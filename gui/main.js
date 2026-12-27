@@ -1163,6 +1163,11 @@ function training() {
   try { return !!execFileSync('pgrep', ['-f', `^${python}[^ ]* -m mlagent\\.cli (run|resume) `]).length; } catch (error) { return error.status !== 1; }
 }
 ipcMain.handle('update-state', () => updates?.state());
+ipcMain.handle('version', () => ({ version: app.getVersion(), updates: !!updates }));
+ipcMain.handle('update-check', async () => ({ problem: await updates?.check(), state: updates?.state() }));
+const keys = require('./keys.cjs');
+ipcMain.handle('keys', () => keys.status(ROOT));
+ipcMain.handle('save-key', (_e, name, value) => keys.save(ROOT, name, value));
 ipcMain.handle('update', () => {
   if (!updates?.state()?.ready) return shell.openExternal('https://github.com/mowne67/ML-Agent/releases/latest');
   if (training()) {

@@ -54,10 +54,17 @@ const STOPS = {
 // Ordinary endings. Any other reason is worth reading before the score is trusted.
 const ROUTINE_STOPS = new Set([undefined, null, 'goal_reached', 'queue_complete', 'max_experiments', 'budget', 'token_budget', 'no_improvement', 'planner_exhausted']);
 
+const remembered = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a convenience only */ } };
+
+// What a new setup starts with. Settings changes these; a setup in progress keeps its own.
+const RUN_DEFAULTS = { planner: 'fake', holdout: 20, budget: 300, maxExperiments: 14, ensemble: true, reuse: true };
+const runDefaults = () => ({ ...RUN_DEFAULTS, ...remembered('mlagent.runs', {}) });
+
 function newForm() {
   return {
     step: 0, task: 'supervised', data: null, columns: [], nRows: 0, target: '', targetTask: '', positive: '', use: 'rows', groupCol: '', timeCol: '',
-    holdout: 20, planner: 'fake', model: '', budget: 300, maxExperiments: 14, ensemble: true, reuse: true,
+    model: '', ...runDefaults(),
     review: null, allow: new Set(), busy: false, error: null,
     kaggle: { query: '', results: null, ref: null, tables: null },   // ref: the dataset being opened
   };
@@ -1045,7 +1052,12 @@ function render() {
   main.classList.toggle('studio-main', state.view === 'studio');
   $('lab-badge').textContent = labPending() ? 'Review' : labState().busy ? '…' : '';
   $('prod-badge').textContent = desk().production?.data?.live ? 'Live' : '';
-  if (state.view === 'features') main.innerHTML=renderFeatures();
+  const settings = state.view === 'settings';
+  document.body.classList.toggle('in-settings', settings);
+  main.hidden = settings;
+  $('settings').hidden = !settings;
+  if (settings) { main.replaceChildren(); renderSettings(); }
+  else if (state.view === 'features') main.innerHTML=renderFeatures();
   else if (state.view === 'replay') main.innerHTML=renderReplay();
   else if (state.view === 'production') mountProduction();
   else if (state.view === 'code') codeTools.mount();
@@ -1540,8 +1552,6 @@ const SERIES = ['#5975db', '#d76a32', '#149b80', '#b58a28', '#d35b91', '#549a37'
 // working: the thread the agent is busy in, null while it is idle.
 // queue: messages waiting for the agent, oldest first, each with its thread and settings.
 const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null, opencode: null } };
-const remembered = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
-const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a convenience only */ } };
 const prefs = remembered('mlagent.chat', { access: 'auto', claude: { model: '', effort: '' }, codex: { model: '', effort: '' } });
 prefs.opencode ??= { model: '', effort: '' };   // saved before OpenCode joined
 prefs.connections ??= { custom: [] };   // outside MCP servers, all off at first; connections.cjs checks them
@@ -1649,7 +1659,7 @@ function renderItem(m) {
 }
 
 function chatScope() {
-  const scope = ['project', 'projects'].includes(state.view) ? 'Project brief and recent runs'
+  const scope = ['project', 'projects', 'settings'].includes(state.view) ? 'Project brief and recent runs'
     : state.view === 'run' ? tableName(state.run)
     : state.view === 'new' ? runTasks[state.form.task].title : projectTools[state.view].name;
   return scope;
@@ -1668,7 +1678,7 @@ function renderChat() {
         <button class="link" data-action="chat-unqueue" data-i="${i}">Remove</button></li>`);
     }
   });
-  const inProject = ['project', 'projects', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
+  const inProject = ['project', 'projects', 'settings', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
   $('assistant-title').textContent = currentResearch().name;
   const prompts = {
     studio: ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'],
@@ -1717,11 +1727,29 @@ function renderPickers() {
     + models.map((m) => opt(m.id, m.name, p.model)).join('');
   $('chat-effort').innerHTML = opt('', 'Default effort', p.effort) + efforts.map((e) => opt(e, `${e[0].toUpperCase()}${e.slice(1)} effort`, p.effort)).join('');
   $('chat-access').value = prefs.access;
+  syncPickers();
 }
+
+// Settings shows the panel's own pickers a second time. A choice in either place goes through the panel's.
+function syncPickers() {
+  for (const copy of $('settings').querySelectorAll('[data-for]')) {
+    const own = $(copy.dataset.for);
+    copy.innerHTML = own.innerHTML;
+    copy.value = own.value;
+  }
+  $('access-note').textContent = AGENT_NOTES[`${chat.agent} ${prefs.access}`];
+}
+document.addEventListener('change', (e) => {
+  const own = $(e.target.dataset.for);
+  if (own) {
+    own.value = e.target.value;
+    own.dispatchEvent(new Event('change', { bubbles: true }));
+  } else if (e.target.closest('.chat')) syncPickers();
+});
 
 function renderConnections() {
   for (const box of $('chat-links').querySelectorAll('[type=checkbox]')) box.checked = !!prefs.connections[box.name];
-  $('chat-custom').innerHTML = prefs.connections.custom.map((c) => `<li><span title="${esc(c.url)}">${esc(c.name)}</span>
+  $('chat-custom').innerHTML = prefs.connections.custom.map((c) => `<li class="setting"><span>${esc(c.name)}<small>${esc(c.url)}</small></span>
     <button class="link" type="button" data-remove="${esc(c.name)}" aria-label="Remove ${esc(c.name)}">Remove</button></li>`).join('');
 }
 // A queued message keeps the connections it was sent with, so the choice is replaced, never changed in place.
@@ -1763,7 +1791,7 @@ function threadContext() {
   if (state.view === 'code') return projectBrief() + '\nCode workspace. Only discuss code explicitly shared by the user.';
   if (state.view === 'lab') return projectBrief() + '\n' + labContext();
   if (state.view === 'studio') return projectBrief() + '\n' + studioContext();
-  return projectBrief() + '\n\n' + (['project', 'projects'].includes(state.view) ? 'Project overview' : runContext());
+  return projectBrief() + '\n\n' + (['project', 'projects', 'settings'].includes(state.view) ? 'Project overview' : runContext());
 }
 
 function runContext() {
@@ -2041,6 +2069,8 @@ async function setSchedule(every) {
   } catch (error) { fail(error); }
 }
 
+const notify = (title, body) => { if (remembered('mlagent.notify', true)) new Notification(title, { body }); };
+
 async function refreshSchedules() {
   try {
     const saved = await api.schedules();
@@ -2052,7 +2082,7 @@ async function refreshSchedules() {
     for (const s of scoring) {
       // A daily success is not news. A shift in the data or a failure is.
       if (schedulesLoaded && (s.last?.alert || s.last?.failed) && !s.last.running && s.last.at !== before.get(s.key)) {
-        new Notification(`MLAgent · ${s.model}`, { body: s.last.text });
+        notify(`MLAgent · ${s.model}`, s.last.text);
       }
       if (schedulesLoaded && s.project === project.id && s.last && !s.last.running && s.last.at !== before.get(s.key)) checked = true;
     }
@@ -2060,7 +2090,7 @@ async function refreshSchedules() {
       const key = projectKey(s);
       schedules[key] = { ...s, next: s.next * 1000 };
       if (schedulesLoaded && s.last && !s.last.running && s.last.at !== previous[key]?.last?.at) {
-        new Notification('MLAgent scheduled run', { body: s.last.text });
+        notify('MLAgent scheduled run', s.last.text);
       }
     }
     if (!schedulesLoaded) {

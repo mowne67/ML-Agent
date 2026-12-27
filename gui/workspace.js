@@ -115,8 +115,10 @@ async function openTab(key, capture = true, target = project, resume = false) {
     $('project-picker').value = project.id;
   }
   if (d.views.get(key)?.run && d.views.get(key).run !== run) d.views.delete(key);
-  if (!d.tabs.includes(key)) d.tabs.push(key);
-  d.active = key;
+  if (key !== 'settings') {   // Settings belongs to no project, and Back returns to what was active
+    if (!d.tabs.includes(key)) d.tabs.push(key);
+    d.active = key;
+  }
   state.run = run;
   if (run && !run.running && !run.waiting) selectReference(projectRuns().find(r=>r.dir===run.dir));
   state.view = run ? 'run' : key;
@@ -658,6 +660,7 @@ function bindWorkspace() {
     else sorting.shut.add(id);
   }, true);
   bindPalette();
+  bindSettings();
   bindStudio();
   bindAnalysis();
   bindFeatures();
@@ -740,7 +743,7 @@ function searchCommands() {
   add('All projects · Open, archive and sort runs', actions.projects);
   add('Toggle assistant', actions['chat-toggle']);
   add('Switch between dark and light', () => $('theme-toggle').click());
-  add('Themes · Use any VS Code theme', actions.themes);
+  for (const [section, about] of Object.entries(settingsSections)) add('Settings · ' + about, () => openSettings(section));
   add('Take the tour', startTour, 'Help');
   if (openWork().includes(currentTab())) add('Close current tab', () => closeTab(currentTab()));
   if (state.live?.running) add('Go to active run', () => switchProject(projects.find(p => p.id === state.live.project), runKey(state.live.dir)));
@@ -789,7 +792,7 @@ function bindPalette() {
     $('palette').close();
     matches[i].action();
   };
-  $('shortcut').textContent = navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K';
+  for (const el of document.querySelectorAll('kbd[data-key]')) el.textContent = `${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ${el.dataset.key}`;
   $('command').oninput = searchCommands;
   $('results').onclick = e => run(e.target.closest('[data-index]')?.dataset.index);
   $('palette').onkeydown = e => {
@@ -803,6 +806,7 @@ function bindPalette() {
   document.addEventListener('keydown', e => {
     if (e.target.closest?.('.xterm') || document.querySelector('dialog[open]') || !(e.metaKey || e.ctrlKey)) return;
     if (e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+    if (e.key === ',') { e.preventDefault(); openSettings(); }
     if (e.ctrlKey && e.key === 'Tab') {
       e.preventDefault();
       const tabs = ['project', ...openWork()];

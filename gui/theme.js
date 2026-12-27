@@ -35,7 +35,7 @@
   }
   apply();
 
-  // ---------------------------------------------------------------- the Themes window
+  // ---------------------------------------------------------------- Appearance, in Settings
   let results = [], busy = '';
   const swatch = (vars) => `<span class="theme-swatch" aria-hidden="true">${['--paper', '--ink', '--signal', '--success', '--amber']
     .map((name) => `<i style="background:${esc(vars[name])}"></i>`).join('')}</span>`;
@@ -88,7 +88,8 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     apply();
-    el('theme-toggle').addEventListener('click', () => choose(mode === 'dark' ? 'light' : 'dark'));
+    drawList();
+    el('theme-toggle').addEventListener('click', () => { choose(mode === 'dark' ? 'light' : 'dark'); drawList(); });
     el('theme-list').addEventListener('change', (e) => choose(e.target.dataset.mode, e.target.value || null));
     el('theme-search').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -101,7 +102,6 @@
       });
     });
     Object.assign(actions, {
-      themes() { drawList(); drawResults(); el('themes').showModal(); },
       'theme-add': (button) => during(button.dataset.id, 'Downloading…', async () => add(await window.mlagent.themeInstall(button.dataset.id))),
       'theme-file': () => during('file', '', async () => add(await window.mlagent.themeOpen())),
       'theme-remove'(button) {
