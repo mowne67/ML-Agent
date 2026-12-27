@@ -412,7 +412,8 @@ download and 1.5 GB on disk in `~/.config/MLAgent/engine`. Removing the package 
 because your runs are in it.
 
 The app checks for new releases too, but only links to the download, since the package manager owns
-the installed files. The menu bar is hidden until you press Alt.
+the installed files. The menu bar is hidden until you press Alt. In a narrow window, such as one tiled
+beside another, the sidebar folds behind the menu button at the top left.
 
 ## Data Studio
 
@@ -743,7 +744,8 @@ file again if you have edited it elsewhere.
   command and Shift+Enter adds a line. Reset clears variables. Interrupting a
   busy session terminates its process.
 - **Environment** lists installed packages. Create an isolated project
-  environment with uv from the locked runtime dependencies. Install a trusted
+  environment with uv from the locked runtime dependencies. The packaged app carries uv;
+  from a checkout, it uses the one you installed. Install a trusted
   package by name or exact version, remove by name, or switch back to MLAgent.
   Stop active sessions before changing packages. The interpreter choice covers
   project scripts, notebooks, console, local experiments and the terminal PATH.
@@ -883,7 +885,8 @@ Checksums detect changes after registration. Treat exported files as private.
 requirements, sample request and instructions. Provide a new `MLAGENT_TOKEN`
 for the exported service. Exported services do not send telemetry to MLAgent.
 For compatible numeric models other than ensembles, **Export ONNX** checks sample predictions
-against the original pipeline. Supply a float32 matrix in the order specified
+against the original pipeline. MLAgent turns off the usage reports ONNX Runtime sends to
+Microsoft; set `ORT_DISABLE_TELEMETRY=0` to allow them. Supply a float32 matrix in the order specified
 in the ONNX model’s `feature_names` metadata.
 
 Monitoring uses aggregate distributions of the original inputs and the

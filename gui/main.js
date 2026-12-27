@@ -212,27 +212,28 @@ async function firstLaunch() {
   const saved = path.join(app.getPath('userData'), 'checkout.txt');
   const bundled = path.join(process.resourcesPath, 'engine'), home = path.join(app.getPath('userData'), 'engine');
   if (isCheckout(bundled)) {
-    const choice = isCheckout(home) ? 0 : dialog.showMessageBoxSync({
+    // Not the Sync dialogs: on Linux they keep a whole core busy until someone answers.
+    const choice = isCheckout(home) ? 0 : (await dialog.showMessageBox({
       type: 'question', buttons: ['Set up MLAgent', 'Use a source folder…', 'Quit'], defaultId: 0, cancelId: 2,
       message: 'Set up MLAgent on this computer?',
       detail: `MLAgent needs Python and its machine-learning libraries. It can fetch them into its own folder: about ${process.platform === 'darwin' ? '300 MB to download and 1 GB' : '600 MB to download and 1.5 GB'} on disk. Nothing else on this computer changes.`,
-    });
+    })).response;
     if (choice === 2) return {};
     if (choice === 0) return require('./setup.cjs').prepare({ BrowserWindow, dialog, bundled, home, version: app.getVersion() });
   }
   for (;;) {
-    const [dir] = dialog.showOpenDialogSync({
+    const { filePaths: [dir] } = await dialog.showOpenDialog({
       title: 'Choose your ML-Agent folder',
       message: 'MLAgent runs the mlagent package from a local checkout. Choose the folder that holds mlagent/ and .venv.',
       properties: ['openDirectory'],
-    }) || [];
+    });
     if (!dir) return {};
     if (isCheckout(dir)) {
       fs.mkdirSync(path.dirname(saved), { recursive: true });
       fs.writeFileSync(saved, dir);
       return { root: dir };
     }
-    dialog.showMessageBoxSync({ type: 'warning', message: `${dir} has no mlagent/cli.py. Choose the ML-Agent checkout.` });
+    await dialog.showMessageBox({ type: 'warning', message: `${dir} has no mlagent/cli.py. Choose the ML-Agent checkout.` });
   }
 }
 const PLANNERS = new Set(['optuna', 'fake', 'claude', 'codex', 'opencode', 'llm']);
@@ -1073,8 +1074,9 @@ function open(root) {
   win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1000,
-    minHeight: 560,
+    // A tiling window manager ignores these. Below them the page is cut off instead of adapting.
+    minWidth: 480,
+    minHeight: 360,
     title: 'MLAgent',
     autoHideMenuBar: true,   // Linux: Alt shows it
     backgroundColor: '#191c23',   // matches the default palette before the page paints
@@ -1085,7 +1087,8 @@ function open(root) {
       sandbox: true,
     },
   });
-  developer = require('./developer.cjs').developer({root:ROOT,projects,python:PYTHON,runs:RUNS,dialog,shell,
+  const uv = path.join(process.resourcesPath, 'engine', 'uv');   // the packaged app carries it; a checkout has its own
+  developer = require('./developer.cjs').developer({root:ROOT,projects,python:PYTHON,runs:RUNS,dialog,shell,uv:fs.existsSync(uv)?uv:'uv',
     send: event => { if (win && !win.isDestroyed()) win.webContents.send('developer-event',event); }});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',event=>event.preventDefault());
