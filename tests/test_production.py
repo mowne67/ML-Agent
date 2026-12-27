@@ -100,7 +100,33 @@ def test_batch_challenger_and_missing_source(registry, training, tmp_path):
     assert "challenger_prediction" in pd.read_csv(out)
     with pytest.raises(ValueError, match="Schema changed"):
         r.request({**opts, "input": str(out)})
-    assert r.request({"action": "list", "id": v["id"]})["batch"] == batch
+    shown = r.request({"action": "list", "id": v["id"]})
+    assert shown["batch"] == batch and len(shown["history"]) == 1
+
+
+def test_checks_are_kept_across_versions(registry, training, tmp_path):
+    r, table = registry, tmp_path / "new.csv"
+    frame = pd.read_parquet(training / "train.parquet")
+    shutil.copytree(training / "run", tmp_path / "second")
+    second = r.register(tmp_path / "second", "Example", "")
+    first = r.versions()[1]["id"]
+
+    def check(key, rows):
+        rows.to_csv(table, index=False)
+        return r.request(dict(action="batch", id=key, input=str(table)))["history"]
+
+    check(first, frame)
+    check(first, frame.assign(a=2.0))
+    with (r.root / first / "history.jsonl").open("a") as log:
+        log.write('{"at": "2026-\n')   # cut short by a crash
+    history = check(second, frame.drop(columns="target").head(20))
+    # The sort is by second and stable, so compare what each check recorded rather than the order.
+    good, moved, small = sorted(history, key=lambda c: (c["version"], c["shift"] or 0))
+    assert [good["version"], moved["version"], small["version"]] == [1, 1, 2]
+    assert good["score"]["value"] > moved["score"]["value"]
+    assert good["shift"] < .05 and good["moved"] == [] and not good["scheduled"]
+    assert moved["shift"] >= .2 and "a" in moved["moved"]
+    assert small["score"] is None and small["shift"] is None and small["moved"] == []
 
 
 def test_export_and_snapshot_integrity(registry, tmp_path):
@@ -232,6 +258,13 @@ def test_scheduled_scoring_follows_production_and_reports_drift(registry, traini
     assert scheduler.tick(root, now=scheduler.entries(root)[0]["next"])
     last = scheduler.entries(root)[0]["last"]
     assert last["alert"] and "shifted in a" in last["text"]
+    history = registry.request({"action": "list"})["history"]
+    assert len(history) == 2 and all(c["scheduled"] for c in history)
+    # The schedule keeps its outcomes, failures included, also when it is saved again.
+    cli.main([*args, f"--output={output}", "--every=weekly"])
+    kept = scheduler.entries(root)[0]
+    assert kept["last"] is None and kept["history"][-1] == last
+    assert [bool(h.get("failed")) for h in kept["history"]] == [True, False, False]
     with pytest.raises(ValueError, match="separate CSV"):
         cli.main([*args, f"--output={table}"])
     cli.main([*args, "--every=off"])

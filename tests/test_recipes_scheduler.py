@@ -36,6 +36,7 @@ def test_scheduler_catches_up_once_and_records_real_run(tmp_path):
     result = scheduler.entries(tmp_path)[0]
     assert result['next'] > now
     assert result['last']['running'] is False
+    assert result['history'] == [result['last']]
     run = json.loads((tmp_path / result['last']['dir'] / 'run.json').read_text())
     assert run['status'] == 'completed'
     assert run['config']['parent_run'] == 'original'

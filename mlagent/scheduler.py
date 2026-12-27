@@ -18,6 +18,16 @@ def schedule_key(data, target):
     return hashlib.sha256(f'{data}\n{target}'.encode()).hexdigest()
 
 
+def _outcomes(path: Path) -> list[dict]:
+    """What a schedule has done so far, kept when its settings change."""
+    return json.loads(path.read_text()).get('history', []) if path.exists() else []
+
+
+def _settled(entry: dict, last: dict) -> dict:
+    # ponytail: the latest 100 outcomes. The app reads every entry each 30 seconds. A model's checks are kept in full.
+    return {**entry, 'last': last, 'history': [*entry.get('history', []), last][-100:]}
+
+
 def update(root: Path, source: Path, every: str) -> dict:
     record = json.loads((source / 'run.json').read_text())
     key = schedule_key(record['config']['data'], record['config']['target'])
@@ -37,6 +47,7 @@ def update(root: Path, source: Path, every: str) -> dict:
                 'reasoning': settings[1] if len(settings) > 1 and settings[1] != 'default' else None}}
         entry = {'key': key, 'data': recipe['config']['data'], 'target': recipe['config']['target'],
                  'every': every, 'next': time.time() + PERIODS[every], 'recipe': recipe, 'last': None,
+                 'history': _outcomes(path),
                  'previous': {'metric': record['config']['metric'], 'score': record['winner']['score'],
                               'spread': record['winner']['score_std']} if record.get('winner') else None}
         if source.resolve().parent == root.resolve():
@@ -56,7 +67,8 @@ def update_scoring(root: Path, registry: Path, model: str, source: str, output: 
             path.unlink(missing_ok=True)
             return {}
         entry = {'key': key, 'kind': 'score', 'project': registry.name, 'registry': str(registry), 'model': model,
-                 'data': source, 'output': output, 'every': every, 'next': time.time(), 'last': None}
+                 'data': source, 'output': output, 'every': every, 'next': time.time(), 'last': None,
+                 'history': _outcomes(path)}
         write_json(path, entry)
         return entry
 
@@ -76,7 +88,7 @@ def _score(due: dict) -> dict:
     if batch.get('score'):
         text += f" {batch['score']['metric']} {batch['score']['value']:.4g}."
     if batch['alert']:
-        moved = [c['name'] or 'Predictions' for c in batch['changes'] if c['shift'] >= .2 or c['missing'] - c['prior'] >= .1]
+        moved = batch['moved']
         text += f" The data has shifted in {', '.join(moved[:3])}{' and more' if len(moved) > 3 else ''}."
     return {'text': text, 'alert': batch['alert'], 'rows': batch['rows']}
 
@@ -134,7 +146,7 @@ def _finish(folder: Path, key: str, name: str, last: dict, **changes) -> bool:
         if path.exists():
             latest = json.loads(path.read_text())
             if (latest.get('last') or {}).get('dir') == name:
-                write_json(path, {**latest, 'last': last, **changes})
+                write_json(path, {**_settled(latest, last), **changes})
     return True
 
 
@@ -145,10 +157,10 @@ def serve(root: Path):
         with run_lease(folder):
             for entry in entries(root):
                 if (entry.get('last') or {}).get('running'):
-                    entry['last'] = {**entry['last'], 'at': time.time() * 1000,
+                    last = {**entry['last'], 'at': time.time() * 1000,
                         'text': 'Scoring was interrupted. It runs again at the next time.' if entry.get('kind') == 'score'
                         else 'Worker interrupted. Resume the saved run from the sidebar.', 'running': False}
-                    write_json(folder / f"{entry['key']}.json", entry)
+                    write_json(folder / f"{entry['key']}.json", _settled(entry, last))
         while True:
             try:
                 if tick(root):

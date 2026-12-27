@@ -556,7 +556,7 @@ function renderRun(run) {
   return `<div class="page">${head}${won ? runTabs(run, page) : run.running ? renderLive(run) : renderProgress(run)}${error}
     ${schedule ? `<p class="note">Next scheduled run ${esc(when(schedule.next))}.
       ${esc(schedule.last?.text || '')}
-      ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>` : ''}
+      ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>${pastOutcomes(schedule)}` : ''}
     ${won ? renderVerdict(run) : ''}
     ${run.paused ? '<p class="note">Queue paused. Resume to continue from the last completed batch.</p>' : ''}
     ${run.queue ? experimentProgress(run) : ''}
@@ -1547,9 +1547,9 @@ function chartHtml(json) {
   const X = (j) => L + (c.x.length === 1 ? (W - L - R) / 2 : (j * (W - L - R)) / (c.x.length - 1));
   const Y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
   const every = Math.ceil(c.x.length / 6);   // at most six x labels
-  const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(c.title || 'Line chart')}">
+  const svg = `<svg class="${c.x.length > 24 ? 'dense' : ''}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(c.title || 'Line chart')}">
     ${ticks.values.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="ax" x="${L - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end">${v.toFixed(ticks.decimals)}</text>`).join('')}
-    ${c.x.map((x, j) => (j % every === 0 || j === c.x.length - 1 ? `<text class="ax" x="${X(j).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(String(x).slice(0, 12))}</text>` : '')).join('')}
+    ${c.x.map((x, j) => ((j % every === 0 && c.x.length - 1 - j >= every) || j === c.x.length - 1 ? `<text class="ax" x="${X(j).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(String(x).slice(0, 12))}</text>` : '')).join('')}
     ${c.series.map((s, k) => `<polyline fill="none" stroke="${SERIES[k]}" stroke-width="2" stroke-linejoin="round" points="${s.values.map((v, j) => `${X(j).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}"/>
       ${s.values.map((v, j) => `<circle cx="${X(j).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="4" fill="${SERIES[k]}"><title>${esc(`${c.x[j]}, ${s.name}: ${fmt(v)}`)}</title></circle>`).join('')}`).join('')}
   </svg>`;
@@ -1945,6 +1945,13 @@ const schedules = {};
 let scoring = [];   // the entries that score a table with a production model
 let schedulesLoaded = false;
 
+// Everything a schedule has done, newest first.
+function pastOutcomes(s) {
+  const past = [...(s.history || [])].reverse();
+  return past.length < 2 ? '' : `<details><summary>Past outcomes · ${past.length}</summary>${past.map((h) => `<div class="prod-event"><time>${esc(when(h.at))}</time>${esc(h.text)}
+    ${s.kind !== 'score' && state.runs.some((r) => r.dir === h.dir) ? `<button class="link" data-action="open-run" data-dir="${esc(h.dir)}">Open run</button>` : ''}</div>`).join('')}</details>`;
+}
+
 async function setSchedule(every) {
   try {
     await api.setSchedule(state.run.dir, every || 'off');
@@ -1958,13 +1965,15 @@ async function refreshSchedules() {
     const saved = await api.schedules();
     const previous = { ...schedules };
     for (const key of Object.keys(schedules)) delete schedules[key];
-    const before = new Map(scoring.map((s) => [s.key, s.last?.at]));
+    const before = new Map(scoring.map((s) => [s.key, s.last?.at])), drawn = JSON.stringify(scoring);
+    let checked = false;
     scoring = saved.filter((s) => s.kind === 'score');
     for (const s of scoring) {
       // A daily success is not news. A shift in the data or a failure is.
       if (schedulesLoaded && (s.last?.alert || s.last?.failed) && !s.last.running && s.last.at !== before.get(s.key)) {
         new Notification(`MLAgent · ${s.model}`, { body: s.last.text });
       }
+      if (schedulesLoaded && s.project === project.id && s.last && !s.last.running && s.last.at !== before.get(s.key)) checked = true;
     }
     for (const s of saved.filter((s) => s.kind !== 'score')) {
       const key = projectKey(s);
@@ -1984,7 +1993,8 @@ async function refreshSchedules() {
     }
     schedulesLoaded = true;
     const shown = main.querySelector('.scoring'), prod = prodState();
-    if (shown && !prod.busy) shown.outerHTML = prodSchedules(prodSelected(prod.data), prod.data.versions);
+    if (checked && prod.data) prodRequest('list');   // the check history has a new point
+    else if (shown && !prod.busy && JSON.stringify(scoring) !== drawn) shown.outerHTML = prodSchedules(prodSelected(prod.data), prod.data.versions);
     renderRuns();
     refreshNeeds();
   } catch (error) { console.error(error); }

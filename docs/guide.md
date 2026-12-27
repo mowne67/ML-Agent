@@ -278,7 +278,8 @@ out of project notes and scripts. Projects and threads share filesystem access.
 - **More actions** → **Schedule** on a completed run that recorded its data file repeats the run with the same settings on the data
   file as it is by then. A separate worker continues after the window closes. A
   re-run whose cross-validation score moves by more than the previous winner's fold deviation raises a notification
-  while the app is open and marks the project in the sidebar. The run page shows the latest scheduled result.
+  while the app is open and marks the project in the sidebar. The run page shows the latest scheduled result and
+  lists earlier ones under **Past outcomes**.
 
 ### Assistant tools (MCP)
 
@@ -763,7 +764,15 @@ and never installs dependencies from a replay.
 5. Under **Scheduled scoring** in **Monitor**, choose a table and a CSV to write, daily
    or weekly. Each time, the version in production scores the table, replaces that CSV
    and compares the rows with the training data. You are notified when the data has
-   shifted or scoring failed, and **Overview** keeps the reminder.
+   shifted or scoring failed, and **Overview** keeps the reminder. **Past outcomes**
+   lists what the schedule did before, failures included.
+6. To see whether a model is getting worse, read **Checks over time** in **Monitor**. Every
+   batch check and every scheduled scoring of the model is kept, across its versions.
+   From the second check on, one chart shows the score and another the largest shift
+   from the training data, and a sentence compares the latest score with the average of
+   the same version's earlier checks. The score needs tables that include the target. The shift needs
+   50 rows or more. Pick one table to leave the others out. **All checks** lists each
+   one with its version, score and shifted columns. The charts show the latest 60.
 
 Switching projects keeps local servers running. Each project can serve one
 version at a time. Stopping the server, replacing its production version,
@@ -784,7 +793,10 @@ in the ONNX model’s `feature_names` metadata.
 Monitoring uses aggregate distributions of the original inputs and the
 packaged model’s predictions on training data. It skips the baseline if the
 local source is missing, changed or remote. The registry retains aggregate
-traffic counts and the most recent batch summary, including its filename.
+traffic counts, the full summary of the most recent batch and one line per earlier
+check with its filename, row count, score, largest shift and shifted columns. That
+history is `history.jsonl` in the version's registry folder. Checks made before the
+app kept a history are not in it. Local traffic counts stay cumulative.
 Individual request rows are not persisted. Shift is total variation distance
 across numeric quantile bins or the 32 most common categories, with separate
 missing and overflow bins. At 50 or more rows, a shift of at least 20% or an
@@ -849,7 +861,8 @@ uv run mlagent schedule score --registry runs/.workspace/production/<project-id>
 ```
 
 `--every` takes `daily`, `weekly` or `off`. The CLI `set` command saves the schedule. Run `worker` to execute due jobs. Each schedule
-keeps its latest outcome and log. Model packaging remains automatic and deployment remains
+keeps its last 100 outcomes, which `schedule list` prints as `history`, and its latest log. Changing how
+often it runs keeps them and turning it off deletes them. The checks of a scored model stay in its registry. Model packaging remains automatic and deployment remains
 a human decision.
 
 ### Chat context across providers

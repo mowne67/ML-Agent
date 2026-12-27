@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Keep every batch check and scheduled scoring of a production model. **Monitor** charts
+  the score and the largest shift over time, across versions, and says how the latest
+  score compares with the same version's earlier checks.
+- Keep the last 100 outcomes of each schedule, failures included.
+- Fix smeared axis labels on charts, and labels that overlapped at the right edge.
+
 ## 0.25.0
 
 - Run the desktop app on Linux, x64 and arm64. A `.deb` for Debian and Ubuntu and a `.tar.gz`
