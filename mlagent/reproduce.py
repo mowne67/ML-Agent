@@ -72,9 +72,13 @@ class Replay(BaseModel):
             raise ValueError("Missing replay environment.")
         return self
 
+    def absent(self):
+        """Options nobody used. They stay out of the fingerprint, so earlier runs keep theirs,
+        and out of the ZIP, so versions that do not know them can still read it."""
+        return {k for k in ("features", "task", "positive", "component") if getattr(self, k) is None}
+
     def fingerprint(self):
-        # Absent options stay out, so earlier runs keep their fingerprint.
-        body = self.model_dump(exclude={k for k in ("features", "task", "positive", "component") if getattr(self, k) is None})
+        body = self.model_dump(exclude=self.absent())
         if self.plan.balance == "none":
             body["plan"].pop("balance")
         content = json.dumps(body, sort_keys=True, allow_nan=False)
@@ -175,7 +179,7 @@ def _export(dest, spec, frame):
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         tmp = Path(temp)
         with zipfile.ZipFile(tmp / "replay.zip", "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("replay.json", spec.model_dump_json(indent=2))
+            archive.writestr("replay.json", spec.model_dump_json(indent=2, exclude=spec.absent()))
             packages = ["mlagent", "numpy", "pandas", "scikit-learn", "scipy", "joblib", "pyarrow"]
             archive.writestr("requirements.txt", "".join(f"{k}=={spec.environment[k]}\n" for k in packages if k in spec.environment))
             command = "uv run mlagent reproduce replay.zip" + (" --data original.csv" if frame is None else "")
