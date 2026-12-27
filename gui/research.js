@@ -232,12 +232,6 @@ function bindResearch() {
       if (data && !versionGone(data)) { openTab('studio'); return importStudio(data); }
       return openTab('studio');
     },
-    'thread-features':async()=>{
-      const r=referenceRun();
-      if (state.form.data || !r?.data || !r.hasRecipe) return openTab('features');
-      await openTab(runKey(r.dir));
-      if (state.run?.dir===r.dir) return actions.fork({ dataset: { action: 'thread-features' } });
-    },
     async 'chat-goal'() {
       const d = labState(), objective = chatInput.value.trim();
       if (d.draft.objective && d.draft.objective !== objective && !confirm('Replace the current Agent Lab objective?')) return;
