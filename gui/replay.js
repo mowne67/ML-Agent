@@ -43,7 +43,7 @@ function workflowPanel() {
         </button>`).join('')}</div>
       <div class="wf-links"><time>${esc(when(row.mtime))}</time>
         ${(row.hasRecipe && row.data ? [
-          ['lab-run','lab','Plan with agent'], ['experiments','branch','Edit experiments'], ['code-run','code','Open in Python'],
+          ['experiments','lab','Experiments'], ['code-run','code','Open in Python'],
         ] : []).concat(version ? [['monitor','trend','Monitor']] : []).map(([step,glyph,label]) =>
           `<button data-action="workflow" data-step="${step}" data-dir="${esc(row.dir)}">${icon(glyph)}${label}</button>`).join('')}
       </div>
@@ -167,9 +167,10 @@ function bindReplay() {
         prodRequest('list',{id});
         return openTab('production');
       }
+      if(['experiments','design-network'].includes(step)) return actions[step](el);
       if(state.run?.dir!==dir) await openTab(runKey(dir));
       if(state.run?.dir!==dir || step==='run') return;
-      if(['register','lab-run','experiments','code-run','evaluation','reproduce'].includes(step)) return actions[step==='register'?'prod-run':step]?.();
+      if(['register','code-run','evaluation','reproduce'].includes(step)) return actions[step==='register'?'prod-run':step]?.();
     }
   });
   main.addEventListener('change',e=>{

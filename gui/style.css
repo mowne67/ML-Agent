@@ -402,6 +402,7 @@ button.row:focus-visible { outline-offset: -2px; }
 .verdict p { max-width: 72ch; }
 .verdict .dim, .verdict .note { font-size: 13px; }
 .verdict .note { margin: 6px 0 0; }
+.verdict .actions { margin-top: 12px; }
 .verdict summary { cursor: pointer; font-size: 13px; color: var(--dim); margin-top: 8px; width: fit-content; }
 .verdict summary:hover { color: var(--fg); }
 .verdict dl { display: grid; grid-template-columns: max-content minmax(0, 72ch); gap: 8px 18px; margin: 12px 0 0; font-size: 13px; }
@@ -905,11 +906,7 @@ label.setting:has([type=checkbox]) { cursor: pointer; }
 
 @media(max-height:860px) { :is(#project-nav, #settings-nav) button { padding-block:4px; } }
 .thread-proposal { padding:12px; border-radius:10px; border:1px solid var(--rule); background:var(--surface); }
-.thread-proposal summary { cursor:pointer; color:var(--signal); font-weight:600; }
 .thread-proposal h2 { margin-block:10px; font-size:15px; }
-.thread-proposal.lab article { padding:9px; }
-.thread-proposal.lab article label { font-size:13px; }
-.thread-proposal .lab-reference { padding:9px; }
 .thread-proposal .lab-actions { margin-bottom:0; }
 
 .workspace-bar { container-type: inline-size; gap: 10px; }

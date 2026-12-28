@@ -1,12 +1,16 @@
 """Additional estimators. Imported by exported predictors as well as training."""
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import (ExtraTreesClassifier, ExtraTreesRegressor, RandomForestClassifier,
                               RandomForestRegressor, StackingClassifier, StackingRegressor,
                               VotingClassifier, VotingRegressor)
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import train_test_split
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.neural_network import MLPClassifier, MLPRegressor
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.utils import check_array
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.utils.metaestimators import available_if
@@ -50,7 +54,9 @@ class ManagedClassifier(ClassifierMixin, BaseEstimator):
         self.estimator_ = clone(self.estimator)
         kwargs = {}
         if self.balance == "weighted":
-            kwargs["sample_weight"] = compute_sample_weight("balanced", codes)
+            # Inside a pipeline only the model takes weights, not the scaler before it.
+            key = "model__sample_weight" if isinstance(self.estimator, Pipeline) else "sample_weight"
+            kwargs[key] = compute_sample_weight("balanced", codes)
         elif self.balance in ("oversample", "undersample"):
             rng = np.random.default_rng(self.seed)
             n = counts.max() if self.balance == "oversample" else counts.min()
@@ -132,6 +138,18 @@ class BlendClassifier(ClassifierMixin, _Blend):
 
 class BlendRegressor(RegressorMixin, _Blend):
     pass
+
+
+def neural_network(network, hp, classify, seed):
+    """Dense layers that scale their own inputs, encoded categories included, and a numeric
+    target. Without that a target the size of a house price never converges."""
+    if "learning_rate" in hp:   # scikit-learn uses that name for the schedule
+        hp["learning_rate_init"] = hp.pop("learning_rate")
+    model = (MLPClassifier if classify else MLPRegressor)(
+        hidden_layer_sizes=tuple(layer.units for layer in network.layers), activation=network.activation,
+        early_stopping=network.early_stopping, random_state=seed, **hp)
+    pipe = Pipeline([("scale", StandardScaler()), ("model", model)])
+    return pipe if classify else TransformedTargetRegressor(pipe, transformer=StandardScaler())
 
 
 def extra_model(name, hp, classify, seed):

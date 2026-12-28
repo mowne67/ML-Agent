@@ -73,6 +73,10 @@ def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list
             reasons.append("This estimator does not support the selected class balancing method.")
     if plan.model in ("stacking", "blending") and prof.get("structured_split"):
         reasons.append("Stacking and blending require random row splits for their inner validation.")
+    if (plan.model == "mlp") != bool(plan.network):
+        reasons.append("a neural network needs its layers, and no other model takes them")
+    if plan.network and plan.network.early_stopping and prof.get("structured_split"):
+        reasons.append("Early stopping sets aside random rows, which a time or group split does not allow.")
     reasons += _check_hyperparams(plan)
 
     if plan.encode_categorical == "onehot":
@@ -99,7 +103,7 @@ def _check_ensemble(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...]) ->
         reasons.append("an ensemble needs at least two members")
     if abs(sum(m.weight for m in plan.members) - 1) > 1e-6:
         reasons.append("ensemble weights must sum to 1")
-    if plan.hyperparams or plan.features or plan.balance != "none":
+    if plan.hyperparams or plan.features or plan.network or plan.balance != "none":
         reasons.append("an ensemble takes its settings from its members")
     for i, member in enumerate(plan.members, 1):
         if member.plan.model == "ensemble":

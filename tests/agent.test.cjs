@@ -19,7 +19,7 @@ function fixture(t) {
   fs.writeFileSync(path.join(runs,'base','run.json'),JSON.stringify({dataset_id:'test',winner:{id:1},
     status:'completed',config:{data:'source',target:'y'}}));
   const plan={id:'review',dir:'base',dataset_id:'test',baseline_id:1,baseline:{model:'rf'},
-    plans:[{model:'ridge'},{model:'logreg'}],budget:60,score_target:.9};
+    plans:[{model:'ridge'},{model:'logreg'}],provider:'offline',budget:60,score_target:.9};
   fs.writeFileSync(path.join(runs,'.workspace',id+'.agent.json'),JSON.stringify({memory:{},history:[],pending:plan}));
   return {lab,launches,id,projects,runs};
 }
@@ -48,24 +48,30 @@ test('each thread holds its own proposal, and an assistant\'s arrive through the
   assert.deepEqual(lab.read(id).pending,{});
 });
 
-test('approval uses the stored proposal once, with the selected plans in order',async t=>{
-  const {lab,id,launches}=fixture(t);
-  const action={action:'approve',id:'review',selected:[1,1],budget:9999};
-  await assert.rejects(lab.request(id,{...action,selected:[2]}),/Select proposed/);
+test('approval trains the queue as edited, once, and records which suggestions were kept',async t=>{
+  const {lab,id,launches,runs}=fixture(t);
+  // Another queue gave the run a new winner meanwhile. The suggestions can still be approved.
+  const file=path.join(runs,'base','run.json');
+  fs.writeFileSync(file,JSON.stringify({...JSON.parse(fs.readFileSync(file)),winner:{id:2}}));
+  const kept={plan:{model:'logreg',hyperparams:{C:2}},source:'offline proposal review #2'}, own={plan:{model:'rf'},source:''};
+  const action={action:'approve',id:'review',queue:{candidates:[own,kept,kept],score_target:.8},budget:90};
+  for (const candidates of [[own],[{...kept,source:'offline proposal other #1'}],undefined])
+    await assert.rejects(lab.request(id,{...action,queue:{candidates}}),/Keep at least one/);
+  await assert.rejects(lab.request(id,{...action,queue:{candidates:[kept,{...own,component:{}}]}}),/Package local Python/);
   await assert.rejects(lab.request('local',action),/no longer pending/);
   assert.equal(launches.length,0);
   await lab.request(id,action);
   await assert.rejects(lab.request(id,action),/no longer pending/);
   assert.equal(launches.length,1);
-  assert.equal(launches[0][3],60);
-  assert.deepEqual(launches[0][2].candidates.map(c=>c.plan.model),['rf','logreg']);
-  assert.equal(lab.read(id).history[0].run,'child');
+  assert.deepEqual(launches[0],[id,'base',action.queue,90]);
+  const {run,selected,budget,score_target}=lab.read(id).history[0];
+  assert.deepEqual({run,selected,budget,score_target},{run:'child',selected:[1],budget:90,score_target:.8});
 });
 
 test('moved parents cannot launch and rejection preserves the decision in its own project',async t=>{
   const {lab,id,launches,projects}=fixture(t);
   projects.assign('base','local');
-  await assert.rejects(lab.request(id,{action:'approve',id:'review',selected:[0]}),/this project/);
+  await assert.rejects(lab.request(id,{action:'approve',id:'review'}),/this project/);
   await lab.request(id,{action:'reject',id:'review',reason:'Data changed'});
   assert.equal(lab.read(id).history[0].reason,'Data changed');
   assert.deepEqual(lab.read('local').history,[]);

@@ -207,6 +207,12 @@ function planDiff(lead, plan) {
       if (a !== b) out.push(`${k} ${b ?? 'default'}, leader has ${a ?? 'default'}`);
     }
   }
+  if (plan.network && lead.network && networkText(plan.network) !== networkText(lead.network)) {
+    out.push(`Layers ${networkText(plan.network)}, leader has ${networkText(lead.network)}`);
+  }
+  if (plan.network && lead.network && plan.network.early_stopping !== lead.network.early_stopping) {
+    out.push(plan.network.early_stopping ? 'Stops early; the leader trains to the end' : 'Trains to the end; the leader stops early');
+  }
   const words = {
     scale: { standard: 'scales numeric features', none: 'leaves numeric features unscaled' },
     encode_categorical: { onehot: 'one-hot encodes categories', ordinal: 'encodes categories as integers' },
@@ -541,7 +547,6 @@ function runActions(run, interrupted, scheduledActive) {
     <div id="run-menu" popover>
       ${item('rename-run', 'Rename')}
       ${item('star-run', row.star ? 'Remove star' : 'Star')}
-      ${won && editable(run) ? item('lab-run', 'Plan next experiments') : ''}
       ${run.hasRecipe && run.planner !== 'manual' ? item('fork', 'Fork run') : ''}
       ${won ? `${item('second-opinion', `Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it`)}
         ${item('report', 'Open report')}` : ''}
@@ -563,8 +568,8 @@ function runTabs(run, page) {
     ${tab('run-results', 'Results', !page)}
     ${tab('evaluation', 'Diagnose', d && !d.play)}
     ${tab('ev-play', 'Try it', d?.play)}
-    ${editable(run) ? tab('experiments', 'Experiments', page === 'studio') : ''}
     ${run.hasRecipe ? tab('reproduce', 'Reproduce', page === 'replay') : ''}
+    ${labParents().some(r => r.dir === run.dir) ? '<button data-action="experiments" title="Branch from this run with your own or suggested candidates">Experiments ↗</button>' : ''}
     ${editable(run) ? '<button data-action="code-run" title="Open this pipeline as Python">Code ↗</button>' : ''}
     ${d?.busy === true ? '<span class="busy" role="status">Working…</span>' : ''}</nav>`;
 }
@@ -600,7 +605,7 @@ function renderRun(run) {
     return `<div class="page">${head}<p class="status busy">${esc(run.status)}</p>${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}</div>`;
   }
   const error = run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : '';
-  const open = page === 'studio' ? renderExperiments(run) : page === 'evaluation' ? renderEvaluation(run)
+  const open = page === 'evaluation' ? renderEvaluation(run)
     : page === 'replay' ? `<div class="replay">${replayPanel()}</div>` : '';
   if (open) return `<div class="page">${head}${runTabs(run, page)}${error}${open}</div>`;
 
@@ -850,6 +855,7 @@ function renderVerdict(run) {
   return `<section class="verdict" aria-label="Winning model"><span class="big" title="${fmt(answer.score)}">${answer.text}</span>
     <div><p><b>${w.stage === 'ensemble' && w.members ? `An ensemble of ${w.members.length} models` : esc(candidateName(w))} won.</b> ${esc(run.selection || tie)}</p>
     <p class="dim">${scope}</p>
+    ${labParents().some(r => r.dir === run.dir) ? '<div class="actions"><button class="btn" data-action="design-network">Design a neural network</button></div>' : ''}
     ${reuse > 1 ? `<p class="note">${reuse} winners were scored on the same held-out rows or matching split settings. Picking the best of those scores makes it optimistic, so choose by validation score instead.</p>` : ''}
     ${ROUTINE_STOPS.has(run.stopReason) ? '' : `<p class="note">${esc(stopSentence(run.stopReason))}</p>`}
     <details ${run.how ? 'open' : ''}><summary data-action="how">How this was measured</summary>
@@ -910,7 +916,7 @@ function renderImportances(run) {
 // Runs from before the data file was recorded are told apart by the table's size instead.
 const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
 const PLANNER_SHORT = { optuna:'Optuna', manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
-const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge', linear_svc: 'Linear SVM' };
+const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', mlp:'Neural network', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
 const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0].split(' + ')[0]] ?? label;
 const candidateName = (e) => (e.component ? e.label : modelName(e.plan.model));
@@ -1066,7 +1072,7 @@ function render() {
   renderTabs();
   main.classList.toggle('code-main',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
-  $('lab-badge').textContent = labPending() ? 'Review' : labState().busy ? '…' : '';
+  $('lab-badge').textContent = labPending() ? 'New' : labState().busy ? '…' : '';
   $('prod-badge').textContent = desk().production?.data?.live ? 'Live' : '';
   const settings = state.view === 'settings';
   document.body.classList.toggle('in-settings', settings);
@@ -1519,7 +1525,8 @@ async function onRunEvent(ev) {
       if (!finished.paused && row.winner) {
         updateFocus({run:live.dir},owner);
         const d = desks.get(owner.owner);
-        if (researchId(d) === owner.id && d.lab) Object.assign(d.lab.draft,{dir:live.dir,score_target:''});
+        // The next experiments branch from it, unless the queue of another run is open.
+        if (researchId(d) === owner.id && d.lab && !$('xp-form')) d.lab.draft.dir = live.dir;
       }
     }
     if (!document.hasFocus()) {
@@ -1531,7 +1538,7 @@ async function onRunEvent(ev) {
       };
     }
     // Leave unrelated editors and keyboard focus intact when a background run ends.
-    if (state.run?.dir === live.dir || state.view === 'project' || $('lab-decision') || $('xp-form')) return render();
+    if (state.run?.dir === live.dir || state.view === 'project' || $('xp-form')) return render();
     updateLimits();
   }
   if (state.run === live) render();

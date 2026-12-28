@@ -16,7 +16,6 @@ train models on images, audio or documents.
 - [The run page](#the-run-page)
 - [Diagnose and Try it](#diagnose-and-try-it)
 - [Experiments](#experiments)
-- [Agent Lab](#agent-lab)
 - [Code and visual pipelines](#code-and-visual-pipelines)
 - [Reproduce a model](#reproduce-a-model)
 - [Production](#production)
@@ -244,12 +243,12 @@ says that one was not found, install that tool or choose another at the top of t
 ## Projects, tabs and threads
 
 The left rail is a tree. Under the project's name is what belongs to the whole project:
-**Overview**, **Data Studio**, **Agent Lab**, **Code** and **Production**. Under **Runs** are
+**Overview**, **Data Studio**, **Experiments**, **Code** and **Production**. Under **Runs** are
 the project's runs, grouped by data and target. Each is named after its winner and how many
 models it tried, such as **Random forest, best of 14**, with the score and the date. The open run is outlined and kept in view. **+ New**, beside **Runs**, opens
 **New run**, whose steps are **Data**, **Target**, **Features** (optional) and **Start**. A
 finished run's page has the same name as its row in the list, and holds what you do with that
-run: the tabs **Results**, **Diagnose**, **Try it**, **Experiments** and **Reproduce**.
+run: the tabs **Results**, **Diagnose**, **Try it** and **Reproduce**, and links that open it in **Experiments** and **Code**.
 
 Open **Overview** to see recent results, saved datasets and the project brief. At the
 top it lists what needs a decision: shifted data or failed scheduled scoring, a plan
@@ -309,7 +308,7 @@ tabs on this device. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through them. Clo
 continues. A sidebar notice links to the result when a background run finishes.
 If MLAgent is not the active app, a desktop notification says that the run finished.
 Returning to an open run during the session restores your work in its **Diagnose**,
-**Try it**, **Experiments** and **Reproduce** tabs, including inputs and predictions.
+**Try it** and **Reproduce** tabs, including inputs and predictions.
 
 ### Threads
 
@@ -320,8 +319,8 @@ Use **+ New** beside **Threads** for a fresh thread, or **Assistant options** â†
 to copy the discussion, linked work, current setup and reference run. You can read or start another
 thread while the assistant works; the sidebar marks the one it is working in. Each thread
 has its own setup draft during the session. **New run** returns to that draft.
-Saved datasets, feature sets, code files, runs, project memory and the single pending
-Agent Lab proposal are shared within the project.
+Saved datasets, feature sets, code files, runs and project memory are shared within the project.
+Each thread keeps its own queue and suggestions in **Experiments**.
 
 Runs belong to the project, so any thread can open any run, and a run can be linked to several
 threads. A run is linked to the thread that started it and to a thread whose assistant looked at
@@ -331,7 +330,7 @@ Unlinking removes the run's cards from that conversation and leaves the run alon
 a thread is linked to, and the top of the assistant lists them.
 
 **Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
-the Trash and drops its open Agent Lab proposal. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
+the Trash and drops its open suggestions. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
 be deleted. Empty it with **Clear conversation** in **Assistant options**.
 Unsent messages and attachments survive tab switches during the session.
 After **Reset setup** or a dataset replacement, **Restore setup** brings back
@@ -360,11 +359,11 @@ and run conversations from previous versions. New conversations are stored under
 `runs/.workspace/` and stay in their thread when training starts.
 
 With a completed reference run, type a short objective in the assistant and choose
-**Use as goal** to copy it to Agent Lab. Check the reference and budget, then generate
-a proposal. Review and approve or reject it in the thread or Agent Lab.
+**Use as goal** to copy it to **Suggest candidates** in Experiments. The thread then links to the
+suggestions, where **Review in Experiments** opens them and **Dismiss** drops them.
 
 **Edit in Python** opens a candidate as a pipeline script. **Queue plan** copies the
-structured plan into the run's **Experiments** tab as a new candidate. Custom Python logic stays
+structured plan into the run's queue in **Experiments** as a new candidate. Custom Python logic stays
 in the script. The editor keeps saved revisions in `runs/.workspace/code/<project>/.revisions/`.
 Opening an older revision creates a separate working copy if the file has changed.
 
@@ -404,7 +403,7 @@ with one read-only SELECT, compare two versions, inspect validation results, fin
 weak groups, explain a row, fit a learning curve and run the project's promotion
 checks. A run, dataset or proposal a tool touched is linked in the thread.
 `propose_experiments` is the only tool that writes. It leaves up to five validated
-plans for you to review in Agent Lab and never starts training. Each research
+plans for you to edit and approve in **Experiments** and never starts training. Each research
 thread can hold one open proposal. Claude Code, Codex and OpenCode each start the
 server themselves, next to any servers you configured.
 
@@ -571,8 +570,8 @@ balanced accuracy, macro F1 or, with two classes, average precision. Average pre
 scores one class, so set **Outcome to catch** to the rare one first. Choose log loss
 when the probabilities themselves matter. Linear SVM and ridge classifiers have none,
 so a log loss run rejects them. Open **Experiments** on a completed run
-to compare XGBoost, LightGBM, CatBoost, Extra Trees, nearest neighbors and
-three ensembles alongside the original five families.
+to compare XGBoost, LightGBM, CatBoost, Extra Trees, nearest neighbors, a neural
+network you design and three ensembles alongside the original five families.
 
 - Voting averages class probabilities or regression predictions from a linear
   model and Extra Trees. Stacking trains a final estimator on three-fold
@@ -589,6 +588,34 @@ three ensembles alongside the original five families.
   median pruner can stop weak candidates between folds. Only complete scores
   rank. This planner uses the time and experiment limits instead of patience.
   Replay rebuilds the winning plan without rerunning search.
+
+### Neural networks
+
+Open a finished run and choose **Design a neural network** under its result, or find it in the command
+palette (**Cmd/Ctrl+K**). It opens **Experiments** with a network beside the baseline. You can also
+choose **Neural network** as the model of any candidate there. The drawing shows your
+inputs, each hidden layer and the output.
+
+- **+** between two layers adds one. Click a layer to set its neurons with the slider or
+  the number box, move it or remove it. Dragging a layer onto another moves it too. More dots
+  mean more neurons, on a log scale. **Small**, **Balanced**, **Wide** and **Deep** are starting points.
+- A network has 1 to 8 hidden layers of 1 to 512 neurons, and one activation for all of them:
+  ReLU, Tanh or Sigmoid. The weight count estimates how much it has to learn. A network with
+  far more weights than rows can memorize the table.
+- **Stop early** holds back a random tenth of the training rows and stops when they stop
+  improving. It starts switched on in **Experiments** for tables of 300 rows or more, and off in Code.
+  It is not available when rows are split by time or group. A class with one row in a training fold makes it fail.
+- **Hyperparameters** are the learning rate, `alpha` (weight decay), `max_iter` (the most passes over
+  the rows) and batch size. Blank ones use the scikit-learn defaults: 0.001, 0.0001, 200 and up to 200 rows.
+- The network scales its own inputs, and a numeric target, so there is no **Scale** setting.
+- Large networks are slow on many rows. The time budget is only checked between candidates, so
+  start small.
+
+Networks train on the processor with scikit-learn, so there is nothing to install. They reproduce,
+register, serve and export as a FastAPI bundle like other models, and can join an ensemble. ONNX export
+covers classification networks on numeric inputs without class balancing. Regression networks need the FastAPI bundle. The planners, Optuna
+and the offline sequence do not propose networks. In a plan, a network is `"model": "mlp"` with
+`"network": {"layers": [{"units": 64}, {"units": 32}], "activation": "relu", "early_stopping": true}`.
 
 ### Ensemble of the leaders
 
@@ -610,12 +637,12 @@ leaders** on the review step turns this off, as does `--no-ensemble`.
   leaderboard. Its weights were chosen on the same validation rows, so its
   cross-validated score leans optimistic. The holdout score does not.
 - The step is skipped when measuring would not fit in the remaining time limit,
-  and in runs queued from the **Experiments** tab.
+  and in runs queued from **Experiments**.
 
 The run page lists the members and their weights under **What the winner
 averages**. An ensemble winner reproduces, registers, serves and exports as a
 FastAPI bundle like any other model. It is larger and slower to predict than one
-model. The **Experiments** tab shows it read-only: queue one of its members to change
+model. **Experiments** shows it read-only: queue one of its members to change
 it. ONNX export is unavailable. A component or custom experiment built on
 an ensemble run starts from the heaviest member's pipeline.
 
@@ -668,7 +695,8 @@ uv run mlagent predict results/groups demo:wine
 
 A finished run opens on **Results**: the winner, its score and the likely range. Runs
 without a holdout show the cross-validated score instead. **How this was measured** has
-the longer explanation. **Diagnose**, **Try it** and **Experiments** open in the same page.
+the longer explanation. **Diagnose**, **Try it** and **Reproduce** open in the same page.
+**Experiments** opens the project's Experiments page with this run as the reference.
 
 - Experiments are ranked by score. Those within one fold deviation of the winner are
   grouped under **Too close to call**. Sort by speed, size or run order instead, and
@@ -729,12 +757,21 @@ They omit feature values, holdout rows and the training-only window of time spli
 
 ## Experiments
 
-Open a completed run with a saved recipe and select **Experiments**.
-The first slot is the baseline. Duplicate it, start a new candidate, or queue a
+**Experiments**, in the left rail, is where you improve on a finished run. Design candidates
+yourself, ask for suggestions, or mix both in one queue. It holds what used to be Agent Lab and a
+run's Experiments tab.
+
+**Reference run** is the run your candidates join. It starts on the run you opened last. **Experiments** on
+a run's page opens this page with that run chosen, and **Design a neural network** adds a network too.
+Only completed runs with a saved recipe are listed.
+
+The queue starts with the winner as the pinned baseline. Duplicate it, start a new candidate, or queue a
 previous model from **Candidate history**. Edit its model, hyperparameters,
 imputation, scaling, categorical encoding and dropped columns. Required exclusions
 carry over from the parent. Add a hypothesis, notes and tags to explain each change.
-Drafts stay in the local desktop profile.
+Every run and thread keeps its own draft in the local desktop profile. When a queue finishes, the next one
+starts from the run's winner and keeps any candidate that did not train. Run settings, such as a size
+limit, stay until you change them under **Run settings**.
 
 - **Run queue** trains the new candidates in the same run, on its rows and folds, and
   picks the winner again from all its models. Candidates the run already has are skipped.
@@ -754,9 +791,43 @@ Drafts stay in the local desktop profile.
   using validation evidence. Repeatedly choosing between runs by their shared
   holdout scores can bias the estimate.
 
+### Suggest candidates
+
+Open **Suggest candidates**, write an objective, choose a strategy and ask for one to five candidates.
+Offline rules use the strategy, compatible validation history and the queue's CV target. For
+natural-language planning, choose Codex, Claude Code, OpenCode or OpenAI. These providers can incur costs.
+Planning sends the project brief, saved memory, recent decisions, objective,
+schema and validation summaries to the selected provider. The planner payload
+omits raw rows and holdout scores. Keep sensitive details out of your notes.
+
+Suggestions join the queue, marked **Suggested**. Edit or remove them like any other candidate and add your
+own beside them. **Add back removed** restores the ones you took out. Nothing trains until you choose **Run queue**,
+which approves the suggestions still in the queue. **Dismiss suggestions** drops them all. Open suggestions
+survive a restart. The planner skips
+previously scored pipelines on compatible splits and recently dismissed plans
+for the same reference.
+
+The queue runs from top to bottom, and the baseline is first unless you move it. The time budget and the optional CV target
+are checked between batches, so a fit can exceed the budget. If a model in the
+run already meets the target, nothing trains. Enter error targets in positive units.
+Each new winner is scored on the same held-out rows, so reserve independent data for a final
+assessment if you use holdout results to guide later decisions.
+
+### Project memory and decisions
+
+**Project memory** stores dataset definitions, constraints, leakage risks,
+lessons and open questions locally under `runs/.workspace`. The assistant
+uses this context too. Ask, Explore, Plan, Build, Experiment, Debug and Review
+guide chat behavior. Permissions are controlled separately. Written constraints
+guide AI suggestions. Pipeline checks enforce the model policy and required
+column exclusions.
+
+**Decisions** links each approved set of suggestions to its run and outcome. **Plan next round** starts another one from there.
+A **Decision note** you add is passed to later planning.
+
 ### Package custom Python as a run
 
-In a run's **Experiments** tab, **Package as run** on a
+In **Experiments**, **Package as run** on a
 Local Python result trains that saved file as a branch of the reference run: the
 reference pipeline with your estimator or transformer swapped in, scored on the
 run's own metric. The result is an ordinary run that you can compare, reproduce
@@ -772,7 +843,7 @@ component imports to the exported FastAPI bundle's `requirements.txt`.
 **Try more models** on a finished run continues its search. Choose a planner, how many more
 experiments and a time limit. The planner sees every score so far. The new models join the
 same leaderboard, an ensemble of the leaders is looked for again, and the winner is picked
-from all of them. **Run queue** and approved Agent Lab plans add models the same way. From
+from all of them. **Run queue** in **Experiments** adds models the same way. From
 the command line:
 
 ```bash
@@ -789,36 +860,8 @@ uv run mlagent extend runs/<id> --planner optuna --max-experiments 10 --budget 3
   to add its new winner as the next version.
 - Scores must stay comparable. If the data changed, a replay made the run, or scikit-learn,
   pandas, NumPy, SciPy, XGBoost, LightGBM or CatBoost was updated since, the run takes no
-  more models. **Run queue** and Agent Lab then train a separate run linked to this one and
-  say why. **Fork run** starts one with other settings.
-
-## Agent Lab
-
-Open **Agent Lab** and choose a completed run with a saved recipe. Write a goal,
-choose a strategy and request one to five new candidates. Offline rules use the
-strategy and compatible validation history. For natural-language planning,
-choose Codex, Claude Code, OpenCode or OpenAI. These providers can incur costs.
-Planning sends the project brief, saved memory, recent decisions, objective,
-schema and validation summaries to the selected provider. The planner payload
-omits raw rows and holdout scores. Keep sensitive details out of your notes.
-
-**Project memory** stores dataset definitions, constraints, leakage risks,
-lessons and open questions locally under `runs/.workspace`. The assistant
-uses this context too. Ask, Explore, Plan, Build, Experiment, Debug and Review
-guide chat behavior. Permissions are controlled separately. Written constraints
-guide AI suggestions. Pipeline checks enforce the model policy and required
-column exclusions.
-
-Review the hypotheses and pipeline settings, then reject the plan or select
-candidates to approve. Pending proposals survive restart. The planner skips
-previously scored pipelines on compatible splits and recently rejected plans
-for the same reference. **Autopilot** trains the approved candidates in the
-reference run, in order. It checks elapsed time and the optional CV target
-between candidates, so a fit can exceed the budget. If a model in the run
-already meets the target, nothing trains. Enter error targets in positive units. **Decisions** links
-each approved plan to its outcome and lets you plan another round.
-Each new winner is scored on the same held-out rows, so reserve independent data for a final
-assessment if you use holdout results to guide later decisions.
+  more models. **Run queue** then trains a separate run linked to this one and
+  says why. **Fork run** starts one with other settings.
 
 ## Code and visual pipelines
 
@@ -863,7 +906,8 @@ Exported scripts need the MLAgent Python environment and the original data sourc
 
 **Pipeline graph** reads the generated double-quoted `plan` dictionary above
 `config`. Edit numeric imputation, category encoding, scaling, model, class
-balance or hyperparameters from the graph or Python. Changing family clears
+balance or hyperparameters from the graph or Python. A neural network shows
+its layers above the graph, with the same editor as **Experiments**. Changing family clears
 its parameters. Status tracks script preparation and cross-validation. The
 diagram covers the generated plan. Subsequent Python overrides can change
 the executed model.
