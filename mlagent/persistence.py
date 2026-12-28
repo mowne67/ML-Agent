@@ -44,6 +44,14 @@ def environment() -> dict:
             ('scikit-learn', 'pandas', 'numpy', 'scipy', 'joblib', 'pyarrow', 'mlagent', 'xgboost', 'lightgbm', 'catboost', 'optuna', 'statsmodels')}}
 
 
+# A score moves when one of these does, so a run takes no new models after they change.
+MEASURING = ('scikit-learn', 'pandas', 'numpy', 'scipy', 'xgboost', 'lightgbm', 'catboost')
+
+
+def libraries(env: dict) -> dict:
+    return {name: env[name] for name in MEASURING if name in env}
+
+
 def earlier_runs(folder: Path, cfg, metric: str, dataset: str) -> dict | None:
     """What completed runs beside this one learned about the same question: their three best
     plans, and the plans whose scores are already known because nothing has changed since."""

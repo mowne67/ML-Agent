@@ -187,7 +187,8 @@ def html(record: dict, folder) -> str:
         facts.append(("Outcome to catch", escape(prof["positive"])))
     facts += [("Rows", f"{prof['n_rows'] + (hold['rows'] if hold else 0):,}"), ("Models tried", str(len(record["experiments"]))),
               ("Finished", str(record.get("finished_utc") or record["started_utc"])[:10])]
-    source = (f"Measured once on {hold['rows']:,} rows kept aside from the start."
+    uses = (hold or {}).get("uses", 1)
+    source = (f"Measured {'once' if uses == 1 else f'for each of {uses} winners'} on {hold['rows']:,} rows kept aside from the start."
               + (f" 95% interval {_num(span[0])} to {_num(span[1])}." if span else "")
               if hold else "Cross-validated. No rows were kept aside for a final check.")
     out = [f'<h1>Predicting {escape(prof["target"])}</h1><p class="dim">From {escape(_table_name(cfg.get("data")))}</p>',

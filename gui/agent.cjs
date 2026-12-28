@@ -132,15 +132,16 @@ function agentLab({ root, projects, python, runs, start }) {
     let launch;
     if (o.action==='approve') {
       const r = parent(id,plan.dir);
-      if (r.dataset_id!==plan.dataset_id || r.winner.id!==plan.baseline_id) throw new Error('The parent changed. Generate a fresh plan.');
+      if (r.dataset_id!==plan.dataset_id) throw new Error('The parent changed. Generate a fresh plan.');
       // The person may have edited the suggestions or added their own candidates, so their queue is what trains.
       const queue = o.queue, sources = Array.isArray(queue?.candidates) ? queue.candidates.map(c=>c?.source) : [];
       if (queue?.candidates?.some?.(c=>c?.component)) throw new Error('Package local Python from its experiment row.');
       entry.selected=plan.plans.map((_,i)=>i).filter(i=>sources.includes(plan.provider+' proposal '+plan.id+' #'+(i+1)));
       if (!entry.selected.length) throw new Error('Keep at least one suggestion in the queue.');
-      const {dir,queued} = start(id,plan.dir,queue,o.budget);
+      const {dir,queued,separate} = await start(id,plan.dir,queue,o.budget);
+      Object.assign(state,read(id));   // another request can have saved while the start was being checked
       Object.assign(entry,{run:dir,budget:o.budget,score_target:queue.score_target ?? null});
-      launch={dir,queued,queue,target:r.config.target,data:r.config.data};
+      launch={dir,queued,separate,queue,target:r.config.target,data:r.config.data};
     }
     delete state.pending[owner];
     state.history.unshift(entry);

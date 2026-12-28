@@ -32,8 +32,9 @@ class OptunaPlanner:
         # Repeat ask/tell in order so resuming also advances the seeded sampler.
         for row in history:
             if row["stage"] == "iterate":
-                self.propose(prof, [])
-                self.finish(row, replay=True)
+                asked = self.propose(prof, []).hash()
+                # Another Optuna version can ask in another order. A score must not land on the wrong settings.
+                self.finish(row if row.get("plan_hash", asked) == asked else {"status": "error"}, replay=True)
 
     def propose(self, prof, history):
         trial = self.trial = self.study.ask()

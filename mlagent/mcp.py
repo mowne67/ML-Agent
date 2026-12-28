@@ -43,7 +43,7 @@ TOOLS = {
                        "Slow: fifteen fits.", {"run": RUN, "candidate": CANDIDATE}, ["run"]),
     "check_run": ("Judge a completed run against this project's promotion checks.",
                   {"run": RUN, "model_name": {"type": "string", "description": "Registered model to compare with."}}, ["run"]),
-    "propose_experiments": ("Leave up to five candidate pipelines for the person to review in Experiments. They branch from a "
+    "propose_experiments": ("Leave up to five candidate pipelines for the person to review in Experiments. They join a "
                             "completed run and train only after the person approves them. One open proposal per conversation.",
                             {"run": RUN, "objective": {"type": "string"}, "plans": {"type": "array", "items": PLAN},
                              "budget_s": {"type": "integer", "description": "Training budget in seconds. Default 600."}},
