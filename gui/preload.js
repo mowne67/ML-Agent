@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('mlagent', {
   analysisFiles: (project,id) => ipcRenderer.invoke('analysis-files',project,id),
   review: (opts) => ipcRenderer.invoke('review', opts),
   startRun: (opts) => ipcRenderer.invoke('start-run', opts),
+  separate: (dir) => ipcRenderer.invoke('separate', dir),
+  extendRun: (project, dir, opts) => ipcRenderer.invoke('extend-run', project, dir, opts),
   resumeRun: (dir) => ipcRenderer.invoke('resume-run', dir),
   cancelQueued: (dir) => ipcRenderer.invoke('cancel-queued', dir),
   stopRun: () => ipcRenderer.invoke('stop-run'),

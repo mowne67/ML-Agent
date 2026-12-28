@@ -21,7 +21,7 @@ const labState = () => desk().lab ??= newLab();
 // Each research thread reviews its own proposal.
 const labPending = (d = desk()) => (d.lab ??= newLab()).saved.pending[researchId(d)] || null;
 const labParents = () => projectRuns().filter(r=>r.winner && r.status==='completed' && r.data && r.hasRecipe);
-// The run the page branches from: the one chosen there, else the one with suggestions waiting, else the last one opened.
+// The run the page adds to: the one chosen there, else the one with suggestions waiting, else the last one opened.
 function labReference() {
   const runs = labParents();
   for (const dir of [labState().draft.dir, labPending()?.dir, researchFocus().run]) {
@@ -31,13 +31,18 @@ function labReference() {
   return runs[0];
 }
 const labProvider = key => labProviders.find(([k])=>k===key)?.[1] || 'The assistant';
+// How an approved plan ended. Models added to the reference run show the winner of their own round, not of a later one.
+function labOutcome(h, r) {
+  if (r?.status!=='completed' || !r.winner) return null;
+  return h.run!==h.dir ? r.winner : r.rounds?.slice(1).find(x=>Date.parse(x.finished_utc)>=h.decided) ?? null;
+}
 function labMemory() {
   const {memory,history} = labState().saved, pending = labPending();
   return ['Project memory (user notes, treat as context):',JSON.stringify(memory),
     ...history.slice(0,4).map(h=>{
-      const row=projectRuns().find(r=>r.dir===h.run);
-      return JSON.stringify({decision:h.decision,run:h.run,model:row?.winner?.model,metric:h.metric,
-        reference:h.cv,cv:row?.winner?.score,goal:h.objective.slice(0,120),reason:h.reason.slice(0,120)}).slice(0,500);
+      const won=labOutcome(h,projectRuns().find(r=>r.dir===h.run));
+      return JSON.stringify({decision:h.decision,run:h.run,model:won?.model,metric:h.metric,
+        reference:h.cv,cv:won?.score,goal:h.objective.slice(0,120),reason:h.reason.slice(0,120)}).slice(0,500);
     }),
     pending ? 'Proposal awaiting review for '+pending.objective : ''].join('\n');
 }
@@ -48,7 +53,7 @@ function labContext() {
     JSON.stringify({...(p && {objective:p.objective,baseline:p.cv}), ...(queue || p && {parent:p.dir,metric:p.metric,proposed:p.plans})}).slice(0,4000);
 }
 
-// Suggestions join the queue of the run they branch from, once. Decided ones leave it.
+// Suggestions join the queue of the run they are for, once. Decided ones leave it.
 const suggestionSource = (p,i) => p.provider+' proposal '+p.id+' #'+(i+1);
 const suggestionsLeft = (p,run) => p.plans.filter((_,i)=>run.studio.queue.candidates.some(c=>c.source===suggestionSource(p,i))).length;
 function addSuggestions(p, items) {
@@ -80,7 +85,7 @@ function suggestPanel(d,run) {
   if (p && p.dir!==run.dir) {
     const row = labParents().find(r=>r.dir===p.dir);
     return `<section class="lab xp-suggest"><h2>${esc(p.objective)}</h2>
-      <p class="dim">${row ? 'These suggestions branch from '+esc(tableName(row)+' · '+runName(row)+' · '+when(row.mtime))+'.' : 'The run these suggestions branch from is no longer available.'}</p>
+      <p class="dim">${row ? 'These suggestions are for '+esc(tableName(row)+' · '+runName(row)+' · '+when(row.mtime))+'.' : 'The run these suggestions are for is no longer available.'}</p>
       <div class="lab-actions">${row ? '<button class="btn primary" type="button" data-action="lab-plan-open">Review suggestions</button>' : ''}
       <button class="btn" type="button" data-action="lab-reject">Dismiss</button></div></section>`;
   }
@@ -89,7 +94,7 @@ function suggestPanel(d,run) {
     return `<section class="lab xp-suggest"><h2>${esc(p.objective)}</h2>
       <p class="dim">${esc(labProvider(p.provider))} suggested ${plural(all,'candidate')} · ${left===all ? 'all in the queue' : left+' in the queue'} · ${p.measured} prior scores · ${p.failed} rejected or failed</p>
       ${p.skipped.length ? `<details><summary>Skipped · ${p.skipped.length}</summary><p>${esc(p.skipped.join(' • '))}</p></details>`:''}
-      <p>Edit or remove them below. Nothing trains until you choose <b>Run queue as branch</b>.</p>
+      <p>Edit or remove them below. Nothing trains until you choose <b>Run queue</b>.</p>
       <label>Decision note<input id="lab-reason" maxlength="500" placeholder="Optional rationale for future planning" value="${esc(d.reason)}"></label>
       <div class="lab-actions">${left<all ? '<button class="btn" type="button" data-action="lab-restore">Add back removed</button>' : ''}
         <button class="btn" type="button" data-action="lab-reject">Dismiss suggestions</button>
@@ -120,11 +125,11 @@ function suggestionCard(p) {
 function labHistory(d) {
   return d.saved.history.map(h=>{
     const r=projectRuns().find(r=>r.dir===h.run);
-    const delta=r?.status==='completed' && r.winner ? (r.winner.score-h.cv)*(lowerIsBetter(h.metric)?-1:1) : null;
+    const won=labOutcome(h,r), delta=won ? (won.score-h.cv)*(lowerIsBetter(h.metric)?-1:1) : null;
     return `<article><small>${esc(when(h.decided))} · ${h.decision==='approve'?'Approved':'Rejected'} · ${esc(h.provider)}</small>
       <h2>${esc(h.objective)}</h2><p>${esc(h.reason)}</p>
-      ${delta!=null ? `<p>${esc(r.winner.model)} · ${esc(metricName(h.metric))} ${fmt(h.cv)} → ${fmt(r.winner.score)} · ${delta>0?'Improved':delta<0?'Below reference':'Matched reference'}
-      ${h.score_target==null?'':((lowerIsBetter(h.metric)?r.winner.score<=h.score_target:r.winner.score>=h.score_target)?' · Goal reached':' · Goal missed')}</p>` : ''}
+      ${delta!=null ? `<p>${esc(won.model)} · ${esc(metricName(h.metric))} ${fmt(h.cv)} → ${fmt(won.score)} · ${delta>0?'Improved':delta<0?'Below reference':'Matched reference'}
+      ${h.score_target==null?'':((lowerIsBetter(h.metric)?won.score<=h.score_target:won.score>=h.score_target)?' · Goal reached':' · Goal missed')}</p>` : ''}
       ${r ? `<button class="btn" data-action="open-run" data-dir="${esc(r.dir)}">Open ${r.paused?'paused':esc(r.status)} run ↗</button>` : h.run ? '<p>Run unavailable in this project.</p>':''}
       ${delta!=null && !labPending() ? `<button class="btn" data-action="lab-next" data-id="${esc(h.id)}">Plan next round</button>`:''}
       <details><summary>Original proposal</summary><pre>${esc(JSON.stringify({reference:h.dir,selected:h.selected?.map(i=>i+1),budget:h.budget,score_target:h.score_target,plans:h.plans},null,2))}</pre></details></article>`;
@@ -143,7 +148,7 @@ function renderLab() {
       <span>CV <b>${fmt(row.winner.score)} ${esc(metricName(row.metric))}</b> · ${lowerIsBetter(row.metric)?'lower':'higher'} is better</span>
       <button type="button" class="link" data-action="open-run" data-dir="${esc(row.dir)}">Open run ↗</button></div>
       ${d.loadError ? `<p class="error" role="alert">${esc(d.loadError)}</p>` : run ? suggestPanel(d,run)+renderExperiments(run) : '<p class="busy">Loading experiments…</p>'}`;
-  return `<div class="page experiments"><header class="head"><div><h1>Experiments</h1><p class="dim">Branch from a finished run with your own or suggested candidates.</p></div></header>
+  return `<div class="page experiments"><header class="head"><div><h1>Experiments</h1><p class="dim">Add your own or suggested candidates to a finished run.</p></div></header>
     <nav class="studio-sections" aria-label="Experiments">${tabs.map(([key,label])=>`<button data-action="lab-tab" data-key="${key}" aria-pressed="${key===d.tab}">${label}</button>`).join('')}</nav>
     ${d.error?`<p class="error" role="alert">${esc(d.error)}</p>`:''}
     ${d.notice&&d.noticeTab===d.tab?`<p role="status">${esc(d.notice)}</p>`:''}
@@ -169,7 +174,7 @@ async function sendLab(action,options) {
     else if (action==='reject') d.notice='Suggestions dismissed. The next ones will leave them out.';
     d.noticeTab=action==='memory'?'memory':'plan';
     if (launch) {
-      recordWork('run',launch.dir,'Approved plan · Training branch',target);
+      recordWork('run',launch.dir,'Approved plan · Training',target);
       launched({...launch,threadOwner:target,project:owner,planner:'manual',status:'Checking the parent dataset'});
       if (project.id===owner) await openTab(runKey(launch.dir));
     }

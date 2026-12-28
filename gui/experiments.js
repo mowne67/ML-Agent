@@ -1,4 +1,4 @@
-// The first slot is the reference pipeline. Each launch creates a child run.
+// The first slot is the reference pipeline. New models join the run they start from; the ones it has are skipped.
 let experimentBounds;
 const xpRun = () => labState().run;
 const xpKey = run => sessionKey + '.experiments.' + project.id + '.' + run.dir + (researchId()==='main'?'':'.'+researchId());
@@ -8,7 +8,19 @@ const xpSelect = (label, key, value, options) => `<label>${label}<select data-xp
 const xpButton = (action, text, disabled=false, i='') => `<button type="button" class="btn" data-action="xp-${action}" data-index="${i}" ${disabled?'disabled':''}>${text}</button>`;
 const xpNumber = (label, key, value, min, max, step, placeholder='Optional') => `<label>${esc(label)}<input type="number" data-xp="${key}" min="${min}" max="${max}" step="${step}" value="${esc(value)}" placeholder="${placeholder}" ${key === 'budget' ? 'required':''}></label>`;
 
-const xpSave = ({studio:{queue,index,budget,proposal},...run}) => remember(xpKey(run), {queue,index,budget,proposal});
+const xpSave = ({studio:{queue,index,budget,proposal,tried},...run}) => remember(xpKey(run), {queue,index,budget,proposal,tried});
+// Two plans that train the same model, whatever their hypothesis or the order of their settings.
+const xpPlanKey = ({rationale,balance,...p}) => JSON.stringify(Object.entries({...p, balance:balance||'none',
+  hyperparams:Object.entries(p.hyperparams).sort(), drop_columns:[...p.drop_columns].sort()}).sort());
+// The run gained models since this queue was saved. It starts from the winner again, and keeps what did not train.
+function xpAdvance(run) {
+  const s = run.studio, tried = run.experiments.length;
+  if ((s.tried ??= tried)===tried) return;
+  const has = new Set(run.experiments.filter(e=>e.status!=='rejected').map(e=>xpPlanKey(e.plan)));
+  s.queue.candidates = [xpItem(run.dir,leaderOf(run)),...s.queue.candidates.filter(c=>!has.has(xpPlanKey(c.plan)))];
+  Object.assign(s,{index:0,tried});
+  xpSave(run);
+}
 const xpOrigin = source => { const [, by] = source.match(/^(\w+) proposal /) || []; return by ? 'Suggested by '+esc(labProvider(by)) : 'Branched from '+esc(source); };
 
 // Read the reference run, and the compatible candidates of its siblings. The page calls this on every render;
@@ -17,14 +29,15 @@ function loadExperiments(row) {
   const d = labState(), id = project.id, key = row && xpKey(row);
   const stamp = row && [row.dir,row.mtime,...projectRuns().filter(r=>r.status==='completed').map(r=>r.dir)].join(' ');
   if (!row || d.stamp===stamp) return;
-  const fresh = d.run?.dir!==row.dir;
+  const fresh = d.run?.dir!==row.dir, grown = !fresh && d.run.mtime!==row.mtime;
   if (!fresh && (d.run.studio.busy || d.run.studio.testing)) return;
   d.stamp = stamp;
   d.loadError = '';
   if (fresh) d.run = null;
   d.loading = (async () => {
     try {
-      const run = fresh ? fromRecord(await api.readRun(row.dir),row.dir) : d.run;
+      const run = fresh || grown ? {...fromRecord(await api.readRun(row.dir),row.dir),mtime:row.mtime} : d.run;
+      if (grown) run.studio = d.run.studio;
       const siblings = state.runs.filter(r=>r.project===id && r.dir!==run.dir && r.status==='completed' && r.datasetId===run.datasetId && r.target===run.target && r.metric===run.metric && r.split===run.split && r.folds===run.config.folds &&
         (!r.partitions || !run.partitions || r.partitions.validation===run.partitions.validation));
       const components = await api.developer(id,{action:'components',dir:run.dir});
@@ -40,12 +53,13 @@ function loadExperiments(row) {
       // A queue starts from the winner. Earlier candidates are one press away in Candidate history.
       const s = run.studio ??= {queue:{workers:1,...structuredClone(run.queue),candidates:[xpItem(run.dir,leaderOf(run))]}, index:0,
         budget:Math.max(10,Math.ceil(run.config.budget_s)), ...remembered(key,{}), search:''};
+      xpAdvance(run);
       const same = e => e && history.find(h=>h.dir===e.dir && h.id===e.id);
       Object.assign(s,{components,history,compare:same(s.compare),ref:same(s.ref) || same({dir:run.dir,id:run.winnerId})});
       d.run = run;
     } catch (err) { if (d.stamp===stamp) d.loadError = errText(err); }
     if (project.id!==id || labState()!==d || state.view!=='lab' || d.tab!=='plan' || d.stamp!==stamp) return;
-    if (fresh || d.loadError || !$('xp-form')) return render();
+    if (fresh || grown || d.loadError || !$('xp-form')) return render();
     // The queue may be in use, so a refresh repaints only what it read.
     $('xp-history').innerHTML = xpHistory(d.run,d.run.studio);
     main.querySelector('.xp-local').outerHTML = pythonExperiments(d.run.studio);
@@ -53,11 +67,11 @@ function loadExperiments(row) {
 }
 
 function experimentProgress(run) {
-  const queue = run.queue.candidates;
-  return `<details class="xp-progress" ${run.running || run.paused ? 'open' : ''}><summary>Experiment queue · ${run.experiments.length} of ${queue.length} processed</summary>
+  const queue = run.queue.candidates, from = run.from || 0;   // models the run had before this queue
+  return `<details class="xp-progress" ${run.running || run.paused ? 'open' : ''}><summary>Experiment queue · ${Math.min(run.experiments.length - from, queue.length)} of ${queue.length} processed</summary>
     ${queue.map(({plan,source,tags,notes},i) => {
-      const e = run.experiments[i];
-      return `<div><b>#${i+1} · ${esc(xpModel(plan.model))}</b> · ${e ? esc(e.status) : run.running || run.paused ? 'pending' : 'not run'}
+      const e = run.experiments[from+i];
+      return `<div><b>#${from+i+1} · ${esc(xpModel(plan.model))}</b> · ${e ? esc(e.status) : run.running || run.paused ? 'pending' : 'not run'}
         ${e?.status === 'ok' ? ` · ${e.predict_ms_per_1k_rows} ms/1k · ${size(e.fold_bytes)} on first fold${e.meets_goals === false?' · outside goals':''}` : ''}
         <small>${esc([source,tags,notes].filter(Boolean).join(' · '))}</small></div>`;
     }).join('')}</details>`;
@@ -165,10 +179,10 @@ function renderExperiments(run) {
         ${xpNumber('Stop at CV '+metricName(run.metric)+(lowerIsBetter(run.metric)?' ≤':' ≥'),'score_target',q.score_target,-1e100,1e100,'any')}
         ${xpNumber('Max ms per 1,000 rows','latency_ms',q.latency_ms,0.000001,1000000,'any')}
         ${xpNumber('Max model size in MB','size_mb',q.size_mb,0.000001,1000000,'any')}</div>
-      <p class="dim">The best score within size and speed limits wins. The CV target stops the queue after a qualifying batch. Estimates use the first fold and can vary with parallelism. If none qualify, the best score wins. This branch reuses the parent’s holdout.</p>
-      ${met ? '<p class="note">The reference already meets this target. If the baseline qualifies again, no other candidate trains.</p>' : ''}
-      <div class="ev-controls"><button class="btn primary" ${starting ? 'disabled':''}>Run queue as branch</button>
-      <span class="dim">${state.live?.running ? 'Starts when the current run finishes' : 'Parent · '+esc(run.dir)}</span></div>
+      <p class="dim">The best score within size and speed limits wins. The CV target stops the queue after a qualifying batch. Estimates use the first fold and can vary with parallelism. If none qualify, the best score wins. New models join this run and its winner is picked again. Models it already has are skipped.</p>
+      ${met ? '<p class="note">The reference already meets this target, so no other candidate trains.</p>' : ''}
+      <div class="ev-controls"><button class="btn primary" ${starting ? 'disabled':''}>Run queue</button>
+      <span class="dim">${state.live?.running ? 'Starts when the current run finishes' : 'The current winner stays in use until it finishes'}</span></div>
     </form>
     ${pythonExperiments(d)}
     <header><h2>Candidate history</h2><input type="search" id="xp-search" placeholder="Search models, tags or notes" value="${esc(d.search)}"></header>
@@ -203,7 +217,7 @@ function bindExperiments() {
     update(to);
   }
   Object.assign(actions, {
-    // From a run, its tab or the workflow on Overview. The page then branches from that run.
+    // From a run, its tab or the workflow on Overview. The page then adds to that run.
     async experiments(el) {
       const d = labState(), dir = el?.dataset?.dir || state.run?.dir;
       selectReference(labParents().find(r=>r.dir===dir));
@@ -383,9 +397,9 @@ function bindExperiments() {
     d.busy=true;
     render();
     try {
-      const {dir,queued} = await api.experimentStart(owner,run.dir,d.queue,d.budget);
-      recordWork('run',dir,'Experiment branch · '+plural(d.queue.candidates.length,'candidate'),threadOwner(owner));
-      launched({dir,queued,project:owner,planner:'manual',queue:d.queue,target:run.target,data:run.data,status:'Checking the parent dataset'});
+      const {dir,queued,separate} = await api.experimentStart(owner,run.dir,d.queue,d.budget);
+      recordWork('run',dir,'Experiments · '+plural(d.queue.candidates.length,'candidate'),threadOwner(owner));
+      launched({dir,queued,separate,project:owner,planner:'manual',queue:d.queue,target:run.target,data:run.data,status:'Checking the parent dataset'});
       if (shown(run)) await openTab(runKey(dir));
       else renderRuns();
     } catch (err) { d.error=errText(err); }

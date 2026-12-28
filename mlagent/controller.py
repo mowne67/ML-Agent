@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -18,12 +19,13 @@ import pandas as pd
 
 from . import ensemble, policy, tools, report, reproduce, features
 from .engines import torch_version
-from .persistence import dataset_id, environment, run_lease, write_json
-from .experiments import ManualPlanner
+from .persistence import dataset_id, environment, libraries, run_lease, write_json
+from .experiments import Component, ManualPlanner
 from .search import OptunaPlanner, Pruned
 from .planner import ExperimentPlan, baseline_plan
 
 MAX_CONSECUTIVE_REJECTIONS = 3
+ROUND = "round.json"    # a finished run that is trying more models; run.json keeps the finished result until they are done
 SCREEN_FROM = 5    # screening starts once the development rows are this many times the sample
 
 
@@ -139,23 +141,98 @@ def run(df: pd.DataFrame, cfg: RunConfig, planner, out_dir: Path, on_event=None,
         return _run(df, cfg, planner, out_dir, on_event, resume=resume, replay=replay)
 
 
-def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
-    """`on_event` receives plain dicts as the run progresses (the GUI streams them)."""
+def extend(df: pd.DataFrame, planner, out_dir: Path, on_event=None, *, max_experiments: int = 14,
+           budget_s: float = 300.0) -> dict:
+    """Try more models in a finished run. They join its leaderboard, on the same rows and folds, and
+    its winner is picked again. Until that is done `run.json` and the predictor stay as they were."""
     out_dir = Path(out_dir)
-    config = {**cfg.__dict__, "allow": list(cfg.allow)}
-    recipe = {"version": 1, "config": config, "dataset_id": dataset_id(df),
+    if not (out_dir / "run.json").is_file() or not (out_dir / "recipe.json").is_file():
+        raise ValueError("Choose a finished run with a saved recipe.")
+    with run_lease(out_dir):
+        done = json.loads((out_dir / "run.json").read_text())
+        recipe = json.loads((out_dir / "recipe.json").read_text())
+        if done.get("status") != "completed" or not done.get("winner"):
+            raise ValueError("Finish this run before adding models to it.")
+        if done.get("replay"):
+            raise ValueError("A replay repeats one model. Add models to the run it came from.")
+        if not done.get("partitions"):
+            raise ValueError("This run did not record its validation rows, so new scores could not be compared with it. Start a new run.")
+        if dataset_id(df) != done["dataset_id"]:
+            raise ValueError("The data changed since this run, so new scores could not be compared with it. Start a new run.")
+        then, now = libraries(recipe["environment"]), libraries(environment())
+        if now_torch := torch_version():   # only counts for a run that trained with it; without it, other models can still join
+            then |= next((e["engine"] for e in done["experiments"] if e.get("engine", {}).get("torch", now_torch) != now_torch), {})
+            now["torch"] = now_torch
+        moved = [f"{name} {then[name]} is now {now[name]}" for name in then if then[name] != now[name]]
+        if moved:
+            raise ValueError(f"New scores could not be compared with this run: {', '.join(moved)}. Start a new run.")
+
+        # Models from a round that was interrupted were measured on the same folds, so they count.
+        state = json.loads((out_dir / ROUND).read_text()) if (out_dir / ROUND).exists() else done
+        experiments = state["experiments"]
+        manual = isinstance(planner, ManualPlanner)
+        if manual:
+            if any(c.component for c in planner.candidates):
+                raise ValueError("Package local Python as a run of its own.")
+            known = {e["plan_hash"] for e in experiments if e["status"] != "rejected"}
+            planner.candidates = [c for c in planner.candidates if c.plan.hash() not in known]
+            if not planner.candidates:
+                raise ValueError("Every candidate in the queue is already in this run. Change one first.")
+            max_experiments = len(planner.candidates)
+        cfg = RunConfig(**recipe["config"])
+        cfg.allow = tuple(cfg.allow)
+        spent = _spent(experiments)
+        goals = {k: getattr(planner, k) for k in ("latency_ms", "size_mb")} if manual else done.get("goals")
+        rounds = state.get("rounds") or [_outcome(done, {"planner": done["planner"], "from": 0})]
+        record = {
+            **{k: state[k] for k in ("started_utc", "experiments", "elapsed_s", "planner_tokens", "planner_calls") if k in state},
+            **({"queue": done["queue"]} if "queue" in done else {}), **({"goals": goals} if goals else {}),
+            "status": "searching", "recipe": _recipe(df, cfg, planner), "partitions": done["partitions"],
+            "planner": done["planner"],
+            "rounds": [*rounds, {"planner": planner.name, "from": len(experiments)}],
+            "limits": {"budget_s": state["elapsed_s"] + budget_s, "max_experiments": spent + max_experiments,
+                       "max_tokens": state.get("planner_tokens", 0) + cfg.max_tokens},
+            "previous": {"experiments": len(done["experiments"]), "environment": recipe["environment"],
+                         **{k: done[k] for k in ("winner", "holdout", "ensemble") if k in done}},
+        }
+        write_json(out_dir / ROUND, record)
+        return _run(df, cfg, planner, out_dir, on_event, resume=True, replay=None)
+
+
+def _spent(experiments: list[dict]) -> int:
+    return sum(e["status"] != "rejected" and e["stage"] != "ensemble" for e in experiments)
+
+
+def _outcome(record: dict, entry: dict) -> dict:
+    """One round of a run, with the winner it ended on."""
+    return {**entry, "stop_reason": record.get("stop_reason"), "finished_utc": record.get("finished_utc"),
+            **{k: record["winner"][k] for k in ("id", "model", "score")}}
+
+
+def _recipe(df, cfg, planner) -> dict:
+    recipe = {"version": 1, "config": {**cfg.__dict__, "allow": list(cfg.allow)}, "dataset_id": dataset_id(df),
               "environment": environment(),
               "planner": {"kind": getattr(planner, "name", type(planner).__name__).split(":")[0],
                           "model": getattr(planner, "model", None),
                           "reasoning": getattr(planner, "effort", None)}}
-    manual = isinstance(planner, ManualPlanner)
-    if manual:
+    if isinstance(planner, ManualPlanner):
         recipe["planner"]["queue"] = planner.model_dump()
+    return recipe
+
+
+def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
+    """`on_event` receives plain dicts as the run progresses (the GUI streams them)."""
+    out_dir = Path(out_dir)
+    recipe = _recipe(df, cfg, planner)
+    config = recipe["config"]
+    manual = isinstance(planner, ManualPlanner)
+    more = resume and (out_dir / ROUND).exists()   # a finished run trying more models
+    state = out_dir / (ROUND if more else "run.json")
     saved = {}
     if resume:
-        if json.loads((out_dir / "recipe.json").read_text()) != recipe:
+        saved = json.loads(state.read_text()) if state.exists() else {}
+        if (saved["recipe"] if more else json.loads((out_dir / "recipe.json").read_text())) != recipe:
             raise ValueError("dataset, settings, planner or library versions changed since this run started")
-        saved = json.loads((out_dir / "run.json").read_text()) if (out_dir / "run.json").exists() else {}
         if saved.get("status", "searching") not in {"searching", "finalizing"}:
             raise ValueError("this run has already finished")
     elif (out_dir / "run.json").exists() or (out_dir / "recipe.json").exists():
@@ -181,22 +258,39 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                              f"of the {cfg.folds} folds. Add more examples of it or choose another metric.")
     folds = tools._cv(prof["task"], cfg.folds, cfg.seed, y, groups, ordered)
     partitions = reproduce.partition_ids(df, hold, folds)
-    if replay and replay.partitions and replay.partitions != partitions:
+    expected = saved["partitions"] if more else replay.partitions if replay else None
+    if expected and expected != partitions:
         raise ValueError("Validation or holdout rows changed. Restore the original training environment.")
+    # What belongs to a round and not to the run: where its models start, and the result it began from.
+    first = saved["rounds"][-1]["from"] if more else 0
+    previous = saved.get("previous", {})
+    extra = {k: saved[k] for k in ("recipe", "partitions", "rounds", "limits", "previous", "goals", "queue") if k in saved} if more else {}
 
     uses_tokens = hasattr(planner, "tokens")
-    budget = Budget(cfg.budget_s, cfg.max_experiments, cfg.max_tokens if uses_tokens else 0)
+    limits = saved.get("limits") or config
+    budget = Budget(limits["budget_s"], limits["max_experiments"], limits["max_tokens"] if uses_tokens else 0)
     budget.started -= saved.get("elapsed_s", 0)
-    budget.experiments = sum(e["status"] != "rejected" and e["stage"] != "ensemble"
-                             for e in saved.get("experiments", []))
+    budget.experiments = _spent(saved.get("experiments", []))
+    budget.tokens = saved.get("planner_tokens", 0)
     if uses_tokens:
-        planner.tokens = saved.get("planner_tokens", 0)
+        planner.tokens = budget.tokens
         planner.calls = saved.get("planner_calls", [])
-        budget.tokens = planner.tokens
     experiments: list[dict] = saved.get("experiments", [])
     sweep = isinstance(planner, OptunaPlanner)
     if sweep:
-        planner.start(cfg.seed, prof, experiments)
+        # Its sampler learns only from trials it asked for itself.
+        # ponytail: other planners' scores are left out. Add them with study.add_trial if sweeps after another planner start too cold.
+        spans = zip(extra["rounds"], [*(r["from"] for r in extra["rounds"][1:]), None]) if more else [({"planner": "optuna", "from": 0}, None)]
+        planner.start(cfg.seed, prof, [e for r, end in spans if r["planner"] == "optuna" for e in experiments[r["from"]:end]])
+    elif more and hasattr(planner, "continue_from"):
+        planner.continue_from(prof, experiments[:first])
+    goals = (planner if manual else ManualPlanner.model_construct(
+        **{k: (extra.get("goals") or extra["queue"]).get(k) for k in ("latency_ms", "size_mb")})
+        if extra.get("goals") or extra.get("queue") else None)
+    if more and goals:   # the limits of today's queue judge every model in the run
+        for e in experiments:
+            if e["status"] == "ok":
+                e["meets_goals"] = goals.meets(e)
     best = float("-inf")
     since_improvement = 0
     rejections_in_a_row = 0
@@ -209,7 +303,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     fingerprints: dict[str, int] = checkpoint.get("fingerprints", {})
     combined = saved.get("ensemble")   # what the ensemble step found, once it has run
     if hasattr(planner, "_i"):
-        planner._i = sum(e["stage"] == "iterate" for e in experiments)
+        planner._i = sum(e["stage"] == "iterate" for e in experiments[first:])
 
     def progress(status="searching"):
         board = _leaderboard(experiments, metric)
@@ -221,21 +315,24 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                 "shuffle": not ordered, "seed": cfg.seed, "metric": metric,
                 "higher_is_better": True, "holdout_rows": 0 if hold is None else len(hold)},
             "elapsed_s": round(budget.elapsed, 2), "planner_tokens": budget.tokens,
-            "planner_calls": getattr(planner, "calls", []),
+            "planner_calls": getattr(planner, "calls", saved.get("planner_calls", [])),
             "checkpoint": {"best": best if best != float("-inf") else None,
                 "since_improvement": since_improvement, "rejections_in_a_row": rejections_in_a_row,
                 "fingerprints": fingerprints},
         }
         if combined:
             record["ensemble"] = combined
-        if manual:
+        if manual and not more:
             record["queue"] = recipe["planner"]["queue"]
-            record["selection"] = planner.summary([e for e in experiments if e["status"] == "ok"]) if board else ""
+        if goals:
+            record["selection"] = goals.summary([e for e in experiments if e["status"] == "ok"]) if board else ""
+        if more:
+            record |= extra | {"planner": extra["rounds"][0]["planner"]}
         if status == "finalizing":
             record["stop_reason"] = saved.get("stop_reason", stop_reason)
             if saved.get("holdout"):
                 record["holdout"] = saved["holdout"]
-        write_json(out_dir / "run.json", record)
+        write_json(state, record)
         return record
 
     def upcoming():
@@ -253,6 +350,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                        "holdout_rows": 0 if hold is None else len(hold)},
         "limits": {"budget_s": budget.budget_s, "max_experiments": budget.max_experiments,
                    "max_tokens": budget.max_tokens},
+        **({"round": {"from": first, **({"queue": recipe["planner"]["queue"]} if manual else {})}} if more else {}),
     })
 
     def record_and_emit(record: dict) -> None:
@@ -286,8 +384,9 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
         }
         component = None
         if manual:
-            component = planner.candidates[index].component
-            record.update(planner.candidates[index].model_dump(exclude={"plan", "component"}))
+            item = planner.candidates[index - first]
+            component = item.component
+            record.update(item.model_dump(exclude={"plan", "component"}))
         reasons = policy.check(plan, prof, cfg.allow)
         if reasons:
             record |= {"status": "rejected", "rejection_reasons": reasons}
@@ -360,14 +459,21 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                                      predictions=out_dir / f"oof-{record['id']}.parquet")
             if ExperimentPlan(**record["plan"]).uses_torch():
                 record["engine"] = {"torch": torch_version()}
-            if manual:
-                record["meets_goals"] = planner.meets(record)
+            if goals:
+                record["meets_goals"] = goals.meets(record)
             record["status"] = "ok"
         except Pruned as exc:
             record.update(status="pruned", fold_scores=exc.scores, error=str(exc))
         except Exception as exc:  # a candidate that blows up is evidence, not a crash
             record |= {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         return record
+
+    if more and "checkpoint" not in saved:   # a new round knows what the run has tried and how good it got
+        best = max((e["score"] for e in experiments if e["status"] == "ok"), default=best)
+        for e in experiments:
+            if e["status"] != "rejected" and not e.get("component"):
+                pipe, _ = construct(ExperimentPlan(**e["plan"]))
+                fingerprints.setdefault(str(pipe.get_params(deep=True)), e["id"])
 
     try:
         if manual and saved.get("status") != "finalizing":
@@ -381,7 +487,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                                for e in experiments):
                             stop_reason = "goal_reached"
                             break
-                    if len(experiments) >= len(planner.candidates):
+                    if len(experiments) - first >= len(planner.candidates):
                         stop_reason = "queue_complete"
                         break
                     if experiments and (out_dir / ".stop").exists():
@@ -391,14 +497,14 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                         (out_dir / ".pause").unlink()
                         paused = progress()
                         paused["paused"] = True
-                        write_json(out_dir / "run.json", paused)
+                        write_json(state, paused)
                         return paused
                     if budget.exhausted():
                         stop_reason = budget.exhausted()
                         break
                     start = len(experiments)
                     batch = [attempt(item.plan, "baseline" if i == 0 else "manual", index=i, pool=pool)
-                             for i, item in enumerate(planner.candidates[start:start+planner.workers], start)]
+                             for i, item in enumerate(planner.candidates[start-first:start-first+planner.workers], start)]
                     results = [job if isinstance(job, dict) else job.result() for job in batch]
                     experiments.extend(results)
                     budget.experiments += sum(r["status"] != "rejected" for r in results)
@@ -436,7 +542,7 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                 stop_reason = f"planner_error: {type(exc).__name__}: {exc}"
                 break
             finally:
-                budget.tokens = getattr(planner, "tokens", 0)
+                budget.tokens = getattr(planner, "tokens", budget.tokens)
 
             progress()
             if plan is None:
@@ -471,6 +577,17 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
         (out_dir / ".stop").unlink(missing_ok=True)
         (out_dir / ".pause").unlink(missing_ok=True)
 
+    if more and len(experiments) == first:   # nothing to add, so the finished run stands
+        done = json.loads((out_dir / "run.json").read_text())
+        if first == previous["experiments"]:
+            (out_dir / ROUND).unlink()
+        if stop_reason != "stopped_by_user":
+            why = {"goal_reached": "a model in this run already meets the score target",
+                   "planner_exhausted": "the planner had nothing new to try",
+                   "consecutive_rejections": "the gate rejected three plans in a row"}.get(stop_reason, stop_reason)
+            raise RuntimeError(f"No models were added: {why}.")
+        return done
+
     # 3b. Average the leaders. The planner has no say here: saved validation
     # predictions decide whether an ensemble is worth measuring at all.
     if (cfg.ensemble and not manual and not combined and stop_reason != "stopped_by_user"
@@ -488,7 +605,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
             elif plan:
                 record = attempt(plan, "ensemble")
                 record["members"] = combined["members"]
-                record_and_emit(record)
+                if not more or record["status"] != "rejected":   # the run may hold this very mix already
+                    record_and_emit(record)
         except KeyboardInterrupt:
             stop_reason = "stopped_by_user"
             combined = {"status": "skipped", "reason": "Stopped before an ensemble was measured."}
@@ -496,11 +614,14 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     # 4. Stop and package
     emit({"event": "status", "text": "Refitting the winner" if replay else "Refitting the winner and scoring the holdout"})
     leaderboard = _leaderboard(experiments, metric)
+    # The note explains the winning mix, or why there is none. An earlier mix that still wins keeps its own.
+    if previous.get("ensemble") and (not combined or leaderboard[0]["stage"] == "ensemble" and leaderboard[0]["id"] <= first):
+        combined = previous["ensemble"]
     run_record = progress("finalizing")
     run_record["stop_reason"] = saved.get("stop_reason", stop_reason)
     if saved.get("holdout"):
         run_record["holdout"] = saved["holdout"]
-    write_json(out_dir / "run.json", run_record)
+    write_json(state, run_record)
 
     if not leaderboard:
         run_record["winner"] = None
@@ -511,7 +632,10 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     winner = leaderboard[0]
     winning = next(e for e in experiments if e["id"] == winner["id"])
     winning_plan = ExperimentPlan(**winning["plan"])
-    custom = planner.candidates[winner["id"] - 1].component if winning.get("component") else None
+    custom = None
+    if winning.get("component"):
+        from .developer import component_source   # developer imports this module
+        custom = Component(**component_source(run_record, winning["component"]["version"]))
     pipe, _ = construct(winning_plan, custom)
 
     run_record["winner"] = winner
@@ -526,12 +650,16 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     if replay:
         run_record["replay"] = reproduce.compare(replay, run_record, recipe["environment"])
     spread = tools.run_range(out_dir, run_record, {"task": prof["task"]})
+    if previous.get("holdout") and winner["id"] == previous["winner"]["id"]:
+        run_record["holdout"] = previous["holdout"]   # the same model; its one score stands
     if not replay and hold is not None and "holdout" not in run_record:
         raw = tools.score_holdout(pipe, X, y, hold, cfg.target, scoring, cfg.seed, spread)
         run_record["holdout"] = {"rows": len(hold), "score": round(_display(raw["score"], metric), 6),
                                  "interval": _span(raw["interval"], metric),
-                                 **({"covered": raw["covered"]} if "covered" in raw else {})}
-        write_json(out_dir / "run.json", run_record)
+                                 **({"covered": raw["covered"]} if "covered" in raw else {}),
+                                 # Each further winner scored on these rows makes picking by that score less fair.
+                                 **({"uses": previous["holdout"].get("uses", 1) + 1} if previous.get("holdout") else {})}
+        write_json(state, run_record)
 
     # The holdout has done its one job; the packaged model learns from every row.
     fitted = tools.train(pipe, full.drop(columns=[cfg.target]), full[cfg.target])
@@ -561,18 +689,35 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                 clock["example"] = str(s.iloc[-1])
             schema["columns"].append(clock)
     schema["split_columns"] = split_cols      # accepted but ignored at predict time
-    run_record["artifacts"] = tools.package(fitted, schema, run_record, leaderboard, out_dir, by_value=bool(custom))
-    run_record["package_bytes"] = (out_dir / "predictor.joblib").stat().st_size
-    (out_dir / "report.md").write_text(_report(run_record, leaderboard))
-    run_record["artifacts"]["report.md"] = str(out_dir / "report.md")
-    (out_dir / "report.html").write_text(report.html(run_record, out_dir))
-    run_record["artifacts"]["report.html"] = str(out_dir / "report.html")
+    run_record["finished_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if more:
+        run_record["rounds"] = [*extra["rounds"][:-1], _outcome(run_record, extra["rounds"][-1])]
+        for key in ("recipe", "previous"):
+            run_record.pop(key)
+    # A round packages to one side, so the finished model is whole until the new one is.
+    staged = out_dir / ".next" if more else out_dir
+    run_record["artifacts"] = tools.package(fitted, schema, run_record, leaderboard, staged, by_value=bool(custom))
+    run_record["package_bytes"] = (staged / "predictor.joblib").stat().st_size
+    (staged / "report.md").write_text(_report(run_record, leaderboard))
+    (staged / "report.html").write_text(report.html(run_record, out_dir))
+    run_record["artifacts"] = {name: str(out_dir / name) for name in (*run_record["artifacts"], "report.md", "report.html")}
+    env = recipe["environment"]
+    if more:
+        # The recipe keeps the settings the run began with, and the versions that measured its winner.
+        if winner["id"] <= previous["experiments"]:
+            env = previous["environment"]
+        write_json(staged / "recipe.json", {**json.loads((out_dir / "recipe.json").read_text()), "environment": env})
+        (staged / "run.json").unlink()
+        for file in staged.iterdir():
+            os.replace(file, out_dir / file.name)
+        staged.rmdir()
     run_record["out_dir"] = str(out_dir)
     run_record["status"] = "completed"
-    run_record["finished_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    run_record["evidence"] = reproduce.seal(out_dir, run_record, recipe["environment"])
+    run_record["evidence"] = reproduce.seal(out_dir, run_record, env)
     run_record.pop("checkpoint", None)
     write_json(out_dir / "run.json", run_record)
+    if more:
+        (out_dir / ROUND).unlink()
     return run_record
 
 
@@ -665,7 +810,8 @@ def _holdout_note(run_record: dict) -> list[str]:
         return [f"Offline replay — {run_record['replay']['status']}. No holdout score was computed.", ""]
     if not h:
         return []
-    return [f"Holdout ({h['rows']} rows, never seen by the search, scored once): "
+    scored = "scored once" if h.get("uses", 1) == 1 else f"scored for {h['uses']} winners as models were added"
+    return [f"Holdout ({h['rows']} rows, never seen by the search, {scored}): "
             f"**{h['score']:.6g}**{_between(h.get('interval'))}.", ""]
 
 

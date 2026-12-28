@@ -232,9 +232,18 @@
   <dialog id="rename" aria-labelledby="rename-title"><form id="rename-form">
     <h2 id="rename-title">Rename run</h2>
     <label>Name<input name="name" maxlength="80" autofocus></label>
-    <p class="dim">Leave it blank to go back to the name of the winning model.</p>
+    <p class="dim">Leave it blank to name it after its winner and how many models it tried.</p>
     <p class="error" role="alert"></p>
     <div class="actions"><button class="btn" type="button" data-action="cancel">Cancel</button><button class="btn primary">Save name</button></div>
+  </form></dialog>
+  <dialog id="extend" aria-labelledby="extend-title"><form id="extend-form">
+    <h2 id="extend-title">Try more models</h2>
+    <p>They join this run on the same rows and folds, and its winner is picked again. The current model stays in use until then.</p>
+    <label>Planner<select name="planner"></select></label>
+    <label>More experiments<input name="maxExperiments" type="number" min="1" max="200" required></label>
+    <label>Time limit in seconds<input name="budget" type="number" min="10" max="86400" required></label>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button class="btn" type="button" data-action="cancel">Cancel</button><button class="btn primary">Start</button></div>
   </form></dialog>
   <dialog id="palette" aria-label="Command palette">
     <input type="search" autofocus id="command" placeholder="Find a command, project or run…" aria-label="Find a command, project or run" role="combobox" aria-expanded="true" aria-controls="results" autocomplete="off">

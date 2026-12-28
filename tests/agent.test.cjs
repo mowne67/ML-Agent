@@ -49,7 +49,10 @@ test('each thread holds its own proposal, and an assistant\'s arrive through the
 });
 
 test('approval trains the queue as edited, once, and records which suggestions were kept',async t=>{
-  const {lab,id,launches}=fixture(t);
+  const {lab,id,launches,runs}=fixture(t);
+  // Another queue gave the run a new winner meanwhile. The suggestions can still be approved.
+  const file=path.join(runs,'base','run.json');
+  fs.writeFileSync(file,JSON.stringify({...JSON.parse(fs.readFileSync(file)),winner:{id:2}}));
   const kept={plan:{model:'logreg',hyperparams:{C:2}},source:'offline proposal review #2'}, own={plan:{model:'rf'},source:''};
   const action={action:'approve',id:'review',queue:{candidates:[own,kept,kept],score_target:.8},budget:90};
   for (const candidates of [[own],[{...kept,source:'offline proposal other #1'}],undefined])

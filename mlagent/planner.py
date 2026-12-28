@@ -208,9 +208,25 @@ class FakePlanner:
 
     def __init__(self) -> None:
         self._i = 0
+        self._plans: list[ExperimentPlan] | None = None
+
+    def continue_from(self, prof: dict, history: list[dict]) -> None:
+        """Plans for a run that already has models: families it never tried, then
+        variations of each model it has, best first."""
+        seen = {e["plan_hash"] for e in history if e["status"] != "rejected"}
+        scored = sorted((e for e in history if e["status"] == "ok" and not e.get("component")),
+                        key=lambda e: -e["score"])
+        self._plans = []
+        for plan in [*_sequence(prof), *(v for e in scored for v in refine(ExperimentPlan(**e["plan"])))]:
+            if plan.hash() not in seen:
+                seen.add(plan.hash())
+                self._plans.append(plan)
+
+    def _queue(self, prof: dict) -> list[ExperimentPlan]:
+        return _opening(prof) if self._plans is None else self._plans
 
     def propose(self, prof: dict, history: list[dict]) -> ExperimentPlan | None:
-        plans = _opening(prof)
+        plans = self._queue(prof)
         if self._i >= len(plans):
             return None
         plan = plans[self._i]
@@ -218,7 +234,7 @@ class FakePlanner:
         return plan
 
     def upcoming(self, prof: dict) -> list[str]:
-        return [p.label() for p in _opening(prof)[self._i:]]
+        return [p.label() for p in self._queue(prof)[self._i:]]
 
 
 # One setting per family that moves the bias-variance trade-off, and values worth a look.

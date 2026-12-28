@@ -61,6 +61,11 @@ Before profiling, 20% of rows are set aside (`--holdout`, `0` disables). The sea
 never sees them; the winner is scored on them once, and that score is the honest
 estimate in the report. The packaged predictor is then refit on every row.
 
+A run is one question: this table, this target, this metric and this split. Every
+model tried for it is an experiment in that run, and the best one is its winner. Change
+the question and you need another run, because the scores can no longer be compared. To
+try more models on the same question, [add them to the run](#try-more-models).
+
 A run stops at 14 experiments (`--max-experiments`) or five minutes (`--budget`),
 whichever comes first. Planners that react to results also stop after three
 experiments without improvement (`--patience`). The offline and Optuna planners
@@ -240,8 +245,8 @@ says that one was not found, install that tool or choose another at the top of t
 
 The left rail is a tree. Under the project's name is what belongs to the whole project:
 **Overview**, **Data Studio**, **Experiments**, **Code** and **Production**. Under **Runs** are
-the project's runs, grouped by data and target, with the model that won, the date and the
-score. The open run is outlined and kept in view. **+ New**, beside **Runs**, opens
+the project's runs, grouped by data and target. Each is named after its winner and how many
+models it tried, such as **Random forest, best of 14**, with the score and the date. The open run is outlined and kept in view. **+ New**, beside **Runs**, opens
 **New run**, whose steps are **Data**, **Target**, **Features** (optional) and **Start**. A
 finished run's page has the same name as its row in the list, and holds what you do with that
 run: the tabs **Results**, **Diagnose**, **Try it** and **Reproduce**, and links that open it in **Experiments** and **Code**.
@@ -782,7 +787,7 @@ They omit feature values, holdout rows and the training-only window of time spli
 yourself, ask for suggestions, or mix both in one queue. It holds what used to be Agent Lab and a
 run's Experiments tab.
 
-**Reference run** is the run you branch from. It starts on the run you opened last. **Experiments** on
+**Reference run** is the run your candidates join. It starts on the run you opened last. **Experiments** on
 a run's page opens this page with that run chosen, and **Design a neural network** adds a network too.
 Only completed runs with a saved recipe are listed.
 
@@ -790,12 +795,13 @@ The queue starts with the winner as the pinned baseline. Duplicate it, start a n
 previous model from **Candidate history**. Edit its model, hyperparameters,
 imputation, scaling, categorical encoding and dropped columns. Required exclusions
 carry over from the parent. Add a hypothesis, notes and tags to explain each change.
-Every run and thread keeps its own draft in the local desktop profile. Launching saves the queue in the child
-run's recipe, leaving the parent unchanged. A branch also starts with its parent's run settings,
-such as a size limit, until you change them under **Run settings**.
+Every run and thread keeps its own draft in the local desktop profile. When a queue finishes, the next one
+starts from the run's winner and keeps any candidate that did not train. Run settings, such as a size
+limit, stay until you change them under **Run settings**.
 
-- **Run queue as branch** verifies the original data fingerprint and reuses the
-  parent validation settings. The policy and duplicate checks apply to every slot.
+- **Run queue** trains the new candidates in the same run, on its rows and folds, and
+  picks the winner again from all its models. Candidates the run already has are skipped.
+  The policy and duplicate checks apply to every slot. See [Try more models](#try-more-models).
   Pinning a baseline sets its position, without giving it preference in selection.
 - Choose one or two candidates per batch. The time budget is checked between
   batches. **Pause queue** checkpoints the active batch without scoring the holdout.
@@ -808,7 +814,7 @@ such as a size limit, until you change them under **Run settings**.
   after packaging.
 - Search history by model, tags, notes or hypothesis. Pin a comparison reference
   and compare paired folds across compatible runs in the same project. Select
-  using validation evidence. Repeatedly choosing between branches by their shared
+  using validation evidence. Repeatedly choosing between runs by their shared
   holdout scores can bias the estimate.
 
 ### Suggest candidates
@@ -821,16 +827,16 @@ schema and validation summaries to the selected provider. The planner payload
 omits raw rows and holdout scores. Keep sensitive details out of your notes.
 
 Suggestions join the queue, marked **Suggested**. Edit or remove them like any other candidate and add your
-own beside them. **Add back removed** restores the ones you took out. Nothing trains until you choose **Run queue as branch**,
+own beside them. **Add back removed** restores the ones you took out. Nothing trains until you choose **Run queue**,
 which approves the suggestions still in the queue. **Dismiss suggestions** drops them all. Open suggestions
 survive a restart. The planner skips
 previously scored pipelines on compatible splits and recently dismissed plans
 for the same reference.
 
 The queue runs from top to bottom, and the baseline is first unless you move it. The time budget and the optional CV target
-are checked between batches, so a fit can exceed the budget and the baseline can end
-the search early. Enter error targets in positive units.
-Branches reuse the original holdout, so reserve independent data for a final
+are checked between batches, so a fit can exceed the budget. If a model in the
+run already meets the target, nothing trains. Enter error targets in positive units.
+Each new winner is scored on the same held-out rows, so reserve independent data for a final
 assessment if you use holdout results to guide later decisions.
 
 ### Project memory and decisions
@@ -857,6 +863,31 @@ runs that one file in MLAgent's environment, so its imports must be installed
 there and it cannot import sibling files. Portable replay archives and ONNX export
 refuse these runs, because archives never carry code. Add the packages your
 component imports to the exported FastAPI bundle's `requirements.txt`.
+
+### Try more models
+
+**Try more models** on a finished run continues its search. Choose a planner, how many more
+experiments and a time limit. The planner sees every score so far. The new models join the
+same leaderboard, an ensemble of the leaders is looked for again, and the winner is picked
+from all of them. **Run queue** in **Experiments** adds models the same way. From
+the command line:
+
+```bash
+uv run mlagent extend runs/<id> --planner optuna --max-experiments 10 --budget 300
+```
+
+- The current winner and its predictor stay in use until the new models are done. If you
+  stop, or it fails, what the run had is still there. An interrupted search shows **Resume**
+  on the run's page.
+- If the winner changes, the new one is scored once on the held-out rows. The page then says
+  how many winners those rows have scored, because picking the best of them is optimistic.
+  If it does not change, its held-out score stands and the rows are not used again.
+- Versions you registered keep the model they were registered with. Register the run again
+  to add its new winner as the next version.
+- Scores must stay comparable. If the data changed, a replay made the run, or scikit-learn,
+  pandas, NumPy, SciPy, XGBoost, LightGBM or CatBoost was updated since, the run takes no
+  more models. **Run queue** then trains a separate run linked to this one and
+  says why. **Fork run** starts one with other settings.
 
 ## Code and visual pipelines
 
@@ -1063,7 +1094,7 @@ uv run mlagent resume runs/<id>
 Resume checks that the data, settings, MLAgent code and library versions match. It keeps finished
 experiments, planner usage and stop counters. An experiment interrupted during fitting
 runs again. If packaging was interrupted, recovery reuses any holdout score already saved.
-A run that finished packaging is complete. Older runs created without recipes remain readable.
+A run that finished packaging is complete, and [can still take more models](#try-more-models). Older runs created without recipes remain readable.
 
 Use **More actions** → **Fork run** to start a linked attempt with inherited settings. Its page compares
 its winner against the parent on matching cross-validation folds. A changed dataset,
