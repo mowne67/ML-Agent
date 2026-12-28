@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .planner import network_label
+
 METRICS = {"roc_auc": "ROC AUC", "root_mean_squared_error": "RMSE", "mean_absolute_error": "MAE", "r2": "R²", "f1": "F1"}
 SHOWN = 12
 # The words the app uses for each family.
@@ -59,7 +61,7 @@ def _title(experiment: dict) -> str:
     if plan.get("members"):
         return "Ensemble of " + ", ".join(MODELS[m["plan"]["model"]] for m in plan["members"])
     net = plan.get("network")
-    details = ["-".join(str(layer["units"]) for layer in net["layers"]) + " " + net["activation"]] if net else []
+    details = [network_label(net)] if net else []
     details += [f"{k.replace('_', ' ')} {v:g}" for k, v in sorted(plan["hyperparams"].items())]
     details += [f["name"] for f in plan.get("features", [])]
     return MODELS.get(plan["model"], plan["model"]) + (f" ({', '.join(details)})" if details else "")

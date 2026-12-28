@@ -700,6 +700,7 @@ body:not(.in-settings) :is(#settings-nav, [data-action=settings-back]), .in-sett
 .setting + .setting, #chat-custom .setting { border-top: 1px solid var(--rule); }
 .setting > span { min-width: 0; overflow-wrap: anywhere; }
 .setting small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--dim); }
+.setting small:empty { margin: 0; min-height: 0; }
 .setting select { flex: none; width: 190px; max-width: 50%; }
 #run-defaults select { width: 300px; }
 .setting :is(select, input) { font-weight: 400; }

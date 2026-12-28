@@ -6,6 +6,8 @@
   finished run, then add, drag, resize and remove its layers in a drawing. The same editor is in
   **Experiments** and in Code's **Pipeline graph**. It scales its own inputs and target, and there is
   nothing to install.
+- Train networks with PyTorch, for dropout, batch normalization, more activations and a separate activation
+  for each layer. Install it in **Settings** → **Engines**. The finished model runs without it.
 - Merge **Agent Lab** into **Experiments**, now one page in the left rail. Choose the run to branch from, then
   design candidates, ask for suggestions, or mix both in one queue. Suggestions can now be edited before
   they train. Project memory, past decisions and saved queues carry over.

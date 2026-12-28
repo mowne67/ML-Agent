@@ -167,6 +167,7 @@ the list. Choices are saved as you make them.
 - **New runs** sets what a new setup starts with: planner, rows for the final check, time limit,
   experiment limit, ensemble, and starting from earlier runs. A setup that already has a table keeps
   its values. **Restore defaults** goes back to MLAgent's own.
+- **Engines** installs or removes [PyTorch](#pytorch) for neural networks.
 - **Assistant** has the agent, permissions, model, reasoning and mode. They are the same choices as in
   the assistant panel, so a change in one place shows in the other.
 - **Connections** switches on [outside services](#assistant-connections) for the assistant.
@@ -594,23 +595,48 @@ inputs, each hidden layer and the output.
 - **+** between two layers adds one. Click a layer to set its neurons with the slider or
   the number box, move it or remove it. Dragging a layer onto another moves it too. More dots
   mean more neurons, on a log scale. **Small**, **Balanced**, **Wide** and **Deep** are starting points.
-- A network has 1 to 8 hidden layers of 1 to 512 neurons, and one activation for all of them:
-  ReLU, Tanh or Sigmoid. The weight count estimates how much it has to learn. A network with
+- A network has 1 to 8 hidden layers of 1 to 512 neurons. With the built-in engine they share one
+  activation: ReLU, Tanh or Sigmoid. [PyTorch](#pytorch) adds more settings. The weight count estimates how much it has to learn. A network with
   far more weights than rows can memorize the table.
 - **Stop early** holds back a random tenth of the training rows and stops when they stop
   improving. It starts switched on in **Experiments** for tables of 300 rows or more, and off in Code.
-  It is not available when rows are split by time or group. A class with one row in a training fold makes it fail.
+  It is not available when rows are split by time or group. With the
+  built-in engine, a class with one row in a training fold makes it fail.
 - **Hyperparameters** are the learning rate, `alpha` (weight decay), `max_iter` (the most passes over
   the rows) and batch size. Blank ones use the scikit-learn defaults: 0.001, 0.0001, 200 and up to 200 rows.
 - The network scales its own inputs, and a numeric target, so there is no **Scale** setting.
 - Large networks are slow on many rows. The time budget is only checked between candidates, so
   start small.
 
-Networks train on the processor with scikit-learn, so there is nothing to install. They reproduce,
+The built-in engine is scikit-learn, so there is nothing to install. Networks train on the processor. They reproduce,
 register, serve and export as a FastAPI bundle like other models, and can join an ensemble. ONNX export
-covers classification networks on numeric inputs without class balancing. Regression networks need the FastAPI bundle. The planners, Optuna
+covers built-in classification networks on numeric inputs without class balancing. Regression and PyTorch networks need the FastAPI bundle. The planners, Optuna
 and the offline sequence do not propose networks. In a plan, a network is `"model": "mlp"` with
 `"network": {"layers": [{"units": 64}, {"units": 32}], "activation": "relu", "early_stopping": true}`.
+
+#### PyTorch
+
+Choose **Engine** → **PyTorch** under **Whole network** to give each layer settings of its own:
+
+- **Activation of this layer**, or the same as the network. Leaky ReLU, GELU and SiLU join the list.
+- **Dropout** switches off a random share of the layer's neurons at each training step, from 0 to 90%.
+  It helps when a network memorizes the table.
+- **Batch normalization** rescales what enters the activation. It often steadies deep networks.
+
+The drawing shows these under each layer. Going back to **Built-in** removes them.
+
+PyTorch is optional. Install it in **Settings** → **Engines**: about 125 MB to download and 600 MB on disk on a Mac,
+or up to 250 MB and 1 GB on Linux. It goes into `engines/pytorch` in the MLAgent folder, app updates keep it,
+and **Remove** deletes it. It needs Python 3.11 or newer, which the downloaded app has. Without it you can still design the network, but
+the queue does not start until it is installed.
+
+MLAgent trains PyTorch networks in a separate process, on one processor core. The first network of a run
+waits a second or two for PyTorch to load, and the setup and training steps differ from the built-in engine's, so the same layers
+score differently. The saved model holds only the weights, so it serves, scores and exports without
+PyTorch. Rebuilding it in **Reproduce** does need PyTorch, and lists a different version as a change. Graphics cards are not used.
+
+In a plan, add `"engine": "pytorch"` to the network, and `"activation"`, `"dropout"` (0 to 0.9) or
+`"batch_norm": true` to a layer. From the command line, PyTorch installed in MLAgent's own Python environment works too.
 
 ### Ensemble of the leaders
 

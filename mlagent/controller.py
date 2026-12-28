@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from . import ensemble, policy, tools, report, reproduce, features
+from .engines import torch_version
 from .persistence import dataset_id, environment, run_lease, write_json
 from .experiments import ManualPlanner
 from .search import OptunaPlanner, Pruned
@@ -357,6 +358,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                                      groups=groups, ordered=ordered,
                                      prune=planner.check if sweep and record["stage"] == "iterate" else None,
                                      predictions=out_dir / f"oof-{record['id']}.parquet")
+            if ExperimentPlan(**record["plan"]).uses_torch():
+                record["engine"] = {"torch": torch_version()}
             if manual:
                 record["meets_goals"] = planner.meets(record)
             record["status"] = "ok"

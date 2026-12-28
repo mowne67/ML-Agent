@@ -64,11 +64,21 @@ class Feature(BaseModel):
         return self.model_dump(exclude_none=True)
 
 
+Activation = Literal["relu", "tanh", "logistic", "leaky_relu", "gelu", "silu"]   # the first three are scikit-learn's
+
+
 class Layer(BaseModel):
-    """One hidden layer. An object rather than a number, so a layer can gain settings of its own."""
+    """One hidden layer. Everything but its size needs the PyTorch engine."""
     model_config = ConfigDict(extra="forbid")
 
     units: int = Field(ge=1, le=512)
+    activation: Activation | None = None   # None follows the network
+    dropout: float = Field(default=0, ge=0, le=.9)
+    batch_norm: bool = False
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler):
+        return {k: v for k, v in handler(self).items() if k == "units" or v}
 
 
 class Network(BaseModel):
@@ -76,11 +86,29 @@ class Network(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     layers: list[Layer] = Field(min_length=1, max_length=8)
-    activation: Literal["relu", "tanh", "logistic"] = "relu"
+    activation: Activation = "relu"
     early_stopping: bool = False   # watch a random tenth of the training rows and stop when they stop improving
+    engine: Literal["sklearn", "pytorch"] = "sklearn"
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler):
+        data = handler(self)
+        if self.engine == "sklearn":
+            data.pop("engine", None)
+        return data
 
     def label(self) -> str:
-        return "-".join(str(layer.units) for layer in self.layers) + " " + self.activation
+        return network_label(self.model_dump())
+
+
+def network_label(net: dict) -> str:
+    """The same words as networkText in gui/network.js."""
+    layers = net["layers"]
+    own = [layer.get("activation") or net["activation"] for layer in layers]
+    return " ".join(["-".join(str(layer["units"]) for layer in layers), own[0] if len(set(own)) == 1 else "/".join(own),
+                     *["dropout"] * any(layer.get("dropout") for layer in layers),
+                     *["batch norm"] * any(layer.get("batch_norm") for layer in layers),
+                     *["PyTorch"] * (net.get("engine") == "pytorch")])
 
 
 class Member(BaseModel):
@@ -126,6 +154,9 @@ class ExperimentPlan(BaseModel):
         body = self.model_dump(exclude={"rationale"})
         body["drop_columns"] = sorted(body["drop_columns"])
         return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
+
+    def uses_torch(self) -> bool:
+        return any(p.network and p.network.engine == "pytorch" for p in [self, *(m.plan for m in self.members)])
 
     def label(self) -> str:
         if self.members:
