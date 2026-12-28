@@ -91,8 +91,8 @@ function runThreads(run) {
 const liveNote = live => live.error ? 'Run failed' : !live.running ? 'Finishing' : live.limits ? `${live.budget.experiments} of ${live.limits.max_experiments}` : 'Starting';
 function threadState(t, waiting) {
   const key = threadKey(t.id), links = desk().links?.[t.id] || [], live = projectLive();
-  if (chat.asking === key) return ['needs', 'Asks to continue'];
-  if (chat.working === key || chat.queue.some(q => q.thread === key)) return ['working', 'Working'];
+  if (chat.asking.has(key)) return ['needs', 'Asks to continue'];
+  if (inChat(key)) return ['working', 'Working'];
   if (live && links.includes(live.dir)) {
     return [live.error ? 'needs' : 'working', liveNote(live)];
   }
@@ -145,7 +145,7 @@ function renderResearch() {
 
 // A thread holds its own setup, so an action on that setup keeps you there. The agent does not: its replies find their thread.
 const setupBusy = () => state.form.busy || studioState().busy || labState().busy || xpRun()?.studio.busy || xpRun()?.studio.testing;
-const threadBusy = () => setupBusy() || chat.working || chat.queue.length;
+const threadBusy = () => setupBusy() || inChat(chat.thread);
 
 function changeThread(id, branch = false, open) {
   const d = desk();
@@ -243,7 +243,7 @@ function updateGoalButton() {
   const text = chatInput.value.trim();
   const d = labState();
   $('chat-goal').hidden = state.view === 'project' || !text || text[0] === '/' || text.length > 1000 || chat.files.length > 0 || !!d.busy ||
-    !!labPending() || !!chat.working || !labParents().length;
+    !!labPending() || chat.working.has(chat.thread) || !labParents().length;
 }
 
 function bindResearch() {

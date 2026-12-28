@@ -59,16 +59,17 @@ function agentLab({ root, projects, python, runs, start }) {
       proc.stdin.end(JSON.stringify(payload));
     });
   }
-  // Proposals an assistant left through its tools. Each becomes the open proposal of its thread.
-  function collect(id) {
+  // Proposals an assistant left through its tools in one thread. What another thread's assistant left waits for that one.
+  function collect(id, owner='main') {
     const inbox = path.join(runs, '.workspace', projects.project(id).id + '.proposals');
     const state = read(id), added = [];
     for (const name of fs.existsSync(inbox) ? fs.readdirSync(inbox).filter(n=>n.endsWith('.json')).sort() : []) {
       const src = path.join(inbox,name);
       try {
         const {thread,...plan} = JSON.parse(fs.readFileSync(src,'utf8'));
+        if (thread!==owner) continue;
         parent(id,plan.dir);
-        if (/^(main|[a-f0-9-]{36})$/.test(thread) && typeof plan.id==='string' && Array.isArray(plan.plans)
+        if (typeof plan.id==='string' && Array.isArray(plan.plans)
             && typeof plan.objective==='string' && !state.pending[thread]) {
           state.pending[thread]=plan;
           added.push({thread,plan});
@@ -79,13 +80,13 @@ function agentLab({ root, projects, python, runs, start }) {
     if (added.length) save(id,state);
     return {state,added};
   }
-  // Cards an assistant left through its tools. A card only fills in a page of the app, and is checked here again because
+  // Cards an assistant left through its tools in one thread. A card only fills in a page of the app, and is checked here again because
   // the file could come from anywhere. A run plan names a table the person already has: a sample, a dataset version of
   // this project, or a file they attached to the conversation. The others name a run or a version of this project.
   const SAMPLES = ['demo:breast_cancer','demo:wine','demo:diabetes'];
   const METRICS = {classification:['accuracy','balanced_accuracy','f1_macro','f1_weighted','neg_log_loss'],
     regression:['neg_root_mean_squared_error','neg_mean_absolute_error','r2']};
-  function collectCards(id, attached=[]) {
+  function collectCards(id, thread, attached=[]) {
     const owner = projects.project(id).id, inbox = path.join(runs,'.workspace',owner+'.cards');
     const datasets = path.join(runs,'.workspace','datasets',owner), cards = [];
     const text = (v,max) => typeof v==='string' && v.length<=max;
@@ -108,13 +109,15 @@ function agentLab({ root, projects, python, runs, start }) {
     for (const name of fs.existsSync(inbox) ? fs.readdirSync(inbox).filter(n=>n.endsWith('.json')).sort() : []) {
       const src = path.join(inbox,name);
       try {
-        const c = JSON.parse(fs.readFileSync(src,'utf8')), card = Object.hasOwn(kinds,c.kind) && kinds[c.kind](c);
-        if (card && /^(main|[a-f0-9-]{36})$/.test(c.thread) && /^[a-f0-9]{32}$/.test(c.id) && text(c.reason,600) && c.reason)
-          cards.push({thread:c.thread, created:Number(c.created)||0, card:{id:c.id, kind:c.kind, ...card, reason:c.reason}});
+        const c = JSON.parse(fs.readFileSync(src,'utf8'));
+        if (c.thread!==thread) continue;
+        const card = Object.hasOwn(kinds,c.kind) && kinds[c.kind](c);
+        if (card && /^[a-f0-9]{32}$/.test(c.id) && text(c.reason,600) && c.reason)
+          cards.push({created:Number(c.created)||0, card:{id:c.id, kind:c.kind, ...card, reason:c.reason}});
       } catch { /* an unreadable card is dropped */ }
       fs.rmSync(src,{force:true});
     }
-    return cards.sort((a,b)=>a.created-b.created);
+    return cards.sort((a,b)=>a.created-b.created).map(c=>c.card);
   }
   // A deleted thread takes its open proposal with it.
   function forget(id, thread) {

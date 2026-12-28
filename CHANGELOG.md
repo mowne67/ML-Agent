@@ -13,11 +13,14 @@
   opens **New run** with the table, target, split and metric filled in. Nothing trains until you start it.
 - Let the assistant propose more next steps as cards: **Try more models** on a finished run, a **Query**
   whose result you can save as a dataset version, and **Register a model**. Each opens its page filled in.
+- Work in several threads at once. Each thread has an agent of its own, and **Stop** ends only that one.
+- Let the assistant start training without your click, if you want: **Settings** → **Assistant** →
+  **Training**. It keeps to your planner and limits, and starts up to three runs per message. Off by default.
 - Type **@** in the message box to name a run or dataset version, and **/** for commands and suggested questions.
 - Give the assistant the project's own code folder to work in, where it used to work in the MLAgent
   folder. What it writes appears on the **Code** page, and the thread lists the files with their diffs.
 - Keep the run queue when you quit. Runs that were still waiting are there next time, and start when you
-  choose **Start the queue**.
+  choose **Start the queue**, or as soon as the app opens if you switch that on in **Settings** → **New runs**.
 - Fold what the agent did between two replies into one **steps** row in the thread, and show a run's
   score or progress on its card.
 - Show lists, tables, headings, quotes and web links in the assistant's replies and in a notebook's text cells.

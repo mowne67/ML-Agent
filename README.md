@@ -104,7 +104,7 @@ The app drives the same CLI and adds a workspace around it:
 | **Experiments** | Branch from a finished run. Design candidates and neural networks, or give a goal and edit what the planner suggests. Set latency and size goals, package custom Python as a run |
 | **Code** | Open the winner as a Python pipeline, kernel-aware notebooks and console, project environments |
 | **Models** | Register, gate promotion on checks, serve over local FastAPI, score on a schedule, monitor drift, export Docker or ONNX |
-| **Threads** | Each piece of work with the assistant is a thread, with the runs and data it touched. The sidebar puts the threads that wait for you first. The assistant is Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP. It can plan a run, more models, a query or a registration as a card, and nothing happens until you confirm it. Answers questions about the app from its guide, and can search Kaggle and Hugging Face when you switch them on |
+| **Threads** | Each piece of work with the assistant is a thread, with the runs and data it touched. Several can work at once, and the sidebar puts the ones that wait for you first. The assistant is Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP. It can plan a run, more models, a query or a registration as a card, and nothing happens until you confirm it, unless you let it start training. Answers questions about the app from its guide, and can search Kaggle and Hugging Face when you switch them on |
 
 Each tool is covered step by step in the **[guide](docs/guide.md)**.
 

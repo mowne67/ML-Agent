@@ -26,7 +26,7 @@ function slashCommands() {
     // On Home the thread these act on is out of sight.
     ...(home ? [] : [go('/new', 'Start another thread', actions['thread-new']), go('/branch', 'Branch this thread', actions['thread-branch'])]),
     ...(home || researchId() === 'main' ? [] : [go('/rename', 'Rename this thread', actions['thread-rename'])]),
-    ...(home || !chat.items.length || chat.working !== null ? [] : [go('/clear', 'Clear this conversation', actions['chat-new'])]),
+    ...(home || !chat.items.length || chat.working.has(chat.thread) ? [] : [go('/clear', 'Clear this conversation', actions['chat-new'])]),
   ];
 }
 

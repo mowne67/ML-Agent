@@ -154,6 +154,8 @@ packages what has been measured. **Start run** reads **Add to queue** while anot
 trains. Queued runs start in order and wait on the **Runs** page, where **×** removes one. The
 queue is saved: runs still waiting when you quit are there the next time you open MLAgent. They
 do not start by themselves. **Start the queue**, on the **Runs** page and on **Home**, starts them.
+To have them start as soon as the app opens, switch on **Start waiting runs when MLAgent opens** in
+**Settings** → **New runs**.
 Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
@@ -185,10 +187,13 @@ the list. Choices are saved as you make them.
 - **Appearance** holds the [themes](#themes).
 - **New runs** sets what a new setup starts with: planner, rows for the final check, time limit,
   experiment limit, ensemble, and starting from earlier runs. A setup that already has a table keeps
-  its values. **Restore defaults** goes back to MLAgent's own.
+  its values. **Restore defaults** goes back to MLAgent's own. **Queue** says whether runs left in the
+  queue start when the app opens. That is off at first.
 - **Engines** installs or removes [PyTorch](#pytorch) for neural networks.
 - **Assistant** has the agent, permissions, model, reasoning and mode. They are the same choices as
   under a thread's message box and in **Thread options**, so a change in one place shows in the other.
+  **Training** lets the assistant [start training without your click](#let-the-assistant-start-training).
+  That is off at first.
 - **Connections** switches on [outside services](#assistant-connections) for the assistant.
 - **API keys** saves a Kaggle token and an OpenAI key in the `.env` file of the MLAgent folder, as plain
   text that only your account can read. The app never shows a saved key again. **Remove** deletes it.
@@ -370,8 +375,15 @@ Send a message from **Home** for a fresh thread. **New thread · Name it first**
 palette makes one with a name of your own. **Thread options** → **Rename this thread**
 changes the name later, and **Branch this thread** copies the discussion, linked work, current
 setup and reference run to a new thread, which names the one it came from in the sidebar. You can
-read or start another thread while the assistant works. Each thread
-has its own setup draft during the session. **New run** returns to that draft.
+read or start another thread while the assistant works.
+
+Threads work side by side: each has an agent of its own, and any number can be busy at once. A second
+message to a busy thread waits until its agent has finished. **Stop** ends the agent of the thread you
+are in and no other. Threads of one project share its code folder, so two agents can change the same
+file. When their work overlaps, the list of changed files says that some of it may be the other
+thread's. Runs still train one at a time, whichever thread started them.
+
+Each thread has its own setup draft during the session. **New run** returns to that draft.
 Saved datasets, feature sets, code files, runs and project memory are shared within the project.
 Each thread keeps its own queue and suggestions in **Experiments**.
 
@@ -439,7 +451,7 @@ recent links, reference run, objective, setup and active tool context. Keep secr
 out of project notes and scripts. Each project has its own code folder, but this is no wall between
 projects: an agent's commands run with your account's permissions, as far as its own settings allow.
 
-- **Replies stream** as they are written. Messages sent while the agent works wait in a queue.
+- **Replies stream** as they are written. Messages sent while the thread's agent works wait in a queue.
 - **Formatting:** a reply shows its lists, tables, headings, quotes and code as written. A web link
   opens in your browser, and hovering over it shows the address. Only web addresses become links.
 - **Steps:** what the agent does between two replies folds into one row, such as **4 steps**, beside
@@ -477,7 +489,7 @@ conversation. It can list runs and dataset versions, profile and query a dataset
 with one read-only SELECT, compare two versions, inspect validation results, find
 weak groups, explain a row, fit a learning curve and run the project's promotion
 checks. A run, dataset or proposal a tool touched is linked in the thread.
-Five tools propose the next step, and none of them trains, saves data or registers anything.
+Five tools propose the next step, and none of them trains, saves data or registers anything by itself.
 `propose_experiments` leaves up to five validated plans for you to edit and approve in
 **Experiments**. Each research thread can hold one open proposal. `propose_run`,
 `propose_more_models`, `propose_query` and `propose_registration` each leave a card in the
@@ -499,6 +511,26 @@ everything filled in, and nothing happens until you confirm it there.
 
 A card can only name a run or a dataset version of the project. If it is deleted later, the button is off.
 
+### Let the assistant start training
+
+By default the assistant only proposes, and you start each run. To let it train by itself, switch on
+**Let the assistant start training** in **Settings** → **Assistant** → **Training**. The line under the
+message box then ends with "It can start training."
+
+- A **Run plan**, **Try more models** and candidates for **Experiments** start without your click. The
+  card then reads **Open run**. A **Query** and **Register a model** still wait for you.
+- The planner is yours, from **Settings** → **New runs**. So are the time limit and experiment limit: a
+  proposal can ask for less, never for more.
+- One message can start up to three runs. Further proposals stay as cards for you to start.
+- Columns suspected of leaking the target are left out, as when you allow none of them in **Check the
+  data**. The run's page lists them under **Kept out of training**.
+- It works in *Auto* only. With *Ask first*, every card waits for you.
+- Runs train one at a time, so one can wait in the queue. **Stop and keep best** and **×** on the
+  **Runs** page work as for your own runs.
+
+If a run cannot start, for example because library updates make new scores incomparable, the thread says why
+and the card stays.
+
 ### Run plans
 
 Ask the assistant to plan a run, for example "Predict which customers will churn" with the table
@@ -507,7 +539,8 @@ the model will be used, the share of rows held out, a metric if it chose one, an
 
 **Review and start** opens **New run** at the **Target** step with those settings filled in. From
 there the run is yours: change anything, select **Check the data**, decide on each suspected leak
-and select **Start run**. Nothing trains until you do. The planner, time limit and experiment
+and select **Start run**. Nothing trains until you do, unless you
+[let the assistant start training](#let-the-assistant-start-training). The planner, time limit and experiment
 limit are your own defaults from **Settings** → **New runs**.
 
 A plan can only name a sample dataset, a dataset version of the project or a table you attached

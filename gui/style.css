@@ -554,6 +554,7 @@ button.row:focus-visible { outline-offset: -2px; }
 .ask-row { display: flex; gap: 8px; }
 .msg.changes { display: grid; gap: 6px; }
 .msg.changes > p { font-size: 13px; color: var(--ink-dim); }
+.msg.changes > p small { display: block; margin-top: 2px; }
 .msg.changes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .msg.changes summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; }
 .msg.changes summary code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

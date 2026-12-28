@@ -71,7 +71,7 @@ contextBridge.exposeInMainWorld('mlagent', {
   chatLoad: (thread) => ipcRenderer.invoke('chat-load', thread),
   chatNew: (thread) => ipcRenderer.invoke('chat-new', thread),
   chatSend: (msg) => ipcRenderer.invoke('chat-send', msg),
-  chatStop: () => ipcRenderer.invoke('chat-stop'),
+  chatStop: (thread) => ipcRenderer.invoke('chat-stop', thread),
   chatAnswer: (id, allow) => ipcRenderer.invoke('chat-answer', id, allow),
   chatDiff: (base, head, file, repo) => ipcRenderer.invoke('chat-diff', base, head, file, repo),
   chatModels: (agent) => ipcRenderer.invoke('chat-models', agent),

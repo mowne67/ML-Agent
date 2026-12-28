@@ -281,6 +281,10 @@ function launched({ queued, separate, ...info }) {
 const queuedRun = (dir) => state.queued.find((r) => r.dir === dir);
 // Runs kept from before a restart wait for the person. The others start by themselves, in order.
 const heldRuns = (id = project.id) => state.queued.filter((r) => r.held && r.project === id);
+function releaseQueue(id) {   // of one project, or of all of them
+  for (const r of state.queued) if (!id || r.project === id) r.held = false;
+  return api.startQueue(id);
+}
 const startsAt = (run) => state.queued.filter((r) => !r.held).indexOf(run);
 
 function leaderOf(run) {
@@ -946,7 +950,8 @@ const candidateName = (e) => (e.component ? e.label : modelName(e.plan.model));
 const candidateText = (e) => candidateName(e) + (e.component ? '' : ` · ${xpSettings(e.plan)}`);
 // The name you gave a run, or else what it found. A run is a contest, so its name says how many models it tried.
 const contest = (r) => (r.winner && r.tried > 1 ? `best of ${r.tried}` : '');
-const runName = (r) => r.name || (r.winner ? [modelName(r.winner.model), contest(r)].filter(Boolean).join(', ') : 'No model');
+const runName = (r) => r.name || (r.winner ? [modelName(r.winner.model), contest(r)].filter(Boolean).join(', ')
+  : state.live?.running && state.live.dir === r.dir ? 'Training' : queuedRun(r.dir) ? 'Waiting' : 'No model');
 const STAR = '<span class="star" role="img" aria-label="Starred">★</span> ';
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 // Short enough for the sidebar: the time for a run from today, the date for an older one.
@@ -1393,9 +1398,7 @@ const actions = {
     } catch (err) { fail(err); }
   },
   async 'start-queue'() {
-    const held = heldRuns();
-    for (const r of held) r.held = false;
-    await api.startQueue(project.id);
+    await releaseQueue(project.id);
     render();
     renderRuns();
     updateLimits();
@@ -1643,11 +1646,14 @@ const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode
 const AGENT_NOTES = {
   'claude auto': 'Auto: Claude Code edits files and runs the commands it judges safe, and asks you about anything riskier.',
   'claude ask': 'Ask first: Claude Code asks you before it edits a file or runs a command.',
-  'codex auto': 'Auto: Codex edits files and runs commands inside the MLAgent folder, and asks you before it reaches outside it or the network.',
+  'codex auto': 'Auto: Codex edits files and runs commands inside the project’s code folder, and asks you before it reaches outside it or the network.',
   'codex ask': 'Ask first: Codex asks you before it edits a file or runs anything that is not a plain read.',
   'opencode auto': 'Auto: OpenCode follows your own OpenCode permission settings. By default it edits files and runs commands without asking; anything set to ask comes here.',
   'opencode ask': 'Ask first: OpenCode uses its Plan agent, which cannot edit files. It can still run the commands your OpenCode settings allow.',
 };
+// The assistant trains only when Settings allows it, and never where it asks first.
+const mayTrain = () => remembered('mlagent.assistantTrains', false) && prefs.access !== 'ask';
+const agentNote = () => AGENT_NOTES[`${chat.agent} ${prefs.access}`] + (mayTrain() ? ' It can start training.' : '');
 // Claude Code takes aliases for its latest models; Codex and OpenCode list their own (see loadModels).
 const CLAUDE_MODELS = [{ id: 'fable', name: 'Fable' }, { id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'haiku', name: 'Haiku' }];
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -1657,9 +1663,9 @@ const SECOND_OPINION = 'Give this run a second opinion. Check it for target leak
 const SERIES = ['#5975db', '#d76a32', '#149b80', '#b58a28', '#d35b91', '#549a37'];
 
 // thread: project:<id> for Main, research:<id>:<thread> for the others.
-// working: the thread the agent is busy in, null while it is idle. asking: the thread where it waits for an answer.
-// queue: messages waiting for the agent, oldest first, each with its thread and settings.
-const chat = { thread: null, agent: 'claude', items: [], working: null, asking: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null, opencode: null } };
+// working: thread -> its agent at work { agent, draft, stopping }. Threads work side by side, with one agent each.
+// asking: the threads where an agent waits for an answer. queue: messages for a busy thread, oldest first, each with its thread and settings.
+const chat = { thread: null, agent: 'claude', items: [], working: new Map(), asking: new Set(), queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null, opencode: null } };
 const prefs = remembered('mlagent.chat', { access: 'auto', claude: { model: '', effort: '' }, codex: { model: '', effort: '' } });
 prefs.opencode ??= { model: '', effort: '' };   // saved before OpenCode joined
 prefs.connections ??= { custom: [] };   // outside MCP servers, all off at first; connections.cjs checks them
@@ -1800,8 +1806,9 @@ function proposalCard(m) {
   return `<li class="msg plan"><h3>${icon(glyph)}${title}<small>${esc(when(m.at))}</small></h3>
     <dl>${facts}</dl>${c.sql ? `<pre><code>${esc(c.sql)}</code></pre>` : ''}
     <p>${esc(c.reason)}</p>
-    <p class="plan-row"><button class="btn primary" data-action="card-open" data-id="${esc(m.id)}" ${ready ? '' : 'disabled'}>${label}</button>
-      <span class="dim">${then}</span></p></li>`;
+    <p class="plan-row">${m.started ? `<button class="btn" data-action="open-run" data-dir="${esc(m.started)}">Open run</button>
+      <span class="dim">The assistant started this.</span>` : `<button class="btn primary" data-action="card-open" data-id="${esc(m.id)}" ${ready ? '' : 'disabled'}>${label}</button>
+      <span class="dim">${then}</span>`}</p></li>`;
 }
 
 function renderItem(m) {
@@ -1815,7 +1822,7 @@ function renderItem(m) {
   if (m.kind === 'error') return `<li class="msg error" role="alert">${esc(m.text)}</li>`;
   if (m.kind === 'note') return `<li class="msg note">${esc(m.text)}</li>`;
   if (m.kind === 'ask') {
-    const live = !m.answer && chat.working === chat.thread;
+    const live = !m.answer && chat.working.has(chat.thread);
     const state = { allowed: 'Allowed', declined: 'Declined' }[m.answer] ?? (live ? '' : 'Not answered before the agent stopped');
     return `<li class="msg ask${live ? ' live' : ''}"><p><b>${esc(m.title)}?</b></p>
       ${m.reason ? `<p class="dim">${esc(m.reason)}</p>` : ''}
@@ -1824,7 +1831,7 @@ function renderItem(m) {
         <button class="btn" data-action="chat-answer" data-id="${esc(m.id)}">Deny</button></p>` : `<p class="dim">${state}</p>`}</li>`;
   }
   if (m.kind === 'changes') {
-    return `<li class="msg changes"><p>${m.files.length === 1 ? 'Changed 1 file' : `Changed ${m.files.length} files`}</p><ul>${m.files.map((f) => {
+    return `<li class="msg changes"><p>${m.files.length === 1 ? 'Changed 1 file' : `Changed ${m.files.length} files`}${m.shared ? '<small>Another thread worked in this folder at the same time, so some of this may be its work.</small>' : ''}</p><ul>${m.files.map((f) => {
       const d = diffs.get(`${m.base} ${m.head} ${f.path}`);
       return `<li><details data-base="${esc(m.base)}" data-head="${esc(m.head)}" data-path="${esc(f.path)}" data-repo="${esc(m.repo ?? '')}" ${d?.open ? 'open' : ''}>
         <summary><span class="st">${STATUS[f.status[0]] ?? esc(f.status)}</span><code>${esc(f.path)}</code></summary>
@@ -1877,12 +1884,11 @@ function starterPrompts() {
 }
 
 function renderChat() {
-  const here = chat.working === chat.thread;
+  const here = chat.working.get(chat.thread);
   const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
   const items = renderItems(chat.items);
-  if (here && chat.draft) items.push(`<li class="msg agent draft">${md(chat.draft)}</li>`);
-  if (here) items.push(`<li class="msg note busy">${chat.stopping ? 'Stopping' : `${AGENT_NAMES[chat.lastAgent ?? chat.agent]} is working`}</li>`);
-  else if (chat.working !== null) items.push('<li class="msg note">The agent is working in another conversation. Messages you send here wait their turn.</li>');
+  if (here?.draft) items.push(`<li class="msg agent draft">${md(here.draft)}</li>`);
+  if (here) items.push(`<li class="msg note busy">${here.stopping ? 'Stopping' : `${AGENT_NAMES[here.agent]} is working`}</li>`);
   chat.queue.forEach((q, i) => {
     if (q.thread === chat.thread) {
       items.push(`<li class="msg user queued"><span class="q">Queued for ${AGENT_NAMES[q.agent]}</span>${esc(q.text)}
@@ -1898,9 +1904,9 @@ function renderChat() {
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
   updateGoalButton();
   $('chat-stop').hidden = !here || home;
-  $('chat-stop').disabled = chat.stopping;
-  $('chat-send').textContent = home ? 'Start thread' : chat.working === null ? 'Send' : 'Queue';
-  $('chat-note').textContent = AGENT_NOTES[`${chat.agent} ${prefs.access}`];
+  $('chat-stop').disabled = !!here?.stopping;
+  $('chat-send').textContent = home ? 'Start thread' : here ? 'Queue' : 'Send';
+  $('chat-note').textContent = agentNote();
   $('chat-scope').textContent = chatScope();
   chatInput.placeholder = (home ? 'Ask about your data or your results, or drop a table to look at together.' : inProject ? 'Ask about the project or the app.' : 'Ask about your data, this run or the app.')
     + ' @ names a run or dataset, / lists commands.';
@@ -1913,7 +1919,7 @@ function renderDraft() {
   const el = chatLog.querySelector('.draft');
   if (!el) { renderChat(); return; }
   const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
-  el.innerHTML = md(chat.draft);
+  el.innerHTML = md(chat.working.get(chat.thread).draft);
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
 }
 
@@ -2047,7 +2053,6 @@ async function syncChat() {
   chat.files = composers.get(thread)?.files || [];
   chat.thread = thread;
   chat.items = [];
-  chat.draft = '';
   renderChat();
   let saved;
   try { saved = await api.chatLoad(thread); }
@@ -2064,30 +2069,29 @@ async function syncChat() {
   renderChat();
 }
 
-// Messages wait in the queue until the agent is free; the settings are the ones in force when each was written.
+// A message for a busy thread waits in the queue; the settings are the ones in force when each was written.
 function enqueue(text, agent = chat.agent) {
-  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + mentions(text) + researchContext() + '\n' + threadContext(), access: prefs.access, connections: prefs.connections, ...prefs[agent] });
+  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + mentions(text) + researchContext() + '\n' + threadContext(), access: prefs.access, trains: mayTrain() ? runDefaults() : null, connections: prefs.connections, ...prefs[agent] });
   chat.files = [];
   if (chat.thread === researchKey()) (desk().last ??= {})[researchId()] = Date.now();   // the sidebar puts it first
   pump();
   renderChat();
 }
 
-async function pump() {
-  if (chat.working !== null || !chat.queue.length) return;
-  const { thread, ...msg } = chat.queue.shift();
-  chat.working = thread;
-  chat.lastAgent = msg.agent;
-  chat.draft = '';
-  renderChat();
-  try {
-    await api.chatSend({ ...msg, thread });
-  } catch (err) {
-    chat.working = null;
+// Sends the first message of every thread that is free.
+function pump() {
+  const next = chat.queue.find((q) => !chat.working.has(q.thread));
+  if (!next) return;
+  chat.queue.splice(chat.queue.indexOf(next), 1);
+  const { thread, ...msg } = next;
+  chat.working.set(thread, { agent: msg.agent, draft: '', stopping: false });
+  api.chatSend(next).catch((err) => {
+    chat.working.delete(thread);
     if (thread === chat.thread) chat.items.push({ kind: 'error', text: errText(err) });
     renderChat();
     pump();
-  }
+  });
+  pump();
 }
 
 function submitChat() {
@@ -2108,7 +2112,7 @@ function attach(paths) {
 Object.assign(actions, {
   'chat-prompt'(el) { chatInput.value = el.dataset.prompt; updateGoalButton(); chatInput.focus(); },
   'chat-new'() {
-    if (chat.working !== null || !chat.items.length) return;
+    if (chat.working.has(chat.thread) || !chat.items.length) return;
     if (chat.thread && !confirm('Clear messages and activity links in this thread? Saved resources will remain in the project.')) return;
     api.chatNew(chat.thread).then(() => loadLinks());
     chat.items = [];
@@ -2121,13 +2125,13 @@ Object.assign(actions, {
     if (!document.body.classList.contains('chat-hidden')) chatInput.focus();
     else document.querySelector('.assistant-toggle').focus();
   },
-  'chat-stop'() { chat.stopping = true; renderChat(); api.chatStop(); },
+  'chat-stop'() { chat.working.get(chat.thread).stopping = true; renderChat(); api.chatStop(chat.thread); },
   async 'chat-answer'(el) {
     const m = chat.items.find((i) => i.id === el.dataset.id);
     const allow = !!el.dataset.allow;
     if (await api.chatAnswer(el.dataset.id, allow) && m) m.answer = allow ? 'allowed' : 'declined';
     else if (m) m.answer = 'expired';
-    chat.asking = null;
+    if (!chat.items.some((i) => i.kind === 'ask' && !i.answer)) chat.asking.delete(chat.thread);
     renderChat();
   },
   'chat-unqueue'(el) { chat.queue.splice(Number(el.dataset.i), 1); renderChat(); },
@@ -2242,25 +2246,35 @@ api.onChatEvent((ev) => {
     if (project.id === item.project) { renderResearch(); render(); }
     return;
   }
+  if (item.kind === 'launched') {
+    // The assistant started a run, or put it in the queue.
+    const { dir } = launched({ status: 'Loading the data', ...item.run });
+    renderTabs();
+    updateLimits();
+    if (state.run?.dir === dir) openTab(runKey(dir), false);   // models it adds to the run on screen
+    return;
+  }
+  const live = chat.working.get(thread);
   if (item.kind === 'artifact' && item.type === 'run') loadLinks();
   if (item.kind === 'changes' && item.repo) desks.get(item.repo)?.code?.wrote(item.files.map((f) => f.path));
-  if (item.kind === 'ask') { chat.asking = thread; renderThreads(); }   // the sidebar says so, whichever thread is open
+  if (item.kind === 'ask') { chat.asking.add(thread); renderThreads(); }   // the sidebar says so, whichever thread is open
   if (item.kind === 'done') {
-    chat.working = chat.asking = null;
-    chat.stopping = false;
-    chat.draft = '';
-    for (const m of chat.items) if (m.kind === 'ask' && !m.answer) m.answer = 'expired';
+    chat.working.delete(thread);
+    chat.asking.delete(thread);
+    const [, owner, id = 'main'] = thread.split(':');
+    if (desks.has(owner)) (desks.get(owner).last ??= {})[id] = Date.now();   // the reply is its latest message
+    if (thread === chat.thread) for (const m of chat.items) if (m.kind === 'ask' && !m.answer) m.answer = 'expired';
     refreshRuns();   // the agent may have started a run
     pump();
-  } else if (thread !== chat.thread) {
-    return;
   } else if (item.kind === 'delta') {
-    chat.draft += item.text;
-    renderDraft();
+    if (live) live.draft += item.text;   // kept while another thread is open
+    if (live && thread === chat.thread) renderDraft();
     return;
   } else {
-    if (item.kind === 'text') chat.draft = '';
-    chat.items.push(item);
+    if (live && item.kind === 'text') live.draft = '';
+    if (thread !== chat.thread) return;
+    if (item.kind !== 'started') chat.items.push(item);
+    else for (const i of chat.items) if (i.kind === 'card' && i.id === item.id) i.started = item.dir;
   }
   renderChat();
 });

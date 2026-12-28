@@ -104,6 +104,10 @@
         <label class="setting"><span>Start from earlier runs<small>Tries the best settings found so far on the same table and target first.</small></span><input type="checkbox" name="reuse"></label>
       </form>
       <button class="btn" data-action="runs-reset">Restore defaults</button>
+      <h2>Queue</h2>
+      <div class="setting-group">
+        <label class="setting"><span>Start waiting runs when MLAgent opens<small>These are runs still in the queue when you quit. When this is off, they wait until you choose Start the queue.</small></span><input type="checkbox" data-remember="mlagent.queueResumes"></label>
+      </div>
     </section>
     <section data-section="engines" aria-labelledby="engines-title">
       <h1 id="engines-title">Engines</h1>
@@ -123,6 +127,10 @@
         <label class="setting"><span>Model<small>Remembered for each agent.</small></span><select data-for="chat-model"></select></label>
         <label class="setting"><span>Reasoning<small>More effort takes longer and uses more of your plan.</small></span><select data-for="chat-effort"></select></label>
         <label class="setting"><span>Assistant mode<small>What the assistant concentrates on.</small></span><select data-for="chat-mode"></select></label>
+      </div>
+      <h2>Training</h2>
+      <div class="setting-group">
+        <label class="setting"><span>Let the assistant start training<small>Runs and models it proposes start without your click, with the planner and limits from New runs and up to three per message. Columns suspected of leaking the target are left out. With Ask first, and for queries and model registrations, it still leaves a card for you.</small></span><input type="checkbox" data-remember="mlagent.assistantTrains"></label>
       </div>
     </section>
     <section data-section="connections" aria-labelledby="connections-title">

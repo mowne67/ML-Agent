@@ -21,8 +21,11 @@ child.spawn = (command, args, options) => {
   contexts.push(args[args.indexOf('--append-system-prompt') + 1]);
   launches.push(args);
   places.push(options.cwd);
-  // Told to write, it leaves a file where it works.
-  return spawn('/bin/sh', ['-c', `read -r message; case "$message" in *"write a script"*) echo 'print(1)' >> made.py;; esac; echo '{"type":"result"}'`], options);
+  // Told to write, it leaves a file where it works. Told to wait, it starts a reply and works on until the test lets it go.
+  const say = event => `echo '${JSON.stringify({ type: 'stream_event', event: { index: 0, ...event } })}'`;
+  return spawn('/bin/sh', ['-c', `read -r message; case "$message" in *"write a script"*) echo 'print(1)' >> made.py;;
+    *"wait here"*) ${say({ type: 'content_block_start', content_block: { type: 'text' } })}; ${say({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Looking' } })}
+      while [ ! -f .go ]; do sleep 0.1; done;; esac; echo '{"type":"result"}'`], options);
 };
 require(path.join(root, 'gui/main.js'));
 child.spawn = spawn;
@@ -154,7 +157,7 @@ app.whenReady().then(async () => {
   assert.equal(await exec("labState().saved.memory.constraints"),'Only pre-harvest signals');
   await exec("actions.overview()");
   await exec("enqueue('Project question')");
-  await until("chat.working === null && chat.items.length");
+  await until("!chat.working.size && chat.items.length");
   assert.match(contexts[0], /Only pre-harvest signals/);
   assert.match(contexts[0], /docs\/guide\.md is the complete guide/);
   // Connections are off until chosen; then Claude Code gets the servers and must ask before using them.
@@ -189,7 +192,7 @@ app.whenReady().then(async () => {
   await exec("$('link-form').elements.name.value='my-docs'; $('link-form').elements.name.dispatchEvent(new Event('input',{bubbles:true})); $('link-form').requestSubmit()");
   assert.match(await exec("$('chat-custom').textContent"), /my-docs/);
   await exec("enqueue('Find a dataset')");
-  await until("chat.working === null && chat.items.some(i => i.text === 'Find a dataset')");
+  await until("!chat.working.size && chat.items.some(i => i.text === 'Find a dataset')");
   const given = flag => JSON.parse(launches.at(-1)[launches.at(-1).indexOf(flag) + 1]);
   assert.deepEqual(Object.keys(given('--mcp-config').mcpServers), ['kaggle', 'my-docs', 'mlagent']);
   assert.deepEqual(given('--settings').permissions.ask, ['mcp__kaggle', 'mcp__my-docs']);
@@ -207,7 +210,7 @@ app.whenReady().then(async () => {
   await exec("document.querySelector('[data-task=supervised]').click()");
   assert.equal(await exec('chatInput.value'), 'draft for overview');
   await exec("enqueue('Setup question')");
-  await until("chat.working === null && chat.items.length");
+  await until("!chat.working.size && chat.items.length");
   assert.match(contexts[1], /Research thread[\s\S]*Identify the cultivar/);
   const seriesPath=path.join(root, 'series.csv');
   // Semicolons, and one month is missing.
@@ -752,11 +755,11 @@ app.whenReady().then(async () => {
   assert.equal(await exec("researchId()"), 'main', 'linking to a thread does not open it');
   assert.match(await exec(`$('thread-list').querySelector('[data-id="${blank}"]').title`), /^Blank · 1 linked run$/);
   // The agent may work in one thread while you read another.
-  await exec("chat.working = threadKey('main'); renderChat()");
+  await exec("chat.working.set(threadKey('main'), { agent: 'claude', draft: '', stopping: false }); renderChat()");
   await exec(`${chip}.click()`);
   await until("currentResearch().name === 'Blank' && state.view === 'run' && chat.items.length === 1");
   assert.match(await exec("$('thread-list').querySelector('[data-id=main]').textContent"), /Working/);
-  await exec("chat.working = null; renderChat()");
+  await exec("chat.working.clear(); renderChat()");
   assert.equal(await exec("$('thread-runs').querySelector('[aria-current]').dataset.dir === state.run.dir"), true);
   await exec(`main.querySelector('[data-action=run-unlink][data-id="${blank}"]').click()`);
   await until(`!${chip} && !chat.items.length && !$('thread-runs').children.length`);
@@ -861,7 +864,7 @@ app.whenReady().then(async () => {
   await exec("actions.overview()");
   await until("document.body.dataset.layout === 'home' && $('home-composer').contains(chatInput) && $('chat-send').textContent === 'Start thread'");
   await exec("chatInput.value = 'Which column leaks?\\nIt scores too well.'; $('chat-form').requestSubmit()");
-  await until("currentResearch().name === 'Which column leaks?' && state.view === 'thread' && chat.working === null && chat.items.some(i => i.text?.startsWith('Which column leaks?'))");
+  await until("currentResearch().name === 'Which column leaks?' && state.view === 'thread' && !chat.working.size && chat.items.some(i => i.text?.startsWith('Which column leaks?'))");
   assert.ok(await exec("$('assistant-panel').contains(chatInput) && chatInput.checkVisibility() && !main.checkVisibility() && told === ''"));
   // A reply is Markdown, escaped first. Underscores in a column name are not emphasis, and only a web address becomes a link.
   const reply = ['## Result', '<b>worst_radius_mean</b> and *nothing* else, see [the docs](https://example.com/a?b=1&c=2) or [a file](file:///etc/passwd).', '',
@@ -886,7 +889,7 @@ app.whenReady().then(async () => {
   // The agent works in the project's own folder, may read the guide and the runs, and what it leaves there is listed with its diff.
   const home = fs.realpathSync(root), own = path.join(home, 'runs', '.workspace', 'code', await exec('project.id'));
   await exec("enqueue('Please write a script')");
-  await until("chat.working === null && chat.items.some(i => i.kind === 'changes')");
+  await until("!chat.working.size && chat.items.some(i => i.kind === 'changes')");
   assert.equal(places.at(-1), own);
   assert.match(contexts.at(-1), /You are working in [^,]+\.workspace\/code\/[\s\S]*Run Python with [\s\S]*docs\/guide\.md is the complete guide/);
   assert.deepEqual(JSON.parse(launches.at(-1)[launches.at(-1).indexOf('--settings') + 1]).permissions.allow, [`Read(/${home}/docs/**)`, `Read(/${home}/runs/**)`]);
@@ -900,11 +903,26 @@ app.whenReady().then(async () => {
   await exec("desk().code.ready.then(() => desk().code.dispatch('read', 'made.py'))");
   assert.equal(await exec(shown), 'print(1)');
   await exec("enqueue('Please write a script')");
-  await until(`chat.working === null && ${shown} === 'print(1)\\nprint(1)'`);
+  await until(`!chat.working.size && ${shown} === 'print(1)\\nprint(1)'`);
   await exec("main.querySelector('.dev-edit input').dispatchEvent(new Event('input')); enqueue('Please write a script')");
-  await until("chat.working === null && main.querySelector('.dev-error').textContent.startsWith('The assistant changed made.py')");
+  await until("!chat.working.size && main.querySelector('.dev-error').textContent.startsWith('The assistant changed made.py')");
   assert.equal(await exec(shown), 'print(1)\nprint(1)');
   await exec(`desk().code.dispatch('read', 'made.py').then(() => resumeTab(${JSON.stringify(from)}))`);
+  // Two threads work side by side. Each keeps its own reply, and what changes in their folder could be the work of either.
+  const waits = await exec('researchId()');
+  await exec("enqueue('Please wait here')");
+  await until("chatLog.querySelector('.draft')?.textContent === 'Looking' && $('chat-send').textContent === 'Queue'");
+  await exec("actions.overview()");
+  await until("$('chat-send').textContent === 'Start thread'");
+  await exec("chatInput.value = 'Now write a script'; $('chat-form').requestSubmit()");
+  await until("currentResearch().name === 'Now write a script' && chat.items.some(i => i.kind === 'changes') && !chat.working.has(chat.thread)");
+  assert.deepEqual(await exec(`[chat.items.find(i => i.kind === 'changes').shared, chatLog.textContent.includes('Looking'), [...chat.working.keys()], $('chat-stop').hidden, $('chat-send').textContent]`),
+    [true, false, [`research:${await exec('project.id')}:${waits}`], true, 'Send']);
+  assert.match(await exec(`$('thread-list').querySelector('[data-id="${waits}"]').textContent`), /Working/);
+  await exec(`actions['thread-delete'](); openThread('${waits}')`);
+  await until("researchId() !== 'main' && chatLog.querySelector('.draft')?.textContent === 'Looking' && !$('chat-stop').hidden");
+  fs.writeFileSync(path.join(own, '.go'), '');
+  await until("!chat.working.size && !chatLog.querySelector('.draft') && project.threads.every(t => t.name !== 'Now write a script')");
   // @ offers runs and dataset versions, and the agent is told what a picked name stands for. / fills in a question or runs a command.
   const type = text => exec(`chatInput.focus(); chatInput.value = ${JSON.stringify(text)}; chatInput.dispatchEvent(new Event('input')); offers.map(x => x.name)`);
   const key = name => exec(`chatInput.dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true })); [chatInput.value, offers.length, $('offers').matches(':popover-open')]`);
@@ -917,7 +935,7 @@ app.whenReady().then(async () => {
   assert.equal(await exec("mentions(chatInput.value)"), `Names in this message (from the app): @${named[0]} is the dataset version ${named[1]}.\n`);
   assert.equal(await exec(`mentions('@${named[0]}0')`), '');
   await exec("$('chat-form').requestSubmit()");
-  await until("chat.working === null && chat.items.some(i => i.text?.startsWith('Compare @'))");
+  await until("!chat.working.size && chat.items.some(i => i.text?.startsWith('Compare @'))");
   assert.ok(contexts.at(-1).includes(`@${named[0]} is the dataset version ${named[1]}`));
   assert.deepEqual(await type('/runs'), ['/runs']);
   assert.deepEqual(await key('Escape'), ['/runs', 0, false]);
@@ -939,7 +957,7 @@ app.whenReady().then(async () => {
     { kind: 'register', run: parentRun, name: 'cultivar', note: 'First version.', reason: 'It held up.' },
   ].forEach((card, i) => fs.writeFileSync(path.join(cards, i + '.json'), JSON.stringify({ id: String(i).repeat(32), thread, created: i, ...card })));
   await exec("enqueue('What next?')");
-  await until("chat.working === null && chat.items.some(i => i.kind === 'card')");
+  await until("!chat.working.size && chat.items.some(i => i.kind === 'card')");
   assert.deepEqual([fs.readdirSync(cards), await exec("chat.items.filter(i => i.kind === 'card').map(i => i.card.kind)")], [[], ['run', 'extend', 'query', 'register']]);
   const card = kind => `chatLog.querySelector('[data-action=card-open][data-id="' + chat.items.find(i => i.card?.kind === '${kind}').id + '"]')`;
   assert.match(await exec("chatLog.querySelector('.msg.plan').innerText"), /Run plan[\s\S]*wine sample[\s\S]*alcohol as a number[\s\S]*New groups of target · 25% held out[\s\S]*R²[\s\S]*Alcohol varies/);

@@ -34,7 +34,10 @@ test('each thread holds its own proposal, and an assistant\'s arrive through the
   fs.writeFileSync(path.join(inbox,'b.json'),JSON.stringify({...plan,id:'third',thread:'main'}));
   fs.writeFileSync(path.join(inbox,'c.json'),JSON.stringify({...plan,id:'fourth',dir:'../elsewhere',thread}));
   fs.writeFileSync(path.join(inbox,'d.json'),'{');
-  assert.deepEqual(lab.collect(id).added.map(a=>a.plan.id),['second']);
+  // One thread's turn never takes what another thread's assistant left.
+  assert.deepEqual(lab.collect(id).added,[]);
+  assert.deepEqual(fs.readdirSync(inbox),['a.json','c.json']);
+  assert.deepEqual(lab.collect(id,thread).added.map(a=>a.plan.id),['second']);
   assert.deepEqual(fs.readdirSync(inbox),[]);
   assert.deepEqual(Object.keys(lab.read(id).pending).sort(),[thread,'main']);
   await assert.rejects(lab.request(id,{action:'plan',thread}),/Review the pending plan/);
@@ -57,7 +60,7 @@ test('a card from the assistant is kept only when it names what the person alrea
   const plan={kind:'run',data:'demo:wine',target:'target',task:'',positive:'',metric:'',use:'rows',column:'',holdout:20};
   let made=0;
   const leave=(card)=>fs.writeFileSync(path.join(inbox,`${++made}.json`),JSON.stringify({id:made.toString(16).padStart(32,'0'),thread:'main',created:made,reason:'A first look.',...card}));
-  const kept=()=>{ const cards=lab.collectCards(id,['/tmp/attached.csv']); assert.deepEqual(fs.readdirSync(inbox),[]); return cards.map(c=>c.card); };
+  const kept=()=>{ const cards=lab.collectCards(id,'main',['/tmp/attached.csv']); assert.deepEqual(fs.readdirSync(inbox),[]); return cards; };
   fs.mkdirSync(inbox,{recursive:true});
   leave(plan);
   leave({...plan,data:version,task:'classification',metric:'f1_macro',use:'time',column:'signup'});
@@ -67,7 +70,6 @@ test('a card from the assistant is kept only when it names what the person alrea
   leave({...plan,metric:'r2'});                                           // a metric without its task
   leave({...plan,use:'groups'});                                          // groups without a column
   leave({...plan,holdout:90});
-  leave({...plan,thread:'../main'});
   leave({...plan,kind:'constructor'});
   fs.writeFileSync(path.join(inbox,'broken.json'),'{');
   const plans=kept();
@@ -86,7 +88,10 @@ test('a card from the assistant is kept only when it names what the person alrea
   leave({...register,reason:''});
   assert.deepEqual(kept().map(c=>c.kind),['extend','query','register']);
   lab.collect(id);
-  assert.deepEqual(lab.collectCards(id),[]);   // each card is read once
+  assert.deepEqual(lab.collectCards(id,'main'),[]);   // each card is read once
+  const other='11111111-1111-4111-8111-111111111111';
+  leave({...plan,thread:other});
+  assert.deepEqual([lab.collectCards(id,'main').length,lab.collectCards(id,other).length,fs.readdirSync(inbox).length],[0,1,0]);
 });
 
 test('approval trains the queue as edited, once, and records which suggestions were kept',async t=>{

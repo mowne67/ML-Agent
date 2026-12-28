@@ -55,6 +55,7 @@ async function initWorkspace() {
       lab: newLab(workspace.agents[p.id]), studio: newStudio(workspace.datasets?.[p.id] || []) });
   }
   await switchProject(openProjects().find(p => p.id === saved.project) || home());
+  if (state.queued.length && remembered('mlagent.queueResumes', false)) releaseQueue().catch(console.error);
   refreshSchedules();
 }
 
@@ -507,7 +508,9 @@ function editProject(p) {
 
 async function deleteProject(p = project) {
   const runs = projectRuns(p), library = desks.get(p.id).studio?.library || [], form = $('project-form');
-  if (threadBusy()) return alert('Finish the current action before deleting this project.');
+  if (setupBusy() || [...chat.working.keys(), ...chat.queue.map(q => q.thread)].some(key => key.split(':')[1] === p.id)) {
+    return alert('Finish the current action before deleting this project.');
+  }
   const paths = new Set(library.map(m => m.path));
   if (trainingOn(paths)) return alert('A run is training on this project’s data or waiting to. Stop it or remove it from the queue first.');
   const elsewhere = state.runs.filter(r => r.project !== p.id && paths.has(r.data)).length;
@@ -533,7 +536,7 @@ async function deleteProject(p = project) {
   finally { form.inert = false; }
 }
 
-const inChat = dir => chat.working === dir || chat.queue.some(q => q.thread === dir);
+const inChat = key => chat.working.has(key) || chat.queue.some(q => q.thread === key);
 const runInChat = () => inChat(state.run.dir);
 
 function renameRun() {

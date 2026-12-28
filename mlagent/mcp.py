@@ -2,7 +2,8 @@
 
 Every tool reads one project. The propose_ tools leave something for the person to
 review: candidates in Experiments, or a card that opens a page of the app filled in.
-Nothing here trains, saves data, registers or promotes a model.
+Nothing here trains, saves data, registers or promotes a model. When the person lets the
+assistant train, the app starts what the training tools propose, and the replies here say so.
 """
 import argparse
 import json
@@ -28,6 +29,11 @@ TABLES = (".csv", ".tsv", ".parquet", ".pq", ".xlsx")
 # such as ROC AUC for two classes. Check the target's classes here when a plan needs to name those.
 RUN_METRICS = {"classification": ("accuracy", "balanced_accuracy", "f1_macro", "f1_weighted", "neg_log_loss"),
                "regression": ("neg_root_mean_squared_error", "neg_mean_absolute_error", "r2")}
+# What becomes of a training proposal: a click by default, or the app starts it when the person allows that.
+TRAINING = ("propose_experiments", "propose_run", "propose_more_models")
+WAITS = " Nothing trains until the person starts it."
+STARTS = (" The person lets the app start it without asking, within their own time and experiment limits. One run trains at "
+          "a time, so it may wait for another. It shows in list_runs once it has begun.")
 REASON = {"type": "string", "description": "One or two sentences for the person: why this is worth doing now."}
 TOOLS = {
     "list_runs": ("Finished and paused runs of this project, newest first, with their winning model and scores.", {}, []),
@@ -52,12 +58,12 @@ TOOLS = {
     "check_run": ("Judge a completed run against this project's promotion checks.",
                   {"run": RUN, "model_name": {"type": "string", "description": "Registered model to compare with."}}, ["run"]),
     "propose_experiments": ("Leave up to five candidate pipelines for the person to review in Experiments. They join a "
-                            "completed run and train only after the person approves them. One open proposal per conversation.",
+                            "completed run. One open proposal per conversation.",
                             {"run": RUN, "objective": {"type": "string"}, "plans": {"type": "array", "items": PLAN},
                              "budget_s": {"type": "integer", "description": "Training budget in seconds. Default 600."}},
                             ["run", "objective", "plans"]),
-    "propose_run": ("Leave a plan for a new run as a card in the conversation. The person opens it in New run, checks the "
-                    "data there and starts it. Give exactly one of dataset, file or sample. Nothing trains until they start it.",
+    "propose_run": ("Leave a plan for a new run as a card in the conversation, which opens New run filled in. "
+                    "Give exactly one of dataset, file or sample.",
                     {"dataset": DATASET,
                      "file": {"type": "string", "description": "Full path of a CSV, Parquet or Excel table the person "
                               "attached to this conversation."},
@@ -98,8 +104,8 @@ TOOLS = {
 
 
 class Desk:
-    def __init__(self, runs, project, thread):
-        self.runs, self.project, self.thread = Path(runs), project, thread
+    def __init__(self, runs, project, thread, trains=False):
+        self.runs, self.project, self.thread, self.trains = Path(runs), project, thread, trains
         self.space = self.runs / ".workspace"
         self.opened = {}
 
@@ -219,7 +225,8 @@ class Desk:
             **result, "objective": objective, "focus": "explore", "provider": "assistant", "limit": len(plans),
             "score_target": None, "budget": min(max(int(a.get("budget_s") or 600), 10), 86400),
             "id": key, "dir": a["run"], "created": int(time.time() * 1000), "thread": self.thread})
-        return dict(status="Waiting for the person's review in Experiments. Nothing has been trained.",
+        return dict(status="Handed to the app to train." + STARTS if self.trains
+                    else "Waiting for the person's review in Experiments. Nothing has been trained.",
                     accepted=[p["model"] for p in result["plans"]], skipped=result["skipped"])
 
     def leave(self, kind, a, where, **card):
@@ -232,6 +239,8 @@ class Desk:
         inbox.mkdir(parents=True, exist_ok=True)
         write_json(inbox / (key + ".json"), dict(
             id=key, kind=kind, thread=self.thread, created=int(time.time() * 1000), reason=reason, **card))
+        if self.trains and kind in ("run", "extend"):
+            return dict(status="Left as a card and handed to the app to train." + STARTS)
         return dict(status=f"Left as a card for the person to open in {where}. Nothing has been done yet.")
 
     def finished(self, name):
@@ -308,7 +317,7 @@ def answer(desk, message):
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": [{"name": name, "description": text,
+        return {"tools": [{"name": name, "description": text + ((STARTS if desk.trains else WAITS) if name in TRAINING else ""),
                            "inputSchema": {"type": "object", "properties": fields, "required": required},
                            "annotations": {"readOnlyHint": not name.startswith("propose_")}}
                           for name, (text, fields, required) in TOOLS.items()]}
@@ -332,8 +341,9 @@ def main():
     parser.add_argument("--runs", required=True)
     parser.add_argument("--project", required=True)
     parser.add_argument("--thread", default="main")
+    parser.add_argument("--trains", action="store_true", help="the app starts what the training tools propose")
     args = parser.parse_args()
-    desk = Desk(args.runs, args.project, args.thread)
+    desk = Desk(args.runs, args.project, args.thread, args.trains)
     # Libraries print progress. Keep stdout for the protocol alone.
     reply, sys.stdout = sys.stdout, sys.stderr
     for line in sys.stdin:

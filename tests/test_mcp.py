@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from mlagent.controller import RunConfig, run
+from mlagent.mcp import Desk, answer
 from mlagent.planner import FakePlanner
 from mlagent.studio import Studio
 
@@ -95,6 +96,14 @@ def test_tools_stay_inside_the_project_and_only_leave_work_for_review(tmp_path):
         assert done["columns"] == ["x", "target"] and 0 < done["rows"] < 200
         made = left()
         assert (made["kind"], made["dataset"], made["other"], made["reason"]) == ("query", version, "", "Clean.")
+        # When the person lets the assistant train, the training tools say that the app starts it. The others still wait.
+        desk = Desk(runs, "p1", "main", trains=True)
+        told = {t["name"]: "without asking" in t["description"] for t in answer(desk, {"method": "tools/list"})["tools"]}
+        assert [name for name in told if told[name]] == ["propose_experiments", "propose_run", "propose_more_models"]
+        assert not any("without asking" in t["description"] for t in listed)
+        assert "handed to the app" in desk.propose_more_models(dict(run="mine", reason="Still climbing."))["status"]
+        left()
+        assert "Nothing has been done" in desk.propose_registration(dict(run="mine", reason="Ready."))["status"]
         assert sorted(p.name for p in runs.iterdir()) == [".workspace", "mine", "theirs"]
     finally:
         server.stdin.close()
