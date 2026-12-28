@@ -919,6 +919,17 @@ ipcMain.handle('thread-artifact', (_e, owner, id, item) => {
   win.webContents.send('chat-event', {thread:t.dir, ...event});
 });
 
+// A thread's links are the run cards in its conversation, so a run can be linked to any number of threads.
+const isRunLink = (i) => i.kind === 'artifact' && i.type === 'run';
+ipcMain.handle('thread-runs', (_e, owner) => Object.fromEntries(
+  ['main', ...(projects.project(owner).threads || []).map((t) => t.id)].map((id) =>
+    [id, [...new Set(thread(researchKey(owner, id)).items.filter(isRunLink).map((i) => i.ref))]])));
+ipcMain.handle('unlink-run', (_e, owner, id, run) => {
+  const t = thread(researchKey(owner, id)), items = t.items;
+  t.items = items.filter((i) => !(isRunLink(i) && i.ref === run));
+  try { saveThread(t); } catch (err) { t.items = items; throw err; }
+});
+
 ipcMain.handle('chat-load', (_e, dir) => {
   const t = thread(dir);
   return { agent: t.agent, items: t.items };
