@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import tools
 from .experiments import Candidate, ManualPlanner
+from .engines import torch_version
 from .persistence import dataset_id, environment, write_json
 from .planner import ExperimentPlan
 
@@ -88,7 +89,7 @@ class Replay(BaseModel):
 def specification(record, env):
     experiment = next(row for row in record["experiments"] if row["id"] == record["winner"]["id"])
     cfg = record["config"]
-    return Replay(format=1, dataset=record["dataset_id"], environment=env,
+    return Replay(format=1, dataset=record["dataset_id"], environment={**env, **experiment.get("engine", {})},
                   features=cfg.get("features"), task=cfg.get("task"), plan={**experiment["plan"], "rationale": ""},
                   positive=record["profile"].get("positive"),
                   component=experiment.get("component", {}).get("version"),
@@ -122,7 +123,7 @@ def compare(spec, record, env):
     match = spec.scores == actual.scores and predictions is not False
     status = "different" if not match else "matched" if spec.partitions and predictions else "scores only"
     return dict(status=status, origin=spec.fingerprint(), predictions=predictions,
-                partitions=bool(spec.partitions), scores=values, environment=spec.environment == env)
+                partitions=bool(spec.partitions), scores=values, environment=spec.environment == actual.environment)
 
 
 def check_run(folder):
@@ -180,7 +181,7 @@ def _export(dest, spec, frame):
         tmp = Path(temp)
         with zipfile.ZipFile(tmp / "replay.zip", "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("replay.json", spec.model_dump_json(indent=2, exclude=spec.absent()))
-            packages = ["mlagent", "numpy", "pandas", "scikit-learn", "scipy", "joblib", "pyarrow"]
+            packages = ["mlagent", "numpy", "pandas", "scikit-learn", "scipy", "joblib", "pyarrow", "torch"]
             archive.writestr("requirements.txt", "".join(f"{k}=={spec.environment[k]}\n" for k in packages if k in spec.environment))
             command = "uv run mlagent reproduce replay.zip" + (" --data original.csv" if frame is None else "")
             archive.writestr("README.md", "# Rebuild the winning model\n\nUse the MLAgent checkout and Python "
@@ -253,6 +254,8 @@ def reproduce(path, *, data=None, out=None, export=None, include_data=False, exp
                 frame = pd.read_parquet(stream)
     identity = "missing" if frame is None else "matched" if dataset_id(frame) == spec.dataset else "changed"
     env = environment()
+    if spec.plan.uses_torch():
+        env["torch"] = torch_version() or "not installed"
     drift = {k: [spec.environment.get(k), env.get(k)] for k in sorted(env.keys() | spec.environment.keys())
              if spec.environment.get(k) != env.get(k)}
     ready = identity == "matched" and not any(v in ("changed", "missing") for v in files.values())
@@ -261,6 +264,8 @@ def reproduce(path, *, data=None, out=None, export=None, include_data=False, exp
     if export or out:
         if not ready:
             raise ValueError("Restore the exact input table and unchanged run artifacts before continuing.")
+        if out and env.get("torch") == "not installed":
+            raise ValueError("This model was trained with PyTorch. Add it in Settings, under Engines, then rebuild.")
         if export:
             if not local or out:
                 raise ValueError("Export one local run at a time.")

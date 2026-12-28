@@ -41,6 +41,21 @@ app.whenReady().then(async()=>{
   await exec(`(()=>{const el=document.querySelector('[data-plan=scale]');el.value='standard';el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await until("document.querySelector('[data-plan=scale]').value==='standard'");
   await exec(`(()=>{const el=document.querySelector('[data-plan=scale]');el.value='none';el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  // The layer editor writes the plan and keeps the selected layer. A broken network asks for a repair instead of drawing.
+  const pick=(what,value)=>exec(`(()=>{const el=document.querySelector('.dev-graph ${what}');el.value='${value}';el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  const written=()=>exec("JSON.parse(/^plan = (\\{[\\s\\S]*?\\n\\})\\nconfig/m.exec([...document.querySelectorAll('.dev-script .cm-line')].map(l=>l.textContent).join('\\n'))[1])");
+  const before=await written();
+  await pick('[data-plan=model]','mlp');
+  await until("document.querySelector('.dev-graph network-editor')");
+  await exec("document.querySelector('.dev-graph [data-net=select][data-i=\"1\"]').click()");
+  await pick('[type=number][data-set=units]','20');
+  assert.deepEqual((await written()).network.layers,[{units:64},{units:20}]);
+  assert.equal(await exec("document.querySelector('.dev-graph [data-net=select][aria-pressed=true]').dataset.i"),'1');
+  await snapshot('network');
+  await pick('[data-plan=model]',before.model);
+  const after=await written();
+  assert.equal(after.network,undefined);
+  assert.deepEqual({...after,scale:before.scale},before);
   await click('run');
   await until("document.querySelector('.dev-log').textContent.includes('Process exited')");
   const log=await exec("document.querySelector('.dev-log').textContent");
@@ -73,8 +88,8 @@ app.whenReady().then(async()=>{
   assert.match(custom,/Process exited · 0/);
   assert.equal(fs.readFileSync(path.join(root,'runs/.workspace/code/local/pipeline.py'),'utf8'),modified);
   await click('candidate');
-  await until("state.run?.studio?.queue.candidates.length===2 && $('xp-form')");
-  assert.equal(await exec("state.run.studio.queue.candidates[1].source"),'pipeline.py');
+  await until("xpRun()?.studio.queue.candidates.length===2 && $('xp-form')");
+  assert.equal(await exec("xpRun().studio.queue.candidates[1].source"),'pipeline.py');
   await exec("actions['xp-python']()");
   await until("document.querySelector('.dev-edit input')?.value==='pipeline-2.py'");
   await click('save');
@@ -92,8 +107,8 @@ app.whenReady().then(async()=>{
   await exec(`(async()=>{ const old=window.confirm;window.confirm=()=>true;
     try {document.getElementById('xp-module').value='component.py';await actions['xp-test-module']();}
     finally {window.confirm=old;} })()`);
-  assert.equal(await exec("state.run.studio.localError"),'');
-  assert.equal(await exec("state.run.studio.components.results[0].module"),'component.py');
+  assert.equal(await exec("xpRun().studio.localError"),'');
+  assert.equal(await exec("xpRun().studio.components.results[0].module"),'component.py');
   await exec("openTab('code')");
   await click('book');
   await until("document.querySelectorAll('.dev-cell').length===2 && !document.querySelector('[data-do=run]').disabled");

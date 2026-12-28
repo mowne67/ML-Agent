@@ -1,12 +1,13 @@
 // Edit just the generated plan literal. Never evaluate the surrounding script.
 export function pipelineGraph(box, getView, options) {
-  let bounds, running=false, stage=-1, outcome='';
+  let bounds, running=false, stage=-1, outcome='', drawing=false;
   const parse=()=>{
     const text=getView()?.state.doc.toString()||'';
     const match=/^plan = (\{[\s\S]*?\})\nconfig = /m.exec(text);
     if(!match) return;
     const plan=JSON.parse(match[1]);
     if(!plan || !plan.hyperparams || !Array.isArray(plan.drop_columns)) throw Error('Invalid plan');
+    if(!plan.members && (plan.model==='mlp' ? !validNetwork(plan.network) : plan.network)) throw Error('Invalid network');
     const from=match.index+'plan = '.length;
     return {plan,from,to:from+match[1].length};
   };
@@ -28,6 +29,8 @@ export function pipelineGraph(box, getView, options) {
       node.querySelector('small').textContent=state;
     });
     for(const el of box.querySelectorAll('select,input')) el.disabled=running;
+    const net=box.querySelector('network-editor');
+    if(net) net.inert=running;
   }
   function render() {
     if(box.hidden) return;
@@ -61,7 +64,8 @@ export function pipelineGraph(box, getView, options) {
     }
     input(nodes[1],'Impute','impute_numeric',['median','mean'],p.impute_numeric);
     input(nodes[1],'Encode','encode_categorical',['onehot','ordinal'],p.encode_categorical);
-    input(nodes[1],'Scale','scale',['none','standard'],p.scale);
+    if(p.network) nodes[1].append('The network scales its own inputs');
+    else input(nodes[1],'Scale','scale',['none','standard'],p.scale);
     const classification=getView().state.doc.toString().includes('# MLAgent task classification');
     const models=Object.keys(bounds||{[p.model]:{}}).filter(k=>k!=='logreg'||classification||p.model===k);
     input(nodes[2],'Model','model',models,p.model);
@@ -74,11 +78,17 @@ export function pipelineGraph(box, getView, options) {
       label.append(key,field);nodes[2].append(label);
     }
     nodes[3].append('Original folds · no holdout');
+    if(p.network) {
+      const net=document.createElement('network-editor');
+      net.setAttribute('value',JSON.stringify(p.network));
+      box.prepend(net);   // the part people came to edit; the estimator's settings are a long column
+    }
     const note=document.createElement('span');
     note.textContent='Controls edit the generated plan only. Later Python overrides still apply.';
     box.append(note);
     progress();
   }
+  const write=(from,to,plan)=>getView().dispatch({changes:{from,to,insert:JSON.stringify(plan,null,4)}});
   box.onchange=e=>{
     const el=e.target;
     if(!el.reportValidity()||running) return;
@@ -87,11 +97,19 @@ export function pipelineGraph(box, getView, options) {
       if(el.value==='') delete plan.hyperparams[el.dataset.hp];
       else plan.hyperparams[el.dataset.hp]=Number(el.value);
     } else {
-      if(el.dataset.plan==='model') {plan.hyperparams={};plan.balance='none';}
+      if(el.dataset.plan==='model') {plan.hyperparams={};plan.balance='none';delete plan.network;if(el.value==='mlp') {plan.network=newNetwork();plan.scale='none';}}
       plan[el.dataset.plan]=el.value;
     }
-    getView().dispatch({changes:{from,to,insert:JSON.stringify(plan,null,4)}});
+    write(from,to,plan);
   };
+  // The layer editor has already drawn its own change. Rebuilding it here would drop the selected layer and the focus.
+  box.addEventListener('network',e=>{
+    if(running) return;
+    const {plan,from,to}=parse();
+    plan.network=e.detail;
+    drawing=true;
+    try {write(from,to,plan);} finally {drawing=false;}
+  });
   return {
     candidate() {
       const text = getView()?.state.doc.toString() || '';
@@ -101,7 +119,7 @@ export function pipelineGraph(box, getView, options) {
       return {dir:JSON.parse(source[1]),plan:data.plan};
     },
     async toggle() {box.hidden=!box.hidden; if(!box.hidden) {bounds??=await options();render();}},
-    changed() {stage=-1;outcome='';render();},
+    changed() {stage=-1;outcome='';if(drawing) progress();else render();},
     start() {stage=0;outcome='';running=true;progress();},
     log(text) {
       if(!running) return;

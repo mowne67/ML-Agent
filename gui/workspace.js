@@ -27,7 +27,7 @@ function projectOptions(list) {
 const projectTools = {
   project: { name: 'Overview', glyph: 'overview', badge: 'needs-badge' },
   studio: { name: 'Data Studio', glyph: 'table', opens: 'thread-data' },
-  lab: { name: 'Agent Lab', glyph: 'lab', badge: 'lab-badge', opens: 'thread-plan' },
+  lab: { name: 'Experiments', glyph: 'lab', badge: 'lab-badge', opens: 'thread-plan' },
   code: { name: 'Code', glyph: 'code', opens: 'thread-code' },
   production: { name: 'Production', glyph: 'production', badge: 'prod-badge' },
 };
@@ -58,8 +58,8 @@ function rememberView() {
   if (!project) return;
   const view = { scroll: main.scrollTop, expanded: state.expanded };
   const run = state.run;
-  // Retain only open studio sessions. Their pending requests update the same object.
-  if (run?.evaluation || run?.studio || run?.reproduce) {
+  // Retain only open sessions. Their pending requests update the same object.
+  if (run?.evaluation || run?.reproduce) {
     view.run = run;
     view.mtime = projectRuns().find(r => r.dir === run.dir)?.mtime;
   }
@@ -116,6 +116,7 @@ async function openTab(key, capture = true, target = project, resume = false) {
   if (key !== 'settings') {   // Settings belongs to no project, and Back returns to what was active
     if (!d.tabs.includes(key)) d.tabs.push(key);
     d.active = key;
+    if (key === 'lab' && d.lab) d.lab.stamp = '';   // read again what may have changed since
   }
   state.run = run;
   if (run && !run.running && !run.waiting) selectReference(projectRuns().find(r=>r.dir===run.dir));
@@ -244,17 +245,21 @@ function needs(p = project) {
       s.last.text, 'Open monitor', 'workflow', { step: 'monitor', version });
   }
   const plan = labPending(desks.get(p.id));
-  if (plan) add('plan ' + plan.id, 'An experiment plan is waiting for you', plan.objective, 'Review plan', 'lab');
+  if (plan) add('plan ' + plan.id, 'An experiment plan is waiting for you', plan.objective, 'Review plan', 'lab-plan-open');
   for (const r of runs) groups.set(projectKey(r), [...(groups.get(projectKey(r)) || []), r]);
   // ponytail: the three newest data and target pairs, so an old workspace does not open on a wall of reminders.
   for (const [key, rows] of [...groups].slice(0, 3)) {
     const last = rows[0], done = rows.filter(r => r.status === 'completed' && r.winner && !r.replay);
+    if (last.round && last.dir !== state.live?.dir) {
+      add('round ' + last.dir, `${last.name || 'A run on ' + tableName(last)} stopped while trying more models`,
+        'Its winner is unchanged, and the models it finished are saved. Resume it to carry on.', 'Open run', 'open-run', { dir: last.dir });
+    }
     if (['searching', 'finalizing'].includes(last.status) && !schedules[key]?.last?.running) {
       add('stopped ' + last.dir, `${last.name || 'A run on ' + tableName(last)} ${last.paused ? 'is paused' : 'stopped before it finished'}`,
         'What it finished is saved. Resume it to carry on.', 'Open run', 'open-run', { dir: last.dir });
     }
     const r = done.find(x => x.star) || done[0], h = r?.holdout;
-    if (!h || rows.some(x => x.versions?.length)) continue;
+    if (!h || rows.some(x => currentVersions(x).length)) continue;
     const name = r.name || `${modelName(r.winner.model)} on ${tableName(r)}`, found = headline(r), metric = metricName(r.metric);
     const drop = (r.winner.score - h.score) * (lowerIsBetter(r.metric) ? -1 : 1);
     const outside = h.interval && (lowerIsBetter(r.metric) ? r.winner.score < h.interval[0] : r.winner.score > h.interval[1]);
@@ -263,7 +268,7 @@ function needs(p = project) {
     else if (r.hasRecipe) add('ready ' + r.dir, `${name} is ready to register`,
       `${capital(metric)} of ${found.text} on ${plural(h.rows, 'held-out row')}.`, 'Review', 'workflow', { step: 'register', dir: r.dir });
   }
-  if (runs.length && !p.goal) add('goal', 'This project has no goal', 'Agent Lab and the assistant plan better with one.', 'Add goal', 'edit-project');
+  if (runs.length && !p.goal) add('goal', 'This project has no goal', 'Experiments and the assistant plan better with one.', 'Add goal', 'edit-project');
   const hidden = new Set(dismissed(p));
   return list.filter(n => !hidden.has(n.key));
 }
@@ -312,7 +317,7 @@ function overview() {
           <div class="history-head"><span>Dataset / target</span><span>Model</span><span>Score</span><span>Updated</span></div>
           ${rows.slice(0, 12).map(r => `<button class="recent" data-action="open-run" data-dir="${esc(r.dir)}">
             <span title="${esc(tableName(r))}">${esc(tableName(r))}<small>${esc(r.target)}</small></span>
-            <span>${r.star ? STAR : ''}${esc(r.name || (r.winner ? modelName(r.winner.model) : r.status || 'No model'))}<small>${esc(r.name && r.winner ? modelName(r.winner.model) + ' · ' : '')}${esc(r.replay ? 'Replay' : PLANNER_SHORT[plannerParts(r.planner || '').kind] || r.planner)}</small></span>
+            <span>${r.star ? STAR : ''}${esc(r.winner ? runName(r) : r.name || r.status || 'No model')}<small>${esc(r.name && r.winner ? modelName(r.winner.model) + ' · ' : '')}${esc(r.replay ? 'Replay' : PLANNER_SHORT[plannerParts(r.planner || '').kind] || r.planner)}</small></span>
             <span>${r.winner ? headline(r).text : '—'}<small>${r.metric ? esc(metricName(r.metric)) : ''}${r.winner ? ' · ' + headline(r).kind : ''}</small></span>
             <time title="${esc(when(r.mtime))}">${esc(whenShort(r.mtime))}</time>${icon('next')}</button>`).join('')}` : ''}
         ${!rows.length && !analyses ? `<h2>Sample datasets</h2>${sampleChoices(state.form.busy)}` : ''}
@@ -528,11 +533,27 @@ const inChat = dir => chat.working === dir || chat.queue.some(q => q.thread === 
 const runInChat = () => inChat(state.run.dir);
 
 function renameRun() {
-  const { name, winner } = rowOf(state.run), form = $('rename-form');
+  const { name, winner, tried } = rowOf(state.run), form = $('rename-form');
   form.elements.name.value = name || '';
-  form.elements.name.placeholder = runName({ winner });
+  form.elements.name.placeholder = runName({ winner, tried });
   form.querySelector('.error').textContent = '';
   $('rename').showModal();
+}
+
+// The same question, more tries. Another table, target, metric or split is another run.
+async function tryMore() {
+  const run = state.run, form = $('extend-form'), f = form.elements, { kind } = plannerParts(run.planner);
+  const last = kind === 'openai' ? 'llm' : kind;
+  f.planner.innerHTML = studioOptions(Object.entries(PLANNERS), Object.hasOwn(PLANNERS, last) ? last : 'fake');
+  f.maxExperiments.value = 10;
+  f.budget.value = Math.max(10, Math.ceil(run.config.budget_s));
+  form.querySelector('.error').textContent = '';
+  form.querySelector('.btn.primary').disabled = true;
+  $('extend').showModal();
+  let why;
+  try { why = await api.separate(run.dir); } catch (err) { why = errText(err); }
+  form.querySelector('.error').textContent = why ? `This run cannot take more models: ${why}. Start a new run on its table instead.` : '';
+  form.querySelector('.btn.primary').disabled = !!why;
 }
 
 async function labelRun(change) {
@@ -598,6 +619,17 @@ function bindWorkspace() {
       $('rename').close();
     } catch (err) { e.target.querySelector('.error').textContent = errText(err); }
   };
+  $('extend-form').onsubmit = async e => {
+    e.preventDefault();
+    const run = state.run, owner = project.id;
+    try {
+      const { dir, queued } = await api.extendRun(owner, run.dir, Object.fromEntries(new FormData(e.target)));
+      $('extend').close();
+      launched({ dir, queued, project: owner, target: run.target, data: run.data, status: 'Loading the data and the models so far' });
+      recordWork('run', dir, 'Trying more models · ' + basename(run.data) + ' → ' + run.target, threadOwner(owner));
+      if (state.run === run) await openTab(runKey(dir), false);
+    } catch (err) { e.target.querySelector('.error').textContent = errText(err); }
+  };
   $('move-form').onsubmit = async e => {
     e.preventDefault();
     const dir = state.run.dir;
@@ -615,7 +647,7 @@ function bindWorkspace() {
   };
   Object.assign(actions, {
     overview: () => openTab('project'), tool: el => openTool(el.dataset.view), tab: el => resumeTab(el.dataset.key),
-    'close-tab': el => closeTab(el.dataset.key), 'move-run': moveRun, 'rename-run': renameRun, 'trash-run': trashRun,
+    'close-tab': el => closeTab(el.dataset.key), 'move-run': moveRun, 'rename-run': renameRun, 'more-models': tryMore, 'trash-run': trashRun,
     'star-run': () => labelRun({ star: !rowOf(state.run).star }).catch(err => alert(errText(err))),
     'create-project': () => editProject(), 'edit-project': el => editProject(el?.dataset.id ? projectOf(el) : project),
     'delete-project': () => deleteProject(projects.find(p => p.id === $('project-form').dataset.id)),
@@ -676,7 +708,7 @@ const tourSteps = [
   ['projects', 'Projects', 'A project keeps its datasets, runs and notes together. Switch between projects here, or add one with +. All projects shows every project and sorts runs between them.'],
   ['data', 'Prepare your data', 'Data Studio opens a table so you can check, clean and query it. Each version you save stays in the project.'],
   ['train', 'Train models', '+ New takes you from a table to ranked models, and can build new features on the way. Your runs are listed here. Open one to diagnose, try, improve or reproduce it.'],
-  ['improve', 'Go further', 'Agent Lab plans the next experiments for you to approve. Code holds your scripts and notebooks.'],
+  ['improve', 'Go further', 'Experiments is where you design candidates, such as a neural network, or have the next ones suggested. Code holds your scripts and notebooks.'],
   ['ship', 'Ship the winner', 'Production registers a winning model, serves it and monitors it.'],
   ['assistant', 'Ask the assistant', 'Ask about your data, your results or how the app works. It uses your own Claude Code, Codex or OpenCode login.'],
   ['palette', 'Find anything', 'The command palette searches every command, project and run. This tour is in there too.'],
@@ -734,9 +766,11 @@ function searchCommands() {
   const subject = state.run ? state.run.winnerId != null && rowOf(state.run) : workflowRun();
   if (subject?.hasRecipe) add('Reproduce · Verify or rebuild the winning model',
     () => actions.workflow({ dataset: { step: 'reproduce', dir: subject.dir } }), workflowLabel(subject));
+  if (labParents().some(r => r.dir === subject?.dir)) add('Design a neural network · Try it against the winning model',
+    () => actions.workflow({ dataset: { step: 'design-network', dir: subject.dir } }), workflowLabel(subject));
   add('Open replay ZIP', actions['replay-import']);
   add('Production · Registry, deployment and monitoring', actions.production);
-  add('Agent Lab · Goals, memory and proposals', actions.lab);
+  add('Experiments · Design candidates, agent suggestions and project memory', actions.lab);
   for (const m of studioState().library) add(studioName(m), () => openStudioVersion(m.id), 'Dataset · ' + when(m.created));
   if (!state.form.busy) add('New project', actions['create-project']);
   add('Edit project brief', actions['edit-project']);
@@ -751,7 +785,7 @@ function searchCommands() {
   if (state.live?.running) add('Go to active run', () => switchProject(projects.find(p => p.id === state.live.project), runKey(state.live.dir)));
   const r = state.run;
   if (r && !r.running && !r.waiting) {
-    if (r.hasRecipe && r.config?.data && r.savedStatus === 'completed') add('Experiments · Branch and queue candidates', actions.experiments);
+    if (labParents().some(x => x.dir === r.dir)) add('Experiments · Add candidates to this run', actions.experiments);
     if (r.hasRecipe && r.planner !== 'manual' && !state.form.busy) add('Fork run', actions.fork);
     if (r.winnerId != null) {
       add('Diagnose · Errors, weak groups and cut-off', actions.evaluation);
@@ -761,6 +795,7 @@ function searchCommands() {
     }
     if (r !== state.live && rowOf(r)) {
       add('Rename run', renameRun);
+      if (state.run.winnerId != null && editable(state.run) && !state.run.replay) add('Try more models', tryMore);
       add(rowOf(r).star ? 'Remove star from run' : 'Star run', actions['star-run']);
       if (openProjects().length > 1) add('Move run', moveRun);
       add('Move run to Trash', trashRun);
@@ -769,7 +804,7 @@ function searchCommands() {
   for (const p of openProjects()) add(p.name, () => switchProject(p), 'Project');
   for (const row of state.runs) {
     const p = openProjects().find(p => p.id === row.project);
-    if (p) add(`${tableName(row)} · ${row.target} · ${row.name || (row.winner ? modelName(row.winner.model) : row.status || 'No model')}`,
+    if (p) add(`${tableName(row)} · ${row.target} · ${row.winner ? runName(row) : row.name || row.status || 'No model'}`,
       () => switchProject(p, runKey(row.dir)), `${p.name} · ${row.planner || ''} · ${row.dir}`);
   }
   const words = $('command').value.toLowerCase().trim().split(/\s+/);

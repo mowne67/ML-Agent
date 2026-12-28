@@ -9,6 +9,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mlagent-workspace-'));
 app.setPath('userData', path.join(root, 'profile'));
 fs.symlinkSync(path.resolve('mlagent'), path.join(root, 'mlagent'), 'dir');
 fs.symlinkSync(path.resolve('.venv'), path.join(root, '.venv'), 'dir');
+if (fs.existsSync('engines')) fs.symlinkSync(path.resolve('engines'), path.join(root, 'engines'), 'dir');
 fs.cpSync('gui', path.join(root, 'gui'), { recursive: true, filter: f => path.basename(f) !== 'node_modules' });
 // Stub the provider boundary so this test never invokes a user's agent or login.
 const child = require('node:child_process');
@@ -355,7 +356,7 @@ app.whenReady().then(async () => {
   // The current run is marked in both places, inside the visible part of the list. Its tab names data, target and time.
   assert.ok(await exec(`(() => { const row = document.querySelector('#runs [aria-current]').getBoundingClientRect(), list = $('runs').getBoundingClientRect();
     return row.top >= list.top && row.bottom <= list.bottom; })()`));
-  assert.equal(await exec("main.querySelector('h1').textContent"), await exec("document.querySelector('#runs [aria-current] .t').textContent"));
+  assert.ok(await exec("main.querySelector('h1').textContent.startsWith(document.querySelector('#runs [aria-current] .t').textContent)"));
   assert.match(await exec("document.querySelector('.tab[aria-current] button').innerText"), /Wine-v2\.parquet\s+\S+\s+\S.*\s+\d/);
   // Tabs that do not fit are listed in a menu.
   assert.ok(await exec("$('all-tabs').hidden"));
@@ -397,11 +398,11 @@ app.whenReady().then(async () => {
   const parentDir = await exec('state.run.dir');
   await exec("actions.experiments()");
   await until("document.querySelector('#xp-form')");
-  assert.equal(await exec("state.run.studio.history.length"),2);
+  assert.equal(await exec("xpRun().studio.history.length"),2);
   await exec("actions['xp-duplicate']()");
   await exec("actions.overview()");
-  await exec("document.querySelector('[data-action=tab][data-key^=run]').click()");
-  assert.ok(await exec("$('xp-form') && state.run.studio.index === 1"));
+  await exec("document.querySelector('#project-nav [data-view=lab]').click()");
+  assert.ok(await exec("$('xp-form') && xpRun().studio.index === 1"));
   async function setOption(name, value) {
     await exec(`(() => { const el=document.querySelector('[data-xp="${name}"]'); el.value=${JSON.stringify(value)}; el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
   }
@@ -412,62 +413,232 @@ app.whenReady().then(async () => {
   await setOption('tags','candidate');
   await setOption('workers','2');
   await setOption('size_mb','0.000001');
-  await exec("actions['xp-pin'](); actions['run-results'](); actions.experiments()");
+  await exec("actions['xp-pin'](); openTab('run:" + parentDir + "').then(() => actions.experiments())");
   await until("document.querySelector('#xp-form')");
-  assert.equal(await exec("state.run.studio.queue.candidates[0].plan.hyperparams.alpha"),2);
+  assert.equal(await exec("xpRun().studio.queue.candidates[0].plan.hyperparams.alpha"),2);
   await exec("actions['xp-duplicate']()");
   await setOption('hp.alpha','3');
+  // Design a network beside them: the drawing, the plan and the queue entry stay in step.
+  // The results page leads here, and a second press reopens the same network.
+  for (let i = 0; i < 2; i++) {
+    await exec("openTab('run:" + parentDir + "').then(() => document.querySelector('.verdict [data-action=design-network]').click())");
+    await until("document.querySelector('network-editor')");
+    assert.ok(await exec("(r => r.top >= 0 && r.top < innerHeight - 100)(document.querySelector('network-editor').getBoundingClientRect())"), 'the drawing is on screen');
+  }
+  assert.equal(await exec("xpRun().studio.queue.candidates.filter(c => c.plan.network).length"), 1);
+  const net = () => exec("xpRun().studio.queue.candidates.at(-1).plan.network");
+  const press = what => exec(`document.querySelector('network-editor [data-net${what}]').click()`);
+  const units = async () => (await net()).layers.map(l => l.units);
+  assert.deepEqual(await units(), [64,32]);
+  assert.ok(await exec("!document.querySelector('[data-xp=scale]')"), 'a network scales its own inputs');
+  await press('=add][data-i="2"');
+  assert.deepEqual(await units(), [64,32,32]);
+  await exec("(el => { el.focus(); el.value = 12; el.dispatchEvent(new Event('input',{bubbles:true})); })(document.querySelector('network-editor [type=range]'))");
+  assert.deepEqual(await units(), [64,32,12]);
+  assert.equal(await exec("document.querySelector('network-editor [type=number]').value"), '12');
+  await press('=left');
+  assert.deepEqual(await units(), [64,12,32]);
+  assert.equal(await exec("document.activeElement.dataset.net"), 'left', 'the keyboard keeps its place');
+  await exec(`(() => {
+    const [from, , to] = document.querySelectorAll('.net-layer'), dataTransfer = new DataTransfer();
+    for (const [el, type] of [[from,'dragstart'],[to,'dragover'],[to,'drop'],[from,'dragend']]) el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+  })()`);
+  assert.deepEqual(await units(), [12,32,64]);
+  for (const kept of [[12,32],[12]]) { await press('=remove'); assert.deepEqual(await units(), kept); }
+  assert.ok(await exec("document.querySelector('[data-net=remove]').disabled"), 'one layer has to stay');
+  await exec("(el => { el.focus(); el.value = 9999; for (const type of ['input','change']) el.dispatchEvent(new Event(type,{bubbles:true})); })(document.querySelector('network-editor [type=number]'))");
+  assert.deepEqual(await units(), [512]);
+  await press('=preset][data-i="Deep"');
+  for (let i = 0; i < 4; i++) await press('=add][data-i="1"');
+  assert.ok(await exec("[...document.querySelectorAll('[data-net=add]')].every(b => b.disabled)"), 'eight layers is the most');
+  // The assistant covers part of the page in a window this narrow, so look beneath it.
+  assert.equal(await exec(`[...document.querySelectorAll('.net-layer')].filter(card => {
+    card.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+    const r = card.getBoundingClientRect();
+    return [r.left + 6, r.right - 6].some(x => document.elementsFromPoint(x, r.top + 30).find(el => el.closest('network-editor'))?.closest('.net-layer') !== card);
+  }).length`), 0, 'every card can be clicked up to its edges');
+  await press('=preset][data-i="Balanced"');
+  await exec("(el => { el.value = 'tanh'; el.dispatchEvent(new Event('change',{bubbles:true})); })(document.querySelector('[data-set=activation]'))");
+  assert.match(await exec("document.querySelector('.xp-entry[aria-pressed=true]').textContent"), /Neural network\s*64-32 tanh/);
+  assert.match(await exec("document.querySelector('network-editor output').textContent"), /≈ [\d,.]+ weights/);
+
+  // PyTorch adds settings to each layer. Without it the queue waits and says where to get it; going back drops them.
+  const change = (what, value) => exec(`(el => { el.${typeof value === 'boolean' ? 'checked' : 'value'} = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change',{bubbles:true})); })(document.querySelector('network-editor [data-${what}]'))`);
+  const layers = [{ units:64, dropout:.1, batch_norm:true }, { units:32, activation:'gelu' }];
+  const torch = await exec("api.engine('state')");
+  async function deepen() {
+    await change('set=engine', 'pytorch');
+    await change('layer=dropout', '10');
+    await change('layer=batch_norm', true);
+    await press('=select][data-i="1"');
+    await change('layer=activation', 'gelu');
+  }
+  assert.ok(await exec("!document.querySelector('[data-layer]')"), 'the built-in engine has one setting per layer');
+  await exec("showEngine({ version:'', busy:false, line:'', error:'' })");
+  await deepen();
+  assert.deepEqual(await net(), { layers, activation:'tanh', early_stopping:false, engine:'pytorch' });
+  assert.match(await exec("document.querySelector('.xp-entry[aria-pressed=true]').textContent"), /64-32 tanh\/gelu dropout batch norm PyTorch/);
+  assert.match(await exec("document.querySelector('network-editor .note').textContent"), /not installed/);
+  await exec("$('xp-form').requestSubmit()");
+  assert.match(await exec("document.querySelector('.xp .error').textContent"), /needs PyTorch/);
+  assert.ok(!(await exec("state.live")));
+  await exec("document.querySelector('network-editor .note button').click()");
+  await until("state.view === 'settings' && $('torch-button').checkVisibility()");
+  assert.equal(await exec("$('torch-button').textContent"), 'Install');
+  await exec("showEngine({ version:'2.16.0', busy:false, line:'', error:'' })");
+  assert.match(await exec("$('torch-name').textContent + $('torch-button').textContent"), /2\.16\.0Remove/);
+  if (process.env.MLAGENT_TEST_SHOTS) fs.writeFileSync(path.join(process.env.MLAGENT_TEST_SHOTS, 'engines.png'), (await win.webContents.capturePage()).toPNG());
+  await exec("document.querySelector('[data-action=settings-back]').click()");
+  await until("document.querySelector('network-editor')");
+  assert.ok(await exec("!document.querySelector('network-editor .note')"));
+  await change('set=engine', 'sklearn');
+  assert.deepEqual(await net(), { layers:[{ units:64 }, { units:32 }], activation:'tanh', early_stopping:false });
+  // Where PyTorch is installed, the run below trains with it.
+  await exec(`showEngine(${JSON.stringify(torch)})`);
+  if (torch.version) { await press('=select][data-i="0"'); await deepen(); }
+  if (process.env.MLAGENT_TEST_SHOTS) {
+    await exec("document.querySelector('network-editor').scrollIntoView({block:'center'})");
+    for (const theme of ['dark','light']) {
+      await exec(`document.documentElement.dataset.theme='${theme}'; new Promise(done => setTimeout(done,300))`);
+      fs.writeFileSync(path.join(process.env.MLAGENT_TEST_SHOTS, 'network-' + theme + '.png'), (await win.webContents.capturePage()).toPNG());
+    }
+  }
+  // The queue trains in the run it starts from. The winner it began with is there already, so three models are new.
+  const before = await exec("({ winner: xpRun().winnerId, holdout: xpRun().holdout })");
   await exec("$('xp-form').requestSubmit()");
   await until("state.live?.running");
   await until("state.live?.profile || state.live?.error");
   await exec("actions['xp-pause']()");
   await until("!state.live || state.live.error");
-  assert.ok(await exec("state.run.paused"));
-  assert.equal(await exec("state.run.holdout"), null);
+  assert.equal(await exec('state.run.dir'), parentDir);
+  assert.ok(await exec("state.run.round.paused"));
+  assert.match(await exec("main.textContent"), /Paused while trying more models[\s\S]*unchanged/);
+  assert.deepEqual(await exec("({ winner: state.run.winnerId, holdout: state.run.holdout })"), before);
   await exec("actions.resume()");
   assert.ok(await exec("state.live?.running"));
   await until("!state.live || state.live.error");
   assert.equal(await exec("state.live?.error || ''"),'');
   assert.equal(await exec("state.run.savedStatus"),"completed");
-  assert.equal(await exec("state.run.experiments.length"),3);
-  assert.equal(await exec('state.run.config.parent_run'),parentDir);
+  assert.equal(await exec('state.run.dir'), parentDir);
+  assert.equal(await exec("state.run.experiments.length"),5);
+  assert.deepEqual(await exec("state.run.rounds.map(r => [r.planner, r.from])"), [['fake', 0], ['manual', 2]]);
+  assert.equal(await exec("rowOf(state.run).round"), false);
+  assert.deepEqual(await exec("(e => [e.status, e.plan.network.activation, e.plan.network.layers, e.engine?.torch || ''])(state.run.experiments[4])"),
+    ['ok', 'tanh', torch.version ? layers : [{ units:64 }, { units:32 }], torch.version]);
   assert.equal(await exec('state.run.config.features.steps[0].name'), 'interaction');
+  assert.match(await exec("state.run.selection"),/No candidate/);
+  assert.equal(await exec('state.run.experiments[2].tags'),'candidate');
+  assert.equal(await exec('state.run.experiments[2].plan.balance'),'weighted');
+  await exec("actions.experiments()");
+  await until("document.querySelector('#xp-form')");
+  await until("xpRun().studio.history.length === 5");
+  assert.equal(await exec("xpRun().dir"), parentDir);
+  assert.deepEqual(await exec("xpRun().studio.queue.candidates.map(c => c.source)"), [parentDir + ' #' + await exec("xpRun().winnerId")], 'the next queue starts from the winner');
+  await exec("document.querySelectorAll('[data-action=xp-compare]')[3].click()");
+  assert.ok(await exec("document.querySelector('#xp-history .folds') !== null"));
+  // A queue with nothing new changes nothing and says why.
+  await exec("$('xp-form').requestSubmit()");
+  await until("state.live?.running");
+  await until("!state.live");
+  assert.match(await exec("main.querySelector('[role=alert]').textContent"), /already in this run/);
+  assert.equal(await exec("state.run.experiments.length"),5);
+  // Try more models continues the search with a planner. What the queue has not trained stays in it.
+  await exec("actions.experiments()");
+  await until("$('xp-form')");
+  await exec("actions['xp-add']()");
+  await setOption('hp.learning_rate','0.3');
+  await exec("openTab('run:" + parentDir + "')");
+  await until("main.querySelector('[data-action=more-models]')");
+  await exec("main.querySelector('[data-action=more-models]').click()");
+  await until("!$('extend-form').querySelector('.btn.primary').disabled");
+  await exec("Object.assign($('extend-form').elements.planner, {value:'fake'}); $('extend-form').elements.maxExperiments.value = 1; $('extend-form').requestSubmit()");
+  await until("state.live?.running && !$('extend').open");
+  await until("!state.live || state.live.error");
+  assert.equal(await exec("[state.run.dir, state.run.error, state.run.experiments.length, state.run.rounds.length].join()"), parentDir + ',,6,3');
+  assert.match(await exec("main.querySelector('h1').textContent"), /, best of 6$/);
+  assert.match(await exec("document.querySelector('#runs [aria-current] .s').textContent"), /^best of 6 · /);
+  // Other library versions move scores, so the queue gets a run of its own instead.
+  const drift = dir => {
+    const file = path.join(root, 'runs', dir, 'recipe.json'), recipe = JSON.parse(fs.readFileSync(file, 'utf8'));
+    recipe.environment['scikit-learn'] = '0.1';
+    fs.writeFileSync(file, JSON.stringify(recipe));
+  };
+  drift(parentDir);
+  await exec("main.querySelector('[data-action=more-models]').click()");
+  await until("/scikit-learn/.test($('extend-form').querySelector('.error').textContent)");
+  assert.ok(await exec("$('extend-form').querySelector('.btn.primary').disabled"));
+  await exec("$('extend').close(); actions.experiments()");
+  await until("xpRun()?.experiments.length === 6 && $('xp-form')");
+  assert.deepEqual(await exec("[xpRun().studio.queue.candidates.length, xpRun().studio.queue.candidates[0].source, xpRun().studio.queue.candidates[1].plan.hyperparams.learning_rate]"),
+    [2, parentDir + ' #' + await exec("xpRun().winnerId"), .3]);
+  await exec("$('xp-form').requestSubmit()");
+  await until("state.live?.running");
+  assert.match(await exec("state.live.status"), /new run, because .*scikit-learn/);
+  await until("!state.live || state.live.error");
+  assert.equal(await exec('state.run.config.parent_run'),parentDir);
+  assert.equal(await exec("state.run.experiments.length"),2);
   await until("document.querySelector('#fe-compare')");
   await exec("$('fe-compare').selectedIndex=1; $('fe-compare').dispatchEvent(new Event('change',{bubbles:true}))");
   await until("document.querySelector('#fe-comparison tbody tr')");
-  assert.match(await exec("state.run.selection"),/No candidate/);
-  assert.equal(await exec('state.run.experiments[0].tags'),'candidate');
-  assert.equal(await exec('state.run.experiments[0].plan.balance'),'weighted');
+  const childDir = await exec('state.run.dir');
+  drift(childDir);
   await exec("actions.experiments()");
-  await until("document.querySelector('#xp-form')");
-  assert.equal(await exec("state.run.studio.history.length"),5);
-  await exec("document.querySelectorAll('[data-action=xp-compare]')[3].click()");
-  assert.ok(await exec("document.querySelector('#xp-history .folds') !== null"));
-  await exec("actions['run-results']()");
+  await until("xpRun()?.dir === '" + childDir + "' && $('xp-form')");
+  assert.equal(await exec("xpRun().studio.queue.candidates.length"), 1, 'a new run starts from its winner');
+  // The parent keeps its own queue, and choosing it here is choosing it everywhere.
+  const choose = dir => exec(`(s => { s.value = '${dir}'; s.dispatchEvent(new Event('change',{bubbles:true})); })($('lab-reference'))`);
+  await choose(parentDir);
+  await until("xpRun()?.dir === '" + parentDir + "' && $('xp-form')");
+  assert.deepEqual(await exec("[xpRun().studio.queue.candidates.length, researchFocus().run]"), [2, parentDir]);
+  await choose(childDir);
+  await until("xpRun()?.dir === '" + childDir + "' && $('xp-form')");
+  await exec("actions['open-run']({dataset:{dir:'" + childDir + "'}})");
+  await until("state.view === 'run'");
   await exec("chatInput.value='Improve validation accuracy'; chatInput.dispatchEvent(new Event('input'))");
   assert.equal(await exec("$('chat-goal').hidden"),false);
   await exec("$('chat-goal').click()");
   await until("$('lab-plan')");
   assert.equal(await exec("$('lab-plan').elements.objective.value"),'Improve validation accuracy');
   await exec("chatInput.value=''");
-  await exec("$('lab-plan').elements.limit.value='2'; $('lab-plan').elements.score_target.value='0.01'; $('lab-plan').requestSubmit()");
+  await exec("$('lab-plan').elements.limit.value='2'; $('lab-plan').requestSubmit()");
   await until("!labState().busy");
   assert.equal(await exec("labState().error"),'');
   assert.equal(await exec("labPending().plans.length"),2);
+  assert.match(await exec("document.querySelector('.xp-list').textContent"), /Pinned baseline[\s\S]*Suggested #2[\s\S]*Suggested #3/);
   const planReload = loaded();
   win.reload();
   await planReload;
-  await until("document.querySelector('#lab-decision')");
+  await until("document.querySelector('#lab-reason') && xpRun()");
+  assert.equal(await exec("xpRun().studio.queue.candidates.length"), 3, 'suggestions join the queue once');
   assert.equal(await exec("labState().saved.memory.constraints"),'Only pre-harvest signals');
   await exec("actions['lab-reject']()");
   await until("!labState().busy");
   assert.equal(await exec("labState().saved.history[0].decision"),'reject');
-  await exec("$('lab-plan').elements.limit.value='2'; $('lab-plan').elements.score_target.value='0.01'; $('lab-plan').requestSubmit()");
+  assert.equal(await exec("xpRun().studio.queue.candidates.length"), 1, 'dismissed suggestions leave it');
+  await exec("$('lab-plan').elements.limit.value='2'; $('lab-plan').requestSubmit()");
   await until("!labState().busy");
   assert.equal(await exec("labState().error"),'');
   await exec("actions.overview(); showChat(true)");
-  await until("document.querySelector('#chat-log #lab-decision')");
-  await exec("document.querySelector('[name=include]').click(); $('lab-decision').requestSubmit()");
+  await until("document.querySelector('#chat-log [data-action=lab-plan-open]')");
+  await exec("document.querySelector('#chat-log [data-action=lab-plan-open]').click()");
+  await until("state.view === 'lab' && document.querySelector('.xp-suggest [data-action=lab-reject]')");
+  // Drop one suggestion, change the mind, drop it again; then edit the other and train both it and the baseline.
+  await exec("actions['xp-edit']({dataset:{index:1}}); actions['xp-remove']()");
+  assert.match(await exec("document.querySelector('.xp-suggest').textContent"), /1 in the queue/);
+  await exec("actions['lab-restore']()");
+  assert.equal(await exec("xpRun().studio.queue.candidates.length"), 3);
+  await exec("actions['xp-edit']({dataset:{index:2}}); actions['xp-remove'](); actions['xp-edit']({dataset:{index:1}})");
+  await setOption('notes', 'edited');
+  await setOption('workers', '1');   // a branch keeps its parent's run settings until they are changed
+  await setOption('size_mb', '');
+  await setOption('score_target', '0.01');
+  if (process.env.MLAGENT_TEST_SHOTS) {
+    await exec("showChat(false); main.scrollTop = 0; new Promise(done => setTimeout(done,300))");
+    fs.writeFileSync(path.join(process.env.MLAGENT_TEST_SHOTS, 'suggested.png'), (await win.webContents.capturePage()).toPNG());
+    await exec("document.querySelector('.xp-layout').scrollIntoView(); new Promise(done => setTimeout(done,300))");
+    fs.writeFileSync(path.join(process.env.MLAGENT_TEST_SHOTS, 'queue.png'), (await win.webContents.capturePage()).toPNG());
+  }
+  await exec("$('xp-form').requestSubmit()");
   await until("state.live?.running || labState().error");
   assert.equal(await exec("labState().error"),'');
   await until("!state.live || state.live.error");
@@ -475,6 +646,8 @@ app.whenReady().then(async () => {
   assert.equal(await exec("state.run.stopReason"),'goal_reached');
   assert.equal(await exec("state.run.queue.candidates.length"),2);
   assert.equal(await exec("state.run.experiments.length"),1);
+  assert.equal(await exec("state.run.queue.candidates[1].notes"),'edited');
+  assert.deepEqual(await exec("(h => [h.decision, h.selected.length, h.score_target, h.run === state.run.dir])(labState().saved.history[0])"), ['approve', 1, .01, true]);
   const reload = loaded();
   win.reload();
   await reload;
@@ -493,7 +666,7 @@ app.whenReady().then(async () => {
   await exec("refreshRuns()");
   await exec("actions['open-run']({dataset:{dir:'binary'}})");
   await until("state.view === 'run' && document.querySelector('.verdict')");
-  assert.deepEqual(await exec("[...main.querySelectorAll('nav[aria-label=Run] button')].map(b => b.textContent.trim().split(' ')[0])"), ['Results','Diagnose','Try','Experiments','Reproduce','Code']);
+  assert.deepEqual(await exec("[...main.querySelectorAll('nav[aria-label=Run] button')].map(b => b.textContent.trim().split(' ')[0])"), ['Results','Diagnose','Try','Reproduce','Experiments','Code']);
   await exec("actions.evaluation()");
   await until("state.run.evaluation.result && !state.run.evaluation.busy");
   await exec(`for (const [key,value] of [['miss','50'],['alarm','1']]) {

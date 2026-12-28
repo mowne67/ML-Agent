@@ -25,22 +25,32 @@ mlagent.persistence.environment()
 for name in ("lightgbm", "xgboost", "catboost", "optuna", "duckdb", "onnxruntime", "skl2onnx", "statsmodels.api", "matplotlib.pyplot", "fastapi"):
     with contextlib.suppress(Exception): __import__(name)`;
 
+// Runs one command. `onLine` hears the last line of its progress, which uv writes to stderr.
+function step(command, args, options, onLine) {
+  let said = '';
+  const proc = spawn(command, args, options);
+  proc.stderr.on('data', (data) => {
+    said = (said + data).slice(-600);
+    onLine(said.trim().split('\n').pop());
+  });
+  const done = new Promise((resolve, reject) => {
+    proc.on('error', reject);
+    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(said.replace(/^[^]*?(?=error:|×)/, '').split(/\n\s*help:/)[0].trim() || 'Setup stopped.'))));
+  });
+  return { proc, done };
+}
+
 // Copies the bundled engine and installs what it needs. `onLine` hears the progress.
 // `fetchOnly` stops once the libraries are installed, which is how an update gets them ahead of time.
 function install(bundled, home, version, onLine, fetchOnly = false) {
   let proc, cancelled = false;
-  const step = (command, args) => new Promise((resolve, reject) => {
+  const run = (command, args) => {
     const env = { ...process.env, UV_PROJECT_ENVIRONMENT: '.venv' };
     delete env.VIRTUAL_ENV;
-    let said = '';
-    proc = spawn(command, args, { cwd: home, env });
-    proc.stderr.on('data', (data) => {
-      said = (said + data).slice(-600);
-      onLine(said.trim().split('\n').pop());
-    });
-    proc.on('error', reject);
-    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(said.replace(/^[^]*?(?=error:|×)/, '').split(/\n\s*help:/)[0].trim() || 'Setup stopped.'))));
-  });
+    const running = step(command, args, { cwd: home, env }, onLine);
+    proc = running.proc;
+    return running.done;
+  };
   const work = async () => {
     fs.mkdirSync(home, { recursive: true });
     fs.rmSync(path.join(home, 'version.txt'), { force: true });   // until this finishes, the next launch starts over
@@ -50,14 +60,14 @@ function install(bundled, home, version, onLine, fetchOnly = false) {
     }
     const sync = ['sync', '--frozen', '--no-dev', '--managed-python', '--python', '3.12'];
     // Without a connection, what uv already downloaded is enough unless this version needs something new.
-    await step(path.join(bundled, 'uv'), sync).catch((error) => {
+    await run(path.join(bundled, 'uv'), sync).catch((error) => {
       if (cancelled) throw error;
-      return step(path.join(bundled, 'uv'), [...sync, '--offline']).catch(() => { throw error; });
+      return run(path.join(bundled, 'uv'), [...sync, '--offline']).catch(() => { throw error; });
     });
     if (fetchOnly) return home;
     onLine(`Checking the libraries.${process.platform === 'darwin' ? ' macOS scans each one the first time.' : ''}`);
     useOpenMP(home);
-    await step(path.join(home, '.venv', 'bin', 'python'), ['-c', WARM]);
+    await run(path.join(home, '.venv', 'bin', 'python'), ['-c', WARM]);
     fs.writeFileSync(path.join(home, 'version.txt'), version);
     return home;
   };
@@ -93,4 +103,4 @@ async function prepare({ BrowserWindow, dialog, bundled, home, version }) {
   }
 }
 
-module.exports = { install, prepare, ready, useOpenMP };
+module.exports = { step, install, prepare, ready, useOpenMP };

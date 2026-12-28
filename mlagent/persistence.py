@@ -13,6 +13,8 @@ from uuid import uuid4
 
 import pandas as pd
 
+from .engines import torch_version
+
 
 def write_json(path: Path, value: dict) -> None:
     from .tools import _jsonable
@@ -44,6 +46,14 @@ def environment() -> dict:
             ('scikit-learn', 'pandas', 'numpy', 'scipy', 'joblib', 'pyarrow', 'mlagent', 'xgboost', 'lightgbm', 'catboost', 'optuna', 'statsmodels')}}
 
 
+# A score moves when one of these does, so a run takes no new models after they change.
+MEASURING = ('scikit-learn', 'pandas', 'numpy', 'scipy', 'xgboost', 'lightgbm', 'catboost')
+
+
+def libraries(env: dict) -> dict:
+    return {name: env[name] for name in MEASURING if name in env}
+
+
 def earlier_runs(folder: Path, cfg, metric: str, dataset: str) -> dict | None:
     """What completed runs beside this one learned about the same question: their three best
     plans, and the plans whose scores are already known because nothing has changed since."""
@@ -65,6 +75,8 @@ def earlier_runs(folder: Path, cfg, metric: str, dataset: str) -> dict | None:
                 continue
             if split and old.get('folds') == cfg.folds:
                 tried.add(e['plan_hash'])
+            if e.get('engine') and not torch_version():   # the gate would turn it away
+                continue
             # Only what the plan dropped by choice. Today's profile decides the rest.
             drop = sorted(set(e['plan']['drop_columns']) - set(record['profile']['excluded']))
             rows.append({'run': path.parent.name, 'score': e['score'], 'clean': split,

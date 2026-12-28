@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Literal, get_args
 
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 Model = Literal["hist_gbdt", "logreg", "ridge", "rf", "linear_svc", "xgboost", "lightgbm", "catboost",
                 "extra_trees", "knn", "voting", "stacking", "blending"]
@@ -47,6 +47,8 @@ for family in ("xgboost", "lightgbm", "catboost"):
 HYPERPARAM_BOUNDS["knn"] = {"n_neighbors": (1, 100, True)}
 for family in ("extra_trees", "voting", "stacking", "blending"):
     HYPERPARAM_BOUNDS[family] = HYPERPARAM_BOUNDS["rf"].copy()
+HYPERPARAM_BOUNDS["mlp"] = {"learning_rate": (1e-5, .1, False), "alpha": (0, 10, False),
+                            "max_iter": (10, 1000, True), "batch_size": (8, 2048, True)}
 
 
 class Feature(BaseModel):
@@ -62,6 +64,53 @@ class Feature(BaseModel):
         return self.model_dump(exclude_none=True)
 
 
+Activation = Literal["relu", "tanh", "logistic", "leaky_relu", "gelu", "silu"]   # the first three are scikit-learn's
+
+
+class Layer(BaseModel):
+    """One hidden layer. Everything but its size needs the PyTorch engine."""
+    model_config = ConfigDict(extra="forbid")
+
+    units: int = Field(ge=1, le=512)
+    activation: Activation | None = None   # None follows the network
+    dropout: float = Field(default=0, ge=0, le=.9)
+    batch_norm: bool = False
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler):
+        return {k: v for k, v in handler(self).items() if k == "units" or v}
+
+
+class Network(BaseModel):
+    """The shape of an `mlp`. The person designs it; the search planners cannot propose one yet."""
+    model_config = ConfigDict(extra="forbid")
+
+    layers: list[Layer] = Field(min_length=1, max_length=8)
+    activation: Activation = "relu"
+    early_stopping: bool = False   # watch a random tenth of the training rows and stop when they stop improving
+    engine: Literal["sklearn", "pytorch"] = "sklearn"
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler):
+        data = handler(self)
+        if self.engine == "sklearn":
+            data.pop("engine", None)
+        return data
+
+    def label(self) -> str:
+        return network_label(self.model_dump())
+
+
+def network_label(net: dict) -> str:
+    """The same words as networkText in gui/network.js."""
+    layers = net["layers"]
+    own = [layer.get("activation") or net["activation"] for layer in layers]
+    return " ".join(["-".join(str(layer["units"]) for layer in layers), own[0] if len(set(own)) == 1 else "/".join(own),
+                     *["dropout"] * any(layer.get("dropout") for layer in layers),
+                     *["batch norm"] * any(layer.get("batch_norm") for layer in layers),
+                     *["PyTorch"] * (net.get("engine") == "pytorch")])
+
+
 class Member(BaseModel):
     """One pipeline of an ensemble and its share of the average."""
 
@@ -72,9 +121,9 @@ class Member(BaseModel):
 class ExperimentPlan(BaseModel):
     """One experiment. Everything the worker needs; nothing it can execute."""
 
-    # The search planners cannot name an ensemble: their wire format has no members.
-    # The controller builds one from candidates it has already measured.
-    model: Model | Literal["ensemble"]
+    # The search planners cannot name these two: their wire format has no members and no layers.
+    # The controller builds an ensemble from candidates it has already measured.
+    model: Model | Literal["mlp", "ensemble"]
     hyperparams: dict[str, float] = Field(default_factory=dict)
     impute_numeric: Literal["median", "mean"] = "median"
     encode_categorical: Literal["onehot", "ordinal"] = "onehot"
@@ -84,6 +133,7 @@ class ExperimentPlan(BaseModel):
     rationale: str = ""
     members: list[Member] = Field(default_factory=list, max_length=10)
     features: list[Feature] = Field(default_factory=list, max_length=8)   # on top of the run's own feature set
+    network: Network | None = None
 
     @model_serializer(mode="wrap")
     def _dump(self, handler):
@@ -91,6 +141,8 @@ class ExperimentPlan(BaseModel):
         data = handler(self)
         if not self.members:
             data.pop("members", None)
+        if not self.network:
+            data.pop("network", None)
         if not self.features:
             data.pop("features", None)
         elif "features" in data:
@@ -103,10 +155,14 @@ class ExperimentPlan(BaseModel):
         body["drop_columns"] = sorted(body["drop_columns"])
         return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
 
+    def uses_torch(self) -> bool:
+        return any(p.network and p.network.engine == "pytorch" for p in [self, *(m.plan for m in self.members)])
+
     def label(self) -> str:
         if self.members:
             return "ensemble(" + " + ".join(f"{m.weight:.2g} {m.plan.model}" for m in self.members) + ")"
-        hp = ",".join(f"{k}={v:g}" for k, v in sorted(self.hyperparams.items()))
+        hp = ",".join(([self.network.label()] if self.network else [])
+                      + [f"{k}={v:g}" for k, v in sorted(self.hyperparams.items())])
         label = f"{self.model}({hp})" if hp else self.model
         if self.features:
             label += " + " + ", ".join(f.name for f in self.features)
@@ -152,9 +208,25 @@ class FakePlanner:
 
     def __init__(self) -> None:
         self._i = 0
+        self._plans: list[ExperimentPlan] | None = None
+
+    def continue_from(self, prof: dict, history: list[dict]) -> None:
+        """Plans for a run that already has models: families it never tried, then
+        variations of each model it has, best first."""
+        seen = {e["plan_hash"] for e in history if e["status"] != "rejected"}
+        scored = sorted((e for e in history if e["status"] == "ok" and not e.get("component")),
+                        key=lambda e: -e["score"])
+        self._plans = []
+        for plan in [*_sequence(prof), *(v for e in scored for v in refine(ExperimentPlan(**e["plan"])))]:
+            if plan.hash() not in seen:
+                seen.add(plan.hash())
+                self._plans.append(plan)
+
+    def _queue(self, prof: dict) -> list[ExperimentPlan]:
+        return _opening(prof) if self._plans is None else self._plans
 
     def propose(self, prof: dict, history: list[dict]) -> ExperimentPlan | None:
-        plans = _opening(prof)
+        plans = self._queue(prof)
         if self._i >= len(plans):
             return None
         plan = plans[self._i]
@@ -162,7 +234,7 @@ class FakePlanner:
         return plan
 
     def upcoming(self, prof: dict) -> list[str]:
-        return [p.label() for p in _opening(prof)[self._i:]]
+        return [p.label() for p in self._queue(prof)[self._i:]]
 
 
 # One setting per family that moves the bias-variance trade-off, and values worth a look.
@@ -246,7 +318,7 @@ HyperparamName = Literal[
     "C", "alpha", "l2_regularization", "learning_rate",
     "max_depth", "max_iter", "min_samples_leaf", "n_estimators", "n_neighbors",
 ]
-assert set(get_args(HyperparamName)) == {k for b in HYPERPARAM_BOUNDS.values() for k in b}, \
+assert set(get_args(HyperparamName)) == {k for m in get_args(Model) for k in HYPERPARAM_BOUNDS[m]}, \
     "HyperparamName is out of sync with HYPERPARAM_BOUNDS"
 
 DEFAULT_MODEL = "gpt-5.6-luna"
@@ -354,7 +426,8 @@ have no proposal left that is worth the budget, and say why in the rationale.\
 
 def _bounds_doc() -> str:
     lines = []
-    for model, params in HYPERPARAM_BOUNDS.items():
+    for model in get_args(Model):
+        params = HYPERPARAM_BOUNDS[model]
         spec = ", ".join(
             f"{k} {'int' if is_int else 'float'} [{low:g}, {high:g}]"
             for k, (low, high, is_int) in sorted(params.items())

@@ -649,6 +649,9 @@ def _estimator(plan: ExperimentPlan, task: str, seed: int):
     if plan.model == "linear_svc":
         cls = LinearSVC if classify else LinearSVR
         return cls(random_state=seed, **_ints(hp, "max_iter"))
+    if plan.model == "mlp":
+        from .models import neural_network
+        return neural_network(plan.network, _ints(hp, "max_iter", "batch_size"), classify, seed)
     from .models import extra_model
     return extra_model(plan.model, _ints(hp, "n_estimators", "max_depth", "min_samples_leaf", "n_neighbors"), classify, seed)
 

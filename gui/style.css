@@ -125,6 +125,9 @@ select { text-overflow: ellipsis; }
 .runs .v { flex: none; margin-left: auto; font-size: 12px; color: var(--ink-dim); }
 .runs button[aria-current] .v, .runs .live .v { color: var(--signal); }
 .runs button[aria-current] .s { color: inherit; }
+.runs li:not([class]) button { flex-wrap: wrap; }   /* the winner and its score, then how many models it beat and when */
+.runs li:not([class]) .t { flex: 1 1 0; }
+.runs li:not([class]) .s { order: 1; flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runs .waiting { display: flex; align-items: center; }
 .runs .waiting button:first-child { flex: 1; min-width: 0; }
 .runs .waiting button:last-child { width: auto; padding: 4px 9px; color: var(--ink-dim); }
@@ -399,6 +402,7 @@ button.row:focus-visible { outline-offset: -2px; }
 .verdict p { max-width: 72ch; }
 .verdict .dim, .verdict .note { font-size: 13px; }
 .verdict .note { margin: 6px 0 0; }
+.verdict .actions { margin-top: 12px; }
 .verdict summary { cursor: pointer; font-size: 13px; color: var(--dim); margin-top: 8px; width: fit-content; }
 .verdict summary:hover { color: var(--fg); }
 .verdict dl { display: grid; grid-template-columns: max-content minmax(0, 72ch); gap: 8px 18px; margin: 12px 0 0; font-size: 13px; }
@@ -699,6 +703,7 @@ body:not(.in-settings) :is(#settings-nav, [data-action=settings-back]), .in-sett
 .setting + .setting, #chat-custom .setting { border-top: 1px solid var(--rule); }
 .setting > span { min-width: 0; overflow-wrap: anywhere; }
 .setting small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--dim); }
+.setting small:empty { margin: 0; min-height: 0; }
 .setting select { flex: none; width: 190px; max-width: 50%; }
 #run-defaults select { width: 300px; }
 .setting :is(select, input) { font-weight: 400; }
@@ -902,11 +907,7 @@ label.setting:has([type=checkbox]) { cursor: pointer; }
 
 @media(max-height:860px) { :is(#project-nav, #settings-nav) button { padding-block:4px; } }
 .thread-proposal { padding:12px; border-radius:10px; border:1px solid var(--rule); background:var(--surface); }
-.thread-proposal summary { cursor:pointer; color:var(--signal); font-weight:600; }
 .thread-proposal h2 { margin-block:10px; font-size:15px; }
-.thread-proposal.lab article { padding:9px; }
-.thread-proposal.lab article label { font-size:13px; }
-.thread-proposal .lab-reference { padding:9px; }
 .thread-proposal .lab-actions { margin-bottom:0; }
 
 .workspace-bar { container-type: inline-size; gap: 10px; }

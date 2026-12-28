@@ -3,6 +3,8 @@ const workflowRuns = () => projectRuns().filter(r=>r.status==='completed' && r.w
 // Overview and everything that starts from it ask here, so they cannot mean different runs.
 const workflowRun = () => workflowRuns().find(r=>r.dir===researchFocus().run) || workflowRuns()[0];
 const workflowLabel = r => [tableName(r),r.target,runName(r),when(r.mtime),r.replay?'Replay':''].filter(Boolean).join(' · ');
+// A run that tried more models can have another winner than the one registered from it.
+const currentVersions = row => (row.versions || []).filter(v => v.winner === row.winner?.id);
 const workflowLink = (action,dir,title) =>
   `<button class="link" data-action="workflow" data-step="${action}" data-dir="${esc(dir)}">${esc(title)} ↗</button>`;
 
@@ -20,7 +22,7 @@ function workflowPanel() {
     </svg>
   </section>`;
   const dataset = studioState().library.find(m => m.path === row.data);
-  const version = row.versions?.find(v => v.stage === 'production') || row.versions?.[0];
+  const versions = currentVersions(row), version = versions.find(v => v.stage === 'production') || versions[0];
   const verification = row.replay ? row : rows.find(r => r.replay && r.replay.origin === row.fingerprint);
   const stages = [
     ['table', 'Data', dataset ? studioName(dataset) : tableName(row), plural(row.rows, 'row'), dataset ? 'dataset' : 'run'],
@@ -41,7 +43,7 @@ function workflowPanel() {
         </button>`).join('')}</div>
       <div class="wf-links"><time>${esc(when(row.mtime))}</time>
         ${(row.hasRecipe && row.data ? [
-          ['lab-run','lab','Plan with agent'], ['experiments','branch','Edit experiments'], ['code-run','code','Open in Python'],
+          ['experiments','lab','Experiments'], ['code-run','code','Open in Python'],
         ] : []).concat(version ? [['monitor','trend','Monitor']] : []).map(([step,glyph,label]) =>
           `<button data-action="workflow" data-step="${step}" data-dir="${esc(row.dir)}">${icon(glyph)}${label}</button>`).join('')}
       </div>
@@ -165,9 +167,10 @@ function bindReplay() {
         prodRequest('list',{id});
         return openTab('production');
       }
+      if(['experiments','design-network'].includes(step)) return actions[step](el);
       if(state.run?.dir!==dir) await openTab(runKey(dir));
       if(state.run?.dir!==dir || step==='run') return;
-      if(['register','lab-run','experiments','code-run','evaluation','reproduce'].includes(step)) return actions[step==='register'?'prod-run':step]?.();
+      if(['register','code-run','evaluation','reproduce'].includes(step)) return actions[step==='register'?'prod-run':step]?.();
     }
   });
   main.addEventListener('change',e=>{

@@ -1,7 +1,7 @@
 """The app's own tools for a chat assistant, as a Model Context Protocol server on stdio.
 
 Every tool reads one project. The only one that writes leaves a proposal for the
-person to review in Agent Lab. Nothing here trains, registers or promotes a model.
+person to review in Experiments. Nothing here trains, registers or promotes a model.
 """
 import argparse
 import json
@@ -43,7 +43,7 @@ TOOLS = {
                        "Slow: fifteen fits.", {"run": RUN, "candidate": CANDIDATE}, ["run"]),
     "check_run": ("Judge a completed run against this project's promotion checks.",
                   {"run": RUN, "model_name": {"type": "string", "description": "Registered model to compare with."}}, ["run"]),
-    "propose_experiments": ("Leave up to five candidate pipelines for the person to review in Agent Lab. They branch from a "
+    "propose_experiments": ("Leave up to five candidate pipelines for the person to review in Experiments. They join a "
                             "completed run and train only after the person approves them. One open proposal per conversation.",
                             {"run": RUN, "objective": {"type": "string"}, "plans": {"type": "array", "items": PLAN},
                              "budget_s": {"type": "integer", "description": "Training budget in seconds. Default 600."}},
@@ -155,7 +155,7 @@ class Desk:
         waiting = json.loads(saved.read_text()).get("pending") if saved.exists() else None
         if (isinstance(waiting, dict) and (waiting.get(self.thread) or (self.thread == "main" and waiting.get("id")))
                 or any(json.loads(f.read_text()).get("thread") == self.thread for f in inbox.glob("*.json"))):
-            raise ValueError("This conversation already has a proposal waiting for review in Agent Lab.")
+            raise ValueError("This conversation already has a proposal waiting for review in Experiments.")
         # Only closed, validated plans. A proposal can never carry code.
         given = iter([ExperimentPlan.model_validate(p) for p in plans])
         planner = type("Given", (), {"propose": lambda self, profile, history: next(given, None)})()
@@ -173,7 +173,7 @@ class Desk:
             **result, "objective": objective, "focus": "explore", "provider": "assistant", "limit": len(plans),
             "score_target": None, "budget": min(max(int(a.get("budget_s") or 600), 10), 86400),
             "id": key, "dir": a["run"], "created": int(time.time() * 1000), "thread": self.thread})
-        return dict(status="Waiting for the person's review in Agent Lab. Nothing has been trained.",
+        return dict(status="Waiting for the person's review in Experiments. Nothing has been trained.",
                     accepted=[p["model"] for p in result["plans"]], skipped=result["skipped"])
 
 

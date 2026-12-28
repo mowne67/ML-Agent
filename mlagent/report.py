@@ -13,11 +13,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .planner import network_label
+
 METRICS = {"roc_auc": "ROC AUC", "root_mean_squared_error": "RMSE", "mean_absolute_error": "MAE", "r2": "R²", "f1": "F1"}
 SHOWN = 12
 # The words the app uses for each family.
 MODELS = {"ensemble": "Ensemble", "xgboost": "XGBoost", "lightgbm": "LightGBM", "catboost": "CatBoost",
-          "extra_trees": "Extra trees", "knn": "Nearest neighbors", "voting": "Voting", "stacking": "Stacking",
+          "extra_trees": "Extra trees", "knn": "Nearest neighbors", "mlp": "Neural network", "voting": "Voting", "stacking": "Stacking",
           "blending": "Blending", "hist_gbdt": "Gradient boosting", "rf": "Random forest",
           "logreg": "Logistic regression", "ridge": "Ridge", "linear_svc": "Linear SVM"}
 
@@ -58,7 +60,9 @@ def _title(experiment: dict) -> str:
         return experiment["label"]
     if plan.get("members"):
         return "Ensemble of " + ", ".join(MODELS[m["plan"]["model"]] for m in plan["members"])
-    details = [f"{k.replace('_', ' ')} {v:g}" for k, v in sorted(plan["hyperparams"].items())]
+    net = plan.get("network")
+    details = [network_label(net)] if net else []
+    details += [f"{k.replace('_', ' ')} {v:g}" for k, v in sorted(plan["hyperparams"].items())]
     details += [f["name"] for f in plan.get("features", [])]
     return MODELS.get(plan["model"], plan["model"]) + (f" ({', '.join(details)})" if details else "")
 
@@ -185,7 +189,8 @@ def html(record: dict, folder) -> str:
         facts.append(("Outcome to catch", escape(prof["positive"])))
     facts += [("Rows", f"{prof['n_rows'] + (hold['rows'] if hold else 0):,}"), ("Models tried", str(len(record["experiments"]))),
               ("Finished", str(record.get("finished_utc") or record["started_utc"])[:10])]
-    source = (f"Measured once on {hold['rows']:,} rows kept aside from the start."
+    uses = (hold or {}).get("uses", 1)
+    source = (f"Measured {'once' if uses == 1 else f'for each of {uses} winners'} on {hold['rows']:,} rows kept aside from the start."
               + (f" 95% interval {_num(span[0])} to {_num(span[1])}." if span else "")
               if hold else "Cross-validated. No rows were kept aside for a final check.")
     out = [f'<h1>Predicting {escape(prof["target"])}</h1><p class="dim">From {escape(_table_name(cfg.get("data")))}</p>',

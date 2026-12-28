@@ -1,12 +1,17 @@
 """Additional estimators. Imported by exported predictors as well as training."""
 import numpy as np
+from scipy.special import expit, softmax
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import (ExtraTreesClassifier, ExtraTreesRegressor, RandomForestClassifier,
                               RandomForestRegressor, StackingClassifier, StackingRegressor,
                               VotingClassifier, VotingRegressor)
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import train_test_split
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.neural_network import MLPClassifier, MLPRegressor
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.utils import check_array
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.utils.metaestimators import available_if
@@ -50,7 +55,9 @@ class ManagedClassifier(ClassifierMixin, BaseEstimator):
         self.estimator_ = clone(self.estimator)
         kwargs = {}
         if self.balance == "weighted":
-            kwargs["sample_weight"] = compute_sample_weight("balanced", codes)
+            # Inside a pipeline only the model takes weights, not the scaler before it.
+            key = "model__sample_weight" if isinstance(self.estimator, Pipeline) else "sample_weight"
+            kwargs[key] = compute_sample_weight("balanced", codes)
         elif self.balance in ("oversample", "undersample"):
             rng = np.random.default_rng(self.seed)
             n = counts.max() if self.balance == "oversample" else counts.min()
@@ -132,6 +139,86 @@ class BlendClassifier(ClassifierMixin, _Blend):
 
 class BlendRegressor(RegressorMixin, _Blend):
     pass
+
+
+ACTIVATIONS = {"relu": lambda h: np.maximum(h, 0), "tanh": np.tanh, "logistic": expit,
+               "leaky_relu": lambda h: np.where(h > 0, h, h * np.float32(.01)), "silu": lambda h: h * expit(h),
+               "gelu": lambda h: h * (1 + np.tanh(np.float32(np.sqrt(2 / np.pi)) * (h + np.float32(.044715) * h ** 3))) / 2}
+
+
+class _Torch(BaseEstimator):
+    """Dense layers trained by PyTorch in its own process. The fitted model holds plain weights and
+    predicts with NumPy, so nothing that serves it needs PyTorch."""
+    def __init__(self, network, learning_rate=.001, alpha=.0001, max_iter=200, batch_size=200, seed=0):
+        self.network = network
+        self.learning_rate = learning_rate
+        self.alpha = alpha
+        self.max_iter = max_iter
+        self.batch_size = batch_size
+        self.seed = seed
+
+    def fit(self, X, y, sample_weight=None):
+        from .engines import train_torch
+        X = check_array(X, dtype=np.float32)
+        outputs, loss = 1, "squared"
+        if isinstance(self, ClassifierMixin):
+            self.classes_, y = np.unique(y, return_inverse=True)
+            if len(self.classes_) < 2:
+                raise ValueError("A network needs at least two classes in its training rows.")
+            outputs, loss = (1, "binary") if len(self.classes_) == 2 else (len(self.classes_), "classes")
+        rows = [X, np.asarray(y, np.float32),
+                np.ones(len(X), np.float32) if sample_weight is None else np.asarray(sample_weight, np.float32)]
+        if self.network["early_stopping"]:
+            counts = np.unique(y, return_counts=True)[1]
+            even = loss != "squared" and counts.min() > 1 and len(counts) <= len(X) // 10
+            parts = train_test_split(*rows, test_size=.1, random_state=self.seed, stratify=y if even else None)
+            rows = parts[::2] + parts[1::2]
+        settings = {k: v for k, v in self.get_params().items() if k != "network"}
+        self.weights_ = train_torch({**settings, "layers": self.network["layers"], "loss": loss, "outputs": outputs,
+                                     "activation": self.network["activation"]}, rows)
+        return self
+
+    def _scores(self, X):
+        h, weights = check_array(X, dtype=np.float32), iter(self.weights_)
+        for layer in self.network["layers"]:
+            h = h @ next(weights) + next(weights)
+            if layer.get("batch_norm"):
+                scale, shift, mean, var = (next(weights) for _ in range(4))
+                h = (h - mean) / np.sqrt(var + np.float32(1e-5)) * scale + shift
+            h = ACTIVATIONS[layer.get("activation") or self.network["activation"]](h)
+        return h @ next(weights) + next(weights)
+
+
+class TorchClassifier(ClassifierMixin, _Torch):
+    def predict_proba(self, X):
+        scores = self._scores(X).astype(float)
+        if scores.shape[1] == 1:
+            p = expit(scores)
+            return np.hstack((1 - p, p))
+        return softmax(scores, axis=1)
+
+    def predict(self, X):
+        return self.classes_[self.predict_proba(X).argmax(axis=1)]
+
+
+class TorchRegressor(RegressorMixin, _Torch):
+    def predict(self, X):
+        return self._scores(X)[:, 0].astype(float)
+
+
+def neural_network(network, hp, classify, seed):
+    """Dense layers that scale their own inputs, encoded categories included, and a numeric
+    target. Without that a target the size of a house price never converges."""
+    if network.engine == "pytorch":
+        model = (TorchClassifier if classify else TorchRegressor)(network.model_dump(), seed=seed, **hp)
+    else:
+        if "learning_rate" in hp:   # scikit-learn uses that name for the schedule
+            hp["learning_rate_init"] = hp.pop("learning_rate")
+        model = (MLPClassifier if classify else MLPRegressor)(
+            hidden_layer_sizes=tuple(layer.units for layer in network.layers), activation=network.activation,
+            early_stopping=network.early_stopping, random_state=seed, **hp)
+    pipe = Pipeline([("scale", StandardScaler()), ("model", model)])
+    return pipe if classify else TransformedTargetRegressor(pipe, transformer=StandardScaler())
 
 
 def extra_model(name, hp, classify, seed):

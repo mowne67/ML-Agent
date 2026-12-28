@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.32.0
+
+- Design a neural network and compare it with the other models. Choose **Design a neural network** on a
+  finished run, then add, drag, resize and remove its layers in a drawing. The same editor is in
+  **Experiments** and in Code's **Pipeline graph**. It scales its own inputs and target, and there is
+  nothing to install.
+- Train networks with PyTorch, for dropout, batch normalization, more activations and a separate activation
+  for each layer. Install it in **Settings** → **Engines**. The finished model runs without it.
+- Merge **Agent Lab** into **Experiments**, now one page in the left rail. Choose a finished run, then
+  design candidates, ask for suggestions, or mix both in one queue. Suggestions can now be edited before
+  they train. Project memory, past decisions and saved queues carry over.
+- Start a queue from the run's winner instead of repeating what it already trained.
+- Add **Try more models** to a finished run. The new models join its leaderboard on the same rows
+  and folds, and its winner is picked again. The current model stays in use until they are done.
+  `mlagent extend` does the same from the command line.
+- Train an experiment queue in the run it starts from, instead of a new run each time. When library
+  updates make scores incomparable, it still gets a run of its own, and the app says why.
+- Name runs after the contest, not only its winner: **Random forest, best of 14**.
+- Count every winner scored on the same held-out rows, within a run as well as across runs.
+- Allow a run to be registered again once it has a new winner.
+
 ## 0.31.0
 
 - List a project's threads in the sidebar, above its runs, and mark the one the assistant is
