@@ -733,6 +733,8 @@ function searchCommands() {
   const subject = state.run ? state.run.winnerId != null && rowOf(state.run) : workflowRun();
   if (subject?.hasRecipe) add('Reproduce · Verify or rebuild the winning model',
     () => actions.workflow({ dataset: { step: 'reproduce', dir: subject.dir } }), workflowLabel(subject));
+  if (subject && (state.run ? editable(state.run) : subject.hasRecipe && subject.data)) add('Design a neural network · Try it against the winning model',
+    () => actions.workflow({ dataset: { step: 'design-network', dir: subject.dir } }), workflowLabel(subject));
   add('Open replay ZIP', actions['replay-import']);
   add('Production · Registry, deployment and monitoring', actions.production);
   add('Agent Lab · Goals, memory and proposals', actions.lab);

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Design a neural network and compare it with the other models. Choose **Design a neural network** on a
+  finished run, then add, drag, resize and remove its layers in a drawing. The same editor is in
+  **Experiments** and in Code's **Pipeline graph**. It scales its own inputs and target, and there is
+  nothing to install.
+
 ## 0.30.0
 
 - Put the app's settings on one page. **Settings**, at the bottom of the sidebar or **Cmd/Ctrl+,**,

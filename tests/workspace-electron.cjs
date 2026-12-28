@@ -417,6 +417,55 @@ app.whenReady().then(async () => {
   assert.equal(await exec("state.run.studio.queue.candidates[0].plan.hyperparams.alpha"),2);
   await exec("actions['xp-duplicate']()");
   await setOption('hp.alpha','3');
+  // Design a network beside them: the drawing, the plan and the queue entry stay in step.
+  // The results page leads here, and a second press reopens the same network.
+  for (let i = 0; i < 2; i++) {
+    await exec("actions['run-results'](); document.querySelector('.verdict [data-action=design-network]').click()");
+    await until("!state.run.studio.loading && document.querySelector('network-editor')");
+  }
+  assert.equal(await exec("state.run.studio.queue.candidates.filter(c => c.plan.network).length"), 1);
+  const net = () => exec("state.run.studio.queue.candidates.at(-1).plan.network");
+  const press = what => exec(`document.querySelector('network-editor [data-net${what}]').click()`);
+  const units = async () => (await net()).layers.map(l => l.units);
+  assert.deepEqual(await units(), [64,32]);
+  assert.ok(await exec("!document.querySelector('[data-xp=scale]')"), 'a network scales its own inputs');
+  await press('=add][data-i="2"');
+  assert.deepEqual(await units(), [64,32,32]);
+  await exec("(el => { el.focus(); el.value = 12; el.dispatchEvent(new Event('input',{bubbles:true})); })(document.querySelector('network-editor [type=range]'))");
+  assert.deepEqual(await units(), [64,32,12]);
+  assert.equal(await exec("document.querySelector('network-editor [type=number]').value"), '12');
+  await press('=left');
+  assert.deepEqual(await units(), [64,12,32]);
+  assert.equal(await exec("document.activeElement.dataset.net"), 'left', 'the keyboard keeps its place');
+  await exec(`(() => {
+    const [from, , to] = document.querySelectorAll('.net-layer'), dataTransfer = new DataTransfer();
+    for (const [el, type] of [[from,'dragstart'],[to,'dragover'],[to,'drop'],[from,'dragend']]) el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+  })()`);
+  assert.deepEqual(await units(), [12,32,64]);
+  for (const kept of [[12,32],[12]]) { await press('=remove'); assert.deepEqual(await units(), kept); }
+  assert.ok(await exec("document.querySelector('[data-net=remove]').disabled"), 'one layer has to stay');
+  await exec("(el => { el.focus(); el.value = 9999; for (const type of ['input','change']) el.dispatchEvent(new Event(type,{bubbles:true})); })(document.querySelector('network-editor [type=number]'))");
+  assert.deepEqual(await units(), [512]);
+  await press('=preset][data-i="Deep"');
+  for (let i = 0; i < 4; i++) await press('=add][data-i="1"');
+  assert.ok(await exec("[...document.querySelectorAll('[data-net=add]')].every(b => b.disabled)"), 'eight layers is the most');
+  // The assistant covers part of the page in a window this narrow, so look beneath it.
+  assert.equal(await exec(`[...document.querySelectorAll('.net-layer')].filter(card => {
+    card.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+    const r = card.getBoundingClientRect();
+    return [r.left + 6, r.right - 6].some(x => document.elementsFromPoint(x, r.top + 30).find(el => el.closest('network-editor'))?.closest('.net-layer') !== card);
+  }).length`), 0, 'every card can be clicked up to its edges');
+  await press('=preset][data-i="Balanced"');
+  await exec("(el => { el.value = 'tanh'; el.dispatchEvent(new Event('change',{bubbles:true})); })(document.querySelector('[data-set=activation]'))");
+  assert.match(await exec("document.querySelector('.xp-entry[aria-pressed=true]').textContent"), /Neural network\s*64-32 tanh/);
+  assert.match(await exec("document.querySelector('network-editor output').textContent"), /≈ [\d,.]+ weights/);
+  if (process.env.MLAGENT_TEST_SHOTS) {
+    await exec("document.querySelector('network-editor').scrollIntoView({block:'center'})");
+    for (const theme of ['dark','light']) {
+      await exec(`document.documentElement.dataset.theme='${theme}'; new Promise(done => setTimeout(done,300))`);
+      fs.writeFileSync(path.join(process.env.MLAGENT_TEST_SHOTS, 'network-' + theme + '.png'), (await win.webContents.capturePage()).toPNG());
+    }
+  }
   await exec("$('xp-form').requestSubmit()");
   await until("state.live?.running");
   await until("state.live?.profile || state.live?.error");
@@ -429,7 +478,8 @@ app.whenReady().then(async () => {
   await until("!state.live || state.live.error");
   assert.equal(await exec("state.live?.error || ''"),'');
   assert.equal(await exec("state.run.savedStatus"),"completed");
-  assert.equal(await exec("state.run.experiments.length"),3);
+  assert.equal(await exec("state.run.experiments.length"),4);
+  assert.deepEqual(await exec("(e => [e.status, e.plan.network.activation, e.plan.network.layers.length])(state.run.experiments[3])"), ['ok','tanh',2]);
   assert.equal(await exec('state.run.config.parent_run'),parentDir);
   assert.equal(await exec('state.run.config.features.steps[0].name'), 'interaction');
   await until("document.querySelector('#fe-compare')");
@@ -440,7 +490,7 @@ app.whenReady().then(async () => {
   assert.equal(await exec('state.run.experiments[0].plan.balance'),'weighted');
   await exec("actions.experiments()");
   await until("document.querySelector('#xp-form')");
-  assert.equal(await exec("state.run.studio.history.length"),5);
+  assert.equal(await exec("state.run.studio.history.length"),6);
   await exec("document.querySelectorAll('[data-action=xp-compare]')[3].click()");
   assert.ok(await exec("document.querySelector('#xp-history .folds') !== null"));
   await exec("actions['run-results']()");

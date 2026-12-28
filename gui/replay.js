@@ -167,7 +167,7 @@ function bindReplay() {
       }
       if(state.run?.dir!==dir) await openTab(runKey(dir));
       if(state.run?.dir!==dir || step==='run') return;
-      if(['register','lab-run','experiments','code-run','evaluation','reproduce'].includes(step)) return actions[step==='register'?'prod-run':step]?.();
+      if(['register','lab-run','experiments','design-network','code-run','evaluation','reproduce'].includes(step)) return actions[step==='register'?'prod-run':step]?.();
     }
   });
   main.addEventListener('change',e=>{

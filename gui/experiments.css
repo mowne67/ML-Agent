@@ -47,3 +47,34 @@
 .cluster-sizes i { height:9px; background:var(--signal); display:block; }
 .cluster-sizes span:last-child { text-align:right; }
 .xp-intro { margin-bottom: 14px; }
+
+network-editor + p { margin-top:8px; }
+network-editor { display:block; container-type:inline-size; border:1px solid var(--rule); border-radius:9px; background:var(--tint); color:var(--dim); font-size:12px; }
+.net-graph { display:flex; align-items:flex-start; overflow-x:auto; padding:12px; }
+.net-layer, .net-end { flex:none; width:88px; display:grid; justify-items:center; gap:2px; padding:6px 4px; border:1px solid transparent; border-radius:8px; text-align:center; }
+.net-graph > :first-child { margin-left:auto; } .net-graph > :last-child { margin-right:auto; }
+/* Code styles every button on its page, so these say whose they are. */
+network-editor .net-graph .net-layer { background:none; border-color:transparent; color:inherit; font:inherit; cursor:grab; }
+network-editor .net-graph .net-layer:hover { background:var(--surface-hover); }
+network-editor .net-graph .net-layer[aria-pressed=true] { background:var(--band); border-color:var(--signal); }
+.net-graph svg { height:120px; display:block; } .net-layer svg, .net-end svg { width:24px; }
+.net-graph circle { fill:var(--slate); stroke:none; } .net-layer circle { fill:var(--signal); }
+.net-graph b { color:var(--fg); }
+.net-graph small { display:block; font-size:11px; color:var(--dim); white-space:nowrap; }
+/* The lines reach into the cards on both sides, so clicks there have to pass through to the card. */
+.net-gap { flex:1 0 108px; max-width:140px; position:relative; padding-top:7px; margin-inline:-37px; pointer-events:none; }
+.net-gap svg { width:100%; } .net-gap path { stroke:var(--slate); stroke-width:.6; opacity:.4; vector-effect:non-scaling-stroke; }
+network-editor .net-graph .net-gap button { pointer-events:auto; position:absolute; left:50%; top:67px; translate:-50% -50%; width:24px; height:24px; padding:0; border:1px solid var(--rule); border-radius:50%; background:var(--surface); color:var(--signal); font:16px/1 var(--sans); cursor:pointer; }
+network-editor .net-graph .net-gap button:hover { border-color:var(--signal); } network-editor .net-graph .net-gap button:disabled { opacity:.4; cursor:default; }
+.net-tools { display:grid; grid-template-columns:1fr 1fr; gap:14px 24px; padding:14px; border-top:1px solid var(--rule); }
+.net-tools fieldset { border:0; margin:0; padding:0; min-width:0; }
+.net-tools legend { color:var(--fg); font-weight:600; padding:0 0 8px; }
+.net-tools label { display:grid; gap:6px; margin-bottom:10px; }
+.net-tools label span { display:flex; align-items:center; gap:10px; }
+network-editor .net-tools input[type=range] { flex:1; min-width:0; padding:0; border:0; background:none; accent-color:var(--signal); }
+network-editor .net-tools input[type=number] { width:76px; }
+network-editor .net-tools .net-check { display:flex; align-items:center; gap:8px; margin-bottom:4px; } network-editor .net-tools .net-check input { width:auto; }
+.net-tools small { display:block; }
+.net-foot { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px; } .net-foot output { margin-left:auto; }
+@container (min-width:900px) { .net-body { display:grid; grid-template-columns:1fr 1fr; } .net-tools { border-top:0; border-left:1px solid var(--rule); align-content:start; } }
+@container (max-width:460px) { .net-tools { grid-template-columns:1fr; } }

@@ -55,7 +55,7 @@ function labSetup(d) {
     <button class="btn primary">Generate proposal</button> <span class="dim">Review before training</span></form>`;
 }
 function labReview(d,p) {
-  const label = plan=>[xpModel(plan.model),...Object.entries(plan.hyperparams).map(([k,v])=>k+'='+v)].join(' · ');
+  const label = plan=>[xpModel(plan.model),...(plan.network?[networkText(plan.network)]:[]),...Object.entries(plan.hyperparams).map(([k,v])=>k+'='+v)].join(' · ');
   const valid = labParents().some(r=>r.dir===p.dir);
   return `<form id="lab-decision"><h2>${esc(p.objective)}</h2>
     <p class="dim">${esc(labProviders.find(([k])=>k===p.provider)?.[1] || 'Proposed by the assistant')} · ${p.measured} prior scores · ${p.failed} rejected or failed · ${p.folds} folds</p>

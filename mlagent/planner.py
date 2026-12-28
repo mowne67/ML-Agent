@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Literal, get_args
 
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 Model = Literal["hist_gbdt", "logreg", "ridge", "rf", "linear_svc", "xgboost", "lightgbm", "catboost",
                 "extra_trees", "knn", "voting", "stacking", "blending"]
@@ -47,6 +47,8 @@ for family in ("xgboost", "lightgbm", "catboost"):
 HYPERPARAM_BOUNDS["knn"] = {"n_neighbors": (1, 100, True)}
 for family in ("extra_trees", "voting", "stacking", "blending"):
     HYPERPARAM_BOUNDS[family] = HYPERPARAM_BOUNDS["rf"].copy()
+HYPERPARAM_BOUNDS["mlp"] = {"learning_rate": (1e-5, .1, False), "alpha": (0, 10, False),
+                            "max_iter": (10, 1000, True), "batch_size": (8, 2048, True)}
 
 
 class Feature(BaseModel):
@@ -62,6 +64,25 @@ class Feature(BaseModel):
         return self.model_dump(exclude_none=True)
 
 
+class Layer(BaseModel):
+    """One hidden layer. An object rather than a number, so a layer can gain settings of its own."""
+    model_config = ConfigDict(extra="forbid")
+
+    units: int = Field(ge=1, le=512)
+
+
+class Network(BaseModel):
+    """The shape of an `mlp`. The person designs it; the search planners cannot propose one yet."""
+    model_config = ConfigDict(extra="forbid")
+
+    layers: list[Layer] = Field(min_length=1, max_length=8)
+    activation: Literal["relu", "tanh", "logistic"] = "relu"
+    early_stopping: bool = False   # watch a random tenth of the training rows and stop when they stop improving
+
+    def label(self) -> str:
+        return "-".join(str(layer.units) for layer in self.layers) + " " + self.activation
+
+
 class Member(BaseModel):
     """One pipeline of an ensemble and its share of the average."""
 
@@ -72,9 +93,9 @@ class Member(BaseModel):
 class ExperimentPlan(BaseModel):
     """One experiment. Everything the worker needs; nothing it can execute."""
 
-    # The search planners cannot name an ensemble: their wire format has no members.
-    # The controller builds one from candidates it has already measured.
-    model: Model | Literal["ensemble"]
+    # The search planners cannot name these two: their wire format has no members and no layers.
+    # The controller builds an ensemble from candidates it has already measured.
+    model: Model | Literal["mlp", "ensemble"]
     hyperparams: dict[str, float] = Field(default_factory=dict)
     impute_numeric: Literal["median", "mean"] = "median"
     encode_categorical: Literal["onehot", "ordinal"] = "onehot"
@@ -84,6 +105,7 @@ class ExperimentPlan(BaseModel):
     rationale: str = ""
     members: list[Member] = Field(default_factory=list, max_length=10)
     features: list[Feature] = Field(default_factory=list, max_length=8)   # on top of the run's own feature set
+    network: Network | None = None
 
     @model_serializer(mode="wrap")
     def _dump(self, handler):
@@ -91,6 +113,8 @@ class ExperimentPlan(BaseModel):
         data = handler(self)
         if not self.members:
             data.pop("members", None)
+        if not self.network:
+            data.pop("network", None)
         if not self.features:
             data.pop("features", None)
         elif "features" in data:
@@ -106,7 +130,8 @@ class ExperimentPlan(BaseModel):
     def label(self) -> str:
         if self.members:
             return "ensemble(" + " + ".join(f"{m.weight:.2g} {m.plan.model}" for m in self.members) + ")"
-        hp = ",".join(f"{k}={v:g}" for k, v in sorted(self.hyperparams.items()))
+        hp = ",".join(([self.network.label()] if self.network else [])
+                      + [f"{k}={v:g}" for k, v in sorted(self.hyperparams.items())])
         label = f"{self.model}({hp})" if hp else self.model
         if self.features:
             label += " + " + ", ".join(f.name for f in self.features)
@@ -246,7 +271,7 @@ HyperparamName = Literal[
     "C", "alpha", "l2_regularization", "learning_rate",
     "max_depth", "max_iter", "min_samples_leaf", "n_estimators", "n_neighbors",
 ]
-assert set(get_args(HyperparamName)) == {k for b in HYPERPARAM_BOUNDS.values() for k in b}, \
+assert set(get_args(HyperparamName)) == {k for m in get_args(Model) for k in HYPERPARAM_BOUNDS[m]}, \
     "HyperparamName is out of sync with HYPERPARAM_BOUNDS"
 
 DEFAULT_MODEL = "gpt-5.6-luna"
@@ -354,7 +379,8 @@ have no proposal left that is worth the budget, and say why in the rationale.\
 
 def _bounds_doc() -> str:
     lines = []
-    for model, params in HYPERPARAM_BOUNDS.items():
+    for model in get_args(Model):
+        params = HYPERPARAM_BOUNDS[model]
         spec = ", ".join(
             f"{k} {'int' if is_int else 'float'} [{low:g}, {high:g}]"
             for k, (low, high, is_int) in sorted(params.items())
