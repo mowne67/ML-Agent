@@ -1,7 +1,8 @@
 // A project owns saved resources. Each thread keeps a working selection and a setup draft.
 const threadList = () => [{id:'main', name:'Main'}, ...(project.threads || [])];
 const researchId = (d = desk()) => d.threadId || 'main';
-const researchKey = () => researchId() === 'main' ? 'project:' + project.id : 'research:' + project.id + ':' + researchId();
+const threadKey = id => id === 'main' ? 'project:' + project.id : 'research:' + project.id + ':' + id;
+const researchKey = () => threadKey(researchId());
 const currentResearch = () => threadList().find(t => t.id === researchId());
 const focusKey = (owner, id) => sessionKey + '.focus.' + owner + '.' + id;
 const researchFocus = () => desk().focus ??= remembered(focusKey(project.id, researchId()), {});
@@ -55,47 +56,69 @@ function researchContext() {
   }).slice(0,2400);
 }
 
-let lastThreadMarkup;
-function renderResearch() {
-  const d = desk(), focus = researchFocus(), row = referenceRun();
-  const thread = currentResearch(), list = $('thread-list');
-  document.querySelector('[data-action=thread-delete]').hidden = thread.id === 'main';
-  const children = new Map();
-  for (const t of threadList()) {
-    const parent = t.parent || '';
-    if (!children.has(parent)) children.set(parent, []);
-    children.get(parent).push(t);
-  }
-  function entries(parent, depth = 0) {
-    return (children.get(parent?.id || '') || []).map(t => {
-      const title = parent ? t.name + ' · Branched from ' + parent.name : t.name;
-      return `<button data-action="thread-open" data-id="${esc(t.id)}" title="${esc(title)}"
-        style="--depth:${Math.min(depth,4)}" ${t.id===thread.id?'aria-current="true"':''}>
-        ${parent ? icon('branch') : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14a4 4 0 0 1-4 4H9l-5 3V7a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4Z"/></svg>'}
-        <span>${esc(t.name)}</span></button>` + entries(t, depth+1);
-    }).join('');
-  }
+// Runs belong to the project. A thread links to runs, and any number of threads can link to the same one.
+const linkedRuns = (id = researchId()) => (desk().links?.[id] || []).map(dir => projectRuns().find(r => r.dir === dir)).filter(Boolean);
+
+async function loadLinks(owner = project) {
+  const d = desks.get(owner.id), request = d.linkRequest = (d.linkRequest || 0) + 1;
+  try {
+    const links = await api.threadRuns(owner.id);
+    if (request !== d.linkRequest) return;   // a later request has newer links
+    d.links = links;
+  } catch (err) { return console.error(err); }
+  if (project !== owner) return;
+  renderThreads();
+  const line = state.run && main.querySelector('.run-threads');
+  if (line) line.outerHTML = runThreads(state.run);
+}
+
+function runThreads(run) {
+  if (!rowOf(run)) return '';
+  const linked = threadList().filter(t => desk().links?.[t.id]?.includes(run.dir)), rest = threadList().filter(t => !linked.includes(t));
+  return `<div class="run-threads"><span>Threads</span>${linked.map(t => `<span class="chip">
+      <button class="link" data-action="thread-open" data-id="${esc(t.id)}" data-run="${esc(run.dir)}">${esc(t.name)}</button>
+      <button class="link" data-action="run-unlink" data-id="${esc(t.id)}" aria-label="Unlink from ${esc(t.name)}" title="Unlink">×</button></span>`).join('')}
+    ${rest.length ? `<select id="run-link" aria-label="Link this run to a thread">${studioOptions([['', 'Link to a thread…'], ...rest.map(t => [t.id, t.name])])}</select>` : ''}</div>`;
+}
+
+let lastThreadMarkup, lastRunMarkup;
+function renderThreads() {
+  const current = currentResearch(), list = $('thread-list'), all = threadList();
+  $('assistant-title').textContent = current.name;
+  $('thread-count').textContent = all.length;
+  document.querySelector('[data-action=thread-delete]').hidden = current.id === 'main';
+  const entries = (parent, depth = 0) => all.filter(t => (t.parent || '') === (parent?.id || '')).map(t => {
+    const runs = linkedRuns(t.id).length, working = chat.working === threadKey(t.id);
+    const title = [t.name, parent && 'Branched from ' + parent.name, runs && plural(runs, 'linked run')].filter(Boolean).join(' · ');
+    return `<button data-action="thread-open" data-id="${esc(t.id)}" title="${esc(title)}"
+      style="--depth:${Math.min(depth,4)}" ${t.id===current.id?'aria-current="true"':''}>
+      ${icon(parent ? 'branch' : 'chat')}<span>${esc(t.name)}</span>
+      ${working ? '<small class="busy">Working</small>' : runs ? `<small aria-label="${plural(runs, 'linked run')}">${icon('run')}${runs}</small>` : ''}</button>` + entries(t, depth+1);
+  }).join('');
   const markup = entries(null);
   if (lastThreadMarkup !== markup) {
-    list.innerHTML = markup;
-    lastThreadMarkup = markup;
+    list.innerHTML = lastThreadMarkup = markup;
     const active = list.querySelector('[aria-current]');
     if (active) list.scrollTop = active.offsetTop - list.clientHeight / 2;
   }
+  const runs = linkedRuns().map(r => `<button data-action="open-run" data-dir="${esc(r.dir)}" title="${esc([tableName(r), r.target, runName(r), when(r.mtime)].join(' · '))}"
+    ${state.run?.dir === r.dir ? 'aria-current="true"' : ''}>${icon('run')}<span>${esc(runName(r))}</span>${r.winner ? `<small>${headline(r).text}</small>` : ''}</button>`).join('');
+  if (lastRunMarkup !== runs) $('thread-runs').innerHTML = lastRunMarkup = runs;
+}
+
+function renderResearch() {
+  renderThreads();
   renderTabs();
 }
 
-function threadBusy() {
-  return state.form.busy || studioState().busy || labState().busy || xpRun()?.studio.busy || xpRun()?.studio.testing || chat.working || chat.queue.length;
-}
+// A thread holds its own setup, so an action on that setup keeps you there. The agent does not: its replies find their thread.
+const setupBusy = () => state.form.busy || studioState().busy || labState().busy || xpRun()?.studio.busy || xpRun()?.studio.testing;
+const threadBusy = () => setupBusy() || chat.working || chat.queue.length;
 
-function changeThread(id, branch = false) {
+function changeThread(id, branch = false, open) {
   const d = desk();
   if (id === researchId()) return;
-  if (threadBusy()) {
-    renderResearch();
-    return alert('Finish the current action before switching threads.');
-  }
+  if (setupBusy()) return alert('Finish the current action before switching threads.');
   const library = studioState().library;
   const stash = d.threadDrafts ??= new Map();
   rememberView();
@@ -113,7 +136,7 @@ function changeThread(id, branch = false) {
   d.lab.draft = saved?.lab || (branch ? structuredClone(d.lab.draft) : newLab().draft);
   Object.assign(d.lab,{tab:'plan',run:null,stamp:''});   // each thread keeps its own queue
   if (referenceRun()) d.lab.draft.dir = referenceRun().dir;
-  const key = saved?.active || 'project';
+  const key = open || saved?.active || 'project';
   openTab(key, false, project, key !== currentTab());
   showChat(true);
 }
@@ -155,15 +178,12 @@ function updateGoalButton() {
 
 function bindResearch() {
   chatInput.addEventListener('input', updateGoalButton);
-  document.querySelector('[data-action=thread-branch]').innerHTML = icon('branch');
-  document.querySelector('[data-action=thread-delete]').innerHTML = icon('trash');
   function create(branch) {
-    if (threadBusy()) return alert('Finish the current action before creating a thread.');
-    $('thread-picker').hidePopover();
+    if (branch ? threadBusy() : setupBusy()) return alert('Finish the current action before creating a thread.');
     const form = $('thread-form');
     form.reset();
     form.dataset.parent = branch ? researchId() : '';
-    $('thread-heading').textContent = branch ? 'Branch thread' : 'New research thread';
+    $('thread-heading').textContent = branch ? 'Branch thread' : 'New thread';
     form.querySelector('.dim').textContent = branch
       ? 'Copy the discussion, references and setup from “'+currentResearch().name+'”. Saved files and datasets remain shared.'
       : 'Start a separate conversation and setup in '+project.name+'.';
@@ -182,6 +202,7 @@ function bindResearch() {
       if (parent) remember(focusKey(owner.id,entry.id),researchFocus());
       $('thread-dialog').close();
       changeThread(entry.id,!!parent);
+      loadLinks(owner);
     } catch (err) { form.querySelector('.error').textContent = errText(err); }
     finally { button.disabled = false; }
   };
@@ -198,7 +219,6 @@ function bindResearch() {
     if (thread.id === 'main') return alert('The main thread belongs to the project. Use Clear conversation in the assistant options instead.');
     if (threadBusy()) return alert('Finish the current action before deleting a thread.');
     if (!confirm(`Delete the thread “${thread.name}”? Its conversation moves to the Trash. Saved runs, datasets, feature sets and code stay in the project. This cannot be undone in the app.`)) return;
-    $('thread-picker').hidePopover();
     changeThread('main');
     try {
       owner.threads = await api.trashThread(owner.id, thread.id);
@@ -211,12 +231,27 @@ function bindResearch() {
   $('tabs').addEventListener('click', e => {
     if (narrowWindow.matches && e.target.closest('button')) showChat(false);
   });
+  main.addEventListener('change', e => {
+    if (e.target.id !== 'run-link' || !e.target.value) return;
+    const r = rowOf(state.run);
+    recordWork('run',r.dir,runName(r)+(r.winner ? ' · '+headline(r).text+' '+metricName(r.metric) : ''),{owner:project.id,id:e.target.value});
+  });
   Object.assign(actions,{
     'show-thread':()=>{showChat(true);chatInput.focus();},
     'thread-open':el=>{
-      $('thread-picker').hidePopover();
-      if (el.dataset.id !== researchId()) return changeThread(el.dataset.id);
+      const {id,run} = el.dataset;
+      if (id !== researchId()) return changeThread(id,false,run && runKey(run));   // opened from a run, it keeps that run on screen
+      document.body.classList.remove('navigation-open');
       actions['show-thread']();
+    },
+    async 'run-unlink'(el){
+      const owner = project, {id} = el.dataset, {dir} = state.run, key = threadKey(id);
+      try { await api.unlinkRun(owner.id,id,dir); } catch (err) { return alert(errText(err)); }
+      if (chat.thread === key) {
+        chat.items = chat.items.filter(i => !(i.kind === 'artifact' && i.type === 'run' && i.ref === dir));
+        renderChat();
+      }
+      loadLinks(owner);
     },
     'thread-create':()=>create(false), 'thread-branch':()=>create(true), 'thread-delete':deleteThread,
     'thread-run':()=>openTab(runKey(referenceRun().dir)),

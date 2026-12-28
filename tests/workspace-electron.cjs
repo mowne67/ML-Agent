@@ -620,9 +620,31 @@ app.whenReady().then(async () => {
   await until("currentResearch().name==='Blank' && chat.items.length===0");
   assert.equal(await exec("referenceRun()"),undefined);
   assert.equal(await exec("$('thread-list').children.length"), 3);
-  assert.equal(await exec("$('thread-list').querySelector('[aria-current]').textContent.trim()"),'Blank');
+  assert.equal(await exec("$('thread-list').querySelector('[aria-current] span').textContent"),'Blank');
   await exec("document.querySelector('[data-action=thread-open][data-id=main]').click()");
   await until("chat.items.some(i=>i.text==='Setup question')");
+  // A run links to any number of threads, from its own page. A link opens the thread and keeps the run on screen.
+  await exec("window.wasOn = currentTab(); openTab(runKey(projectRuns()[0].dir))");
+  await until("main.querySelector('#run-link')");
+  const blank = await exec("project.threads.find(t => t.name === 'Blank').id"), chip = `main.querySelector('.run-threads [data-action=thread-open][data-id="${blank}"]')`;
+  assert.equal(await exec(`!!${chip}`), false);
+  await exec(`(s => { s.value = '${blank}'; s.dispatchEvent(new Event('change', { bubbles: true })); })($('run-link'))`);
+  await until(chip);
+  assert.equal(await exec("researchId()"), 'main', 'linking to a thread does not open it');
+  assert.equal(await exec(`$('thread-list').querySelector('[data-id="${blank}"] small').textContent`), '1');
+  // The agent may work in one thread while you read another.
+  await exec("chat.working = threadKey('main'); renderChat()");
+  await exec(`${chip}.click()`);
+  await until("currentResearch().name === 'Blank' && state.view === 'run' && chat.items.length === 1");
+  assert.match(await exec("$('thread-list').querySelector('[data-id=main]').textContent"), /Working/);
+  await exec("chat.working = null; renderChat()");
+  assert.equal(await exec("$('thread-runs').querySelector('[aria-current]').dataset.dir === state.run.dir"), true);
+  await exec(`main.querySelector('[data-action=run-unlink][data-id="${blank}"]').click()`);
+  await until(`!${chip} && !chat.items.length && !$('thread-runs').children.length`);
+  await exec("changeThread('main')");
+  await until("researchId() === 'main' && chat.items.some(i=>i.text==='Setup question')");
+  await exec("openTab(wasOn)");
+  await until("currentTab() === wasOn");
   assert.equal(await exec("state.view"), 'studio');
   assert.ok(await exec("chat.items.some(i=>i.text==='Setup question')"));
   // Every project on one page. Runs move between them several at a time, and an archived project steps aside.
@@ -721,7 +743,7 @@ app.whenReady().then(async () => {
   await until("currentResearch().name === 'Leaf'");
   await exec(`changeThread('${alternate}'); actions['thread-delete']()`);
   await until("researchId() === 'main' && project.threads.length === 2");
-  assert.deepEqual(await exec("[...$('thread-list').children].map(b => b.textContent.trim())"), ['Main', 'Leaf', 'Blank']);
+  assert.deepEqual(await exec("[...$('thread-list').children].map(b => b.querySelector('span').textContent)"), ['Main', 'Leaf', 'Blank']);
   assert.ok(fs.existsSync(path.join(trash, `${wine}.${alternate}.chat.json`)) && !fs.existsSync(path.join(space, `${wine}.${alternate}.chat.json`)));
   await exec("actions.features()");
   await until("state.view === 'features'");

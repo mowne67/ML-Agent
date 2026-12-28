@@ -10,6 +10,14 @@
   design candidates, ask for suggestions, or mix both in one queue. Suggestions can now be edited before
   they train. Project memory, past decisions and saved queues carry over.
 - Start a branch's queue from its winner instead of repeating its parent's whole queue.
+- List a project's threads in the sidebar, above its runs, and mark the one the assistant is
+  working in. You can switch threads while it works.
+- Link a run to any number of threads from the run's page, and open a linked thread beside the run.
+  The assistant lists the runs its thread is linked to.
+
+## 0.30.1
+
+- Open the assistant by default in wide windows. If you close it, it stays closed next time.
 
 ## 0.30.0
 

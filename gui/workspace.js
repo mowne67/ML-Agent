@@ -82,7 +82,7 @@ function resumeTab(key, capture = true) {
 async function openTab(key, capture = true, target = project, resume = false) {
   const request = ++navigation;
   if (resume && target === project && key === currentTab()) return;
-  const d = desks.get(target.id);
+  const d = desks.get(target.id), moved = target !== project;
   let run = null;
   if (key.startsWith('run:')) {
     const dir = key.slice(4);
@@ -105,7 +105,7 @@ async function openTab(key, capture = true, target = project, resume = false) {
   }
   if (request !== navigation) return;
   if (capture) rememberView();
-  if (target !== project) {
+  if (moved) {
     project = target;
     state.form = d.form;
     $('run-search').value = '';
@@ -124,6 +124,7 @@ async function openTab(key, capture = true, target = project, resume = false) {
   state.expanded = d.views.get(key)?.expanded || new Set();
   saveSession();
   render();
+  if (moved) loadLinks();
   main.scrollTop = d.views.get(key)?.scroll || 0;
   if (capture && document.activeElement !== document.body) main.focus({ preventScroll: true });
   revealCurrentTab();

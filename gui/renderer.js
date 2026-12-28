@@ -23,6 +23,7 @@ const ICONS = {
   lab: '<path d="M8 3h8M10 3v6L3.8 18.5A1.6 1.6 0 0 0 5.2 21h13.6a1.6 1.6 0 0 0 1.4-2.5L14 9V3M7.5 13h9"/>',
   run: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/>',
   branch: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 7-12 1-12 8"/>',
+  chat: '<path d="M20 14a4 4 0 0 1-4 4H9l-5 3V7a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4Z"/>',
   trash: '<path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V3h6v4"/>',
   file: '<path d="M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6m-6 4h4"/>',
   next: '<path d="m9 6 6 6-6 6"/>',
@@ -589,6 +590,7 @@ function renderRun(run) {
     <div>
       <h1>${row?.star ? STAR : ''}${name ? esc(name) : target}</h1>
       <p class="run-dataset">${icon('table')}<span>${facts}</span>${condition ? `<span class="run-state ${run.running ? 'active' : ''}">${condition}</span>` : ''}</p>
+      ${runThreads(run)}
     </div>
     ${runActions(run, interrupted, scheduledActive)}
   </header>`;
@@ -1541,7 +1543,7 @@ setInterval(() => {
 }, 1000);
 
 // ------------------------------------------------------------------ chat
-// Each project has an overview thread and a setup thread. Each saved run keeps its own chat.
+// A conversation belongs to a thread of the project, never to a run. What is on screen only adds context.
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
 const AGENT_NOTES = {
@@ -1560,7 +1562,7 @@ const SECOND_OPINION = 'Give this run a second opinion. Check it for target leak
 // Categorical series colours, checked for colour-blind separation and contrast against --surface.
 const SERIES = ['#5975db', '#d76a32', '#149b80', '#b58a28', '#d35b91', '#549a37'];
 
-// thread: the run directory, project:<id> or draft:<id>.
+// thread: project:<id> for Main, research:<id>:<thread> for the others.
 // working: the thread the agent is busy in, null while it is idle.
 // queue: messages waiting for the agent, oldest first, each with its thread and settings.
 const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null, opencode: null } };
@@ -1672,7 +1674,7 @@ function renderItem(m) {
 
 function chatScope() {
   const scope = ['project', 'projects', 'settings'].includes(state.view) ? 'Project brief and recent runs'
-    : state.view === 'run' ? tableName(state.run)
+    : state.view === 'run' ? 'Viewing a run on ' + tableName(state.run)
     : { new: runTasks[state.form.task].title, features: 'Features', replay: 'Replay ZIP' }[state.view] ?? projectTools[state.view].name;
   return scope;
 }
@@ -1691,7 +1693,7 @@ function renderChat() {
     }
   });
   const inProject = ['project', 'projects', 'settings', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
-  $('assistant-title').textContent = currentResearch().name;
+  renderThreads();
   const prompts = {
     studio: ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'],
     features: ['Review my feature set', 'Which features could leak the target?', 'Explain fold-local fitting'],
@@ -1919,7 +1921,7 @@ Object.assign(actions, {
   'chat-new'() {
     if (chat.working !== null || !chat.items.length) return;
     if (chat.thread && !confirm('Clear messages and activity links in this thread? Saved resources will remain in the project.')) return;
-    api.chatNew(chat.thread);
+    api.chatNew(chat.thread).then(() => loadLinks());
     chat.items = [];
     renderChat();
     chatInput.focus();
@@ -2041,6 +2043,7 @@ api.onChatEvent((ev) => {
     if (project.id === item.project) { renderResearch(); render(); }
     return;
   }
+  if (item.kind === 'artifact' && item.type === 'run') loadLinks();
   if (item.kind === 'done') {
     chat.working = null;
     chat.stopping = false;
@@ -2134,7 +2137,7 @@ function showChat(visible) {
   document.querySelector('.assistant-toggle').setAttribute('aria-expanded', String(visible));
 }
 const narrowWindow = matchMedia('(max-width: 1100px)');
-showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', false));
+showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', true));
 $('run-search').addEventListener('input', renderRuns);
 narrowWindow.addEventListener('change', (event) => { if (event.matches) showChat(false); });
 document.addEventListener('keydown', (event) => {
