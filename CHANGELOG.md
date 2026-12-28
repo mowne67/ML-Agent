@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.33.0
 
 - Rebuild the window around threads. The sidebar lists the project's threads by state, **Needs you**,
   **Working** and **Recent**, above a **Library** of **Data**, **Runs**, **Experiments**, **Models** and **Code**.
