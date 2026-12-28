@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('mlagent', {
   reveal: (dir) => ipcRenderer.invoke('reveal', dir),
   onRunEvent: (fn) => ipcRenderer.on('run-event', (_e, ev) => fn(ev)),
   createThread: (owner, name, parent) => ipcRenderer.invoke('create-thread', owner, name, parent),
+  renameThread: (owner, id, name) => ipcRenderer.invoke('rename-thread', owner, id, name),
+  openLink: (url) => ipcRenderer.invoke('open-link', url),
   threadArtifact: (owner, id, item) => ipcRenderer.invoke('thread-artifact', owner, id, item),
   threadRuns: (owner) => ipcRenderer.invoke('thread-runs', owner),
   unlinkRun: (owner, id, run) => ipcRenderer.invoke('unlink-run', owner, id, run),

@@ -79,6 +79,33 @@ function agentLab({ root, projects, python, runs, start }) {
     if (added.length) save(id,state);
     return {state,added};
   }
+  // Run plans an assistant left through its tools. A plan only fills in New run, and only for a table the person already
+  // has: a sample, a dataset version of this project, or a file they attached to the conversation.
+  const SAMPLES = ['demo:breast_cancer','demo:wine','demo:diabetes'];
+  const METRICS = {classification:['accuracy','balanced_accuracy','f1_macro','f1_weighted','neg_log_loss'],
+    regression:['neg_root_mean_squared_error','neg_mean_absolute_error','r2']};
+  function collectRuns(id, attached=[]) {
+    const owner = projects.project(id).id, inbox = path.join(runs,'.workspace',owner+'.runplans');
+    const versions = path.join(runs,'.workspace','datasets',owner)+path.sep, plans = [];
+    const text = (v,max) => typeof v==='string' && v.length<=max;
+    for (const name of fs.existsSync(inbox) ? fs.readdirSync(inbox).filter(n=>n.endsWith('.json')).sort() : []) {
+      const src = path.join(inbox,name);
+      try {
+        const p = JSON.parse(fs.readFileSync(src,'utf8'));
+        const known = SAMPLES.includes(p.data) || attached.includes(p.data) || text(p.data,4096) && path.resolve(p.data).startsWith(versions);
+        if (known && /^(main|[a-f0-9-]{36})$/.test(p.thread) && /^[a-f0-9]{32}$/.test(p.id) && text(p.target,300) && p.target
+            && ['','classification','regression'].includes(p.task) && text(p.positive,300)
+            && (!p.metric || METRICS[p.task]?.includes(p.metric)) && ['rows','groups','time'].includes(p.use)
+            && text(p.column,300) && (p.use==='rows')===!p.column && Number.isFinite(p.holdout) && p.holdout>=5 && p.holdout<=50
+            && text(p.reason,600) && p.reason) {
+          plans.push({thread:p.thread, plan:{id:p.id, data:p.data, target:p.target, task:p.task, positive:p.positive,
+            metric:p.metric||'', use:p.use, column:p.column, holdout:p.holdout, reason:p.reason}});
+        }
+      } catch { /* an unreadable plan is dropped */ }
+      fs.rmSync(src,{force:true});
+    }
+    return plans;
+  }
   // A deleted thread takes its open proposal with it.
   function forget(id, thread) {
     const state = read(id);
@@ -147,6 +174,6 @@ function agentLab({ root, projects, python, runs, start }) {
     state.history.unshift(entry);
     return {state:save(id,state),launch};
   }
-  return {read,request,collect,forget,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
+  return {read,request,collect,collectRuns,forget,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
 }
 module.exports={agentLab};

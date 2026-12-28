@@ -81,7 +81,13 @@ app.whenReady().then(async () => {
   await until("!$('tour').open && remembered('mlagent.tour') === 'done' && !document.documentElement.dataset.tour");
   await exec("openPalette(); $('command').value = 'take the tour'; searchCommands(); $('results').querySelector('button').click()");
   await until("$('tour').open");
+  // A refusal is said in the window: not twice, three at most, inside an open dialog and still there once it closes.
+  assert.deepEqual(await exec("['Wait.', 'Wait.', 'One', 'Two', 'Three'].forEach(text => alert(text)); [$('toasts').parentElement.id, ...[...$('toasts').children].map(p => p.firstChild.data)]"),
+    ['tour', 'One', 'Two', 'Three']);
   await exec("$('tour-skip').click()");
+  await until("!$('tour').open && $('toasts').parentElement === document.body");
+  assert.equal(await exec("$('toasts').querySelector('button').click(); $('toasts').textContent"), 'Two×Three×');
+  await exec("$('toasts').replaceChildren()");
   assert.equal(await exec("$('tour').open"), false);
   if (process.platform === 'linux') assert.equal(await exec("getComputedStyle(document.documentElement).getPropertyValue('--mono')"), 'monospace');
   // A VS Code theme recolours the app, belongs to its own mode, survives a reload and can be removed.
@@ -104,6 +110,11 @@ app.whenReady().then(async () => {
     }
   };
   const plain = await look();
+  // Home has no bar above it: its strip carries on the page, as the rail's carries on the rail.
+  await exec("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+  for (const x of [100, 600]) assert.equal(await pixel(x, 2), await pixel(x, bar + 2));
+  assert.notEqual(await pixel(100, 2), await pixel(600, 2));
+  await exec("openTool('runs')");
   await blends();
   await exec("openPalette(); $('command').value = 'vs code themes'; searchCommands(); $('results').querySelector('button').click()");
   await until("state.view === 'settings' && !$('settings').hidden && $('theme-list').checkVisibility()");
@@ -118,7 +129,7 @@ app.whenReady().then(async () => {
   assert.deepEqual(await look(), ['rgb(255, 255, 255)', 'light']);
   await blends();
   assert.equal(strips.size, 3, 'the rail and the tab bar share one colour, a new one in each theme: ' + [...strips]);
-  await exec("$('theme-toggle').click()");
+  await exec("$('theme-toggle').click(); closeTab('runs'); actions.overview()");
   const reloaded = loaded();
   win.webContents.reload();
   await reloaded;
@@ -184,7 +195,7 @@ app.whenReady().then(async () => {
   await exec("actions.overview()");
   assert.deepEqual(await exec("prefs.connections"), { custom: [], kaggle: false });
   assert.match(contexts[0], /project conversation[\s\S]*Identify the cultivar/);
-  assert.equal(await exec("document.querySelector('#project-nav [aria-current]').dataset.view"), 'project');
+  assert.deepEqual(await exec("[$('new-thread').getAttribute('aria-current'), document.querySelector('#project-nav [aria-current], #thread-list [aria-current]'), document.body.dataset.layout]"), ['page', null, 'home']);
   await exec("chatInput.value = 'draft for overview'; document.querySelector('[data-task=forecast]').click()");
   assert.equal(await exec("state.view"), 'new');
   assert.equal(await exec("document.querySelector('[data-task][aria-pressed=true]').dataset.task"), 'forecast');
@@ -267,10 +278,9 @@ app.whenReady().then(async () => {
   await until("!studioState().busy && studioState().meta.version === 2");
   await section('Versions');
   await exec("actions.overview()");
-  assert.match(await exec("document.querySelector('.overview-data').textContent"), /Wine · v2/);
-  await exec("main.querySelector('.history details').open = true; refreshRuns()");
-  assert.ok(await exec("main.querySelector('.history details').open"));
-  await exec("document.querySelector('[data-action=studio-version]').click()");
+  await exec("main.querySelector('.xp details').open = true; refreshRuns()");
+  assert.ok(await exec("main.querySelector('.xp details').open"));
+  await exec("openStudioVersion(studioState().library.find(m => m.version === 2).id)");
   await until("!studioState().busy && studioState().meta.version === 2");
   await section('Versions');
   assert.equal(await exec("document.querySelectorAll('.version-entry').length"), 2);
@@ -296,7 +306,7 @@ app.whenReady().then(async () => {
   assert.ok(await exec("main.querySelector('[data-action=start]').disabled"));
   await input('[data-field=maxExperiments]', '2');
   assert.ok(await exec("main.querySelector('[data-action=start]:enabled')"));
-  assert.deepEqual(await exec("[...$('project-nav').children].map(b => b.dataset.view)"), ['project', 'studio', 'lab', 'code', 'production']);
+  assert.deepEqual(await exec("[...$('project-nav').children].map(b => b.dataset.view)"), ['studio', 'runs', 'lab', 'production', 'code']);
   // Features is a step of the setup, and the steps lead back out of it.
   const step = "main.querySelector('.setup-progress [aria-current=step]').textContent.trim()";
   await exec("main.querySelector('.setup-progress [data-step=features]').click()");
@@ -330,9 +340,12 @@ app.whenReady().then(async () => {
   await until("state.live?.running");
   await exec('actions.overview()');
   assert.equal(await exec('chatInput.value'), 'draft for overview');
-  await until("!state.live && document.querySelector('.recent')");
-  assert.match(await exec("main.querySelector('.needs').textContent"), /1 thing needs you[\s\S]*Wine-v2\.parquet/);
-  assert.equal(await exec("$('needs-badge').textContent"), '1 to do');
+  await until("!state.live && main.querySelector('.workflow')");
+  // What waits for a decision about a run stays with the thread that started it, and that thread comes first in the sidebar.
+  await until("$('thread-needs').textContent");
+  assert.match(await exec("$('thread-needs').textContent"), /Wine-v2\.parquet/);
+  assert.match(await exec("(list => list.querySelector('h3').textContent + ' · ' + list.querySelector('[data-id=main]').textContent.trim())($('thread-list'))"), /^Needs you · Main(Register\?|Score dropped)/);
+  assert.equal(await exec("$('needs-badge').textContent + main.querySelector('.needs').textContent"), '');
   // An error of 9 on held-out rows is a drop from 5, and no news against 8.5.
   assert.deepEqual(await exec(`(() => {
     const run = projectRuns()[0], keep = { ...run };
@@ -341,8 +354,11 @@ app.whenReady().then(async () => {
     Object.assign(run, keep);
     return titles;
   })()`), ['did worse', 'is ready']);
-  await exec("main.querySelector('[data-action=dismiss-need]').click()");
-  assert.equal(await exec("$('needs-badge').textContent + main.querySelector('.needs').textContent"), '');
+  await exec("openThread('main')");
+  await until("document.body.dataset.layout === 'thread' && $('thread-needs').checkVisibility() && !main.checkVisibility()");
+  await exec("$('thread-needs').querySelector('[data-action=dismiss-need]').click()");
+  assert.equal(await exec("$('thread-needs').textContent + $('thread-list').querySelector('h3').textContent"), 'Recent');
+  await exec("actions.overview()");
   assert.match(await exec("$('run-notice').textContent"), /Run finished/);
   assert.match(await exec('threadContext()'), /Identify the cultivar[\s\S]*Wine-v2/);
   await exec(`document.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'k'}));
@@ -353,11 +369,17 @@ app.whenReady().then(async () => {
   assert.equal(await exec("chat.items.some(item => item.text === 'Project question')"), true);
   assert.equal(await exec("document.querySelectorAll('#tabs [data-key^=\"run:\"][data-action=tab]').length"), 1);
   assert.equal(await exec("document.querySelectorAll('#tabs :is([data-key=studio], [data-key=project])').length"), 0);
-  // The current run is marked in both places, inside the visible part of the list. Its tab names data, target and time.
-  assert.ok(await exec(`(() => { const row = document.querySelector('#runs [aria-current]').getBoundingClientRect(), list = $('runs').getBoundingClientRect();
-    return row.top >= list.top && row.bottom <= list.bottom; })()`));
-  assert.ok(await exec("main.querySelector('h1').textContent.startsWith(document.querySelector('#runs [aria-current] .t').textContent)"));
+  // Its tab names data, target and time. The Runs page lists it under its table, with the thread that started it.
   assert.match(await exec("document.querySelector('.tab[aria-current] button').innerText"), /Wine-v2\.parquet\s+\S+\s+\S.*\s+\d/);
+  const runRow = "document.querySelector(`#runs [data-dir=\"${seen.dir}\"]`)";
+  await exec("window.seen = { dir: state.run.dir, title: main.querySelector('h1').textContent }; openTool('runs')");
+  await until(runRow);
+  assert.deepEqual(await exec(`(row => [seen.title.startsWith(row.querySelector('.t').textContent), row.querySelector('.k').textContent,
+    row.closest('#runs > li').querySelector('.project span').textContent, $('run-count').textContent])(${runRow})`), [true, 'Main', 'Wine-v2.parquet', '1 run']);
+  await exec("$('run-search').value = 'no such run'; $('run-search').dispatchEvent(new Event('input', { bubbles: true }))");
+  assert.match(await exec("$('runs').textContent + $('run-count').textContent"), /No matching runs.*0 runs/);
+  await exec("$('run-search').value = ''; $('run-search').dispatchEvent(new Event('input', { bubbles: true })); resumeTab(runKey(seen.dir))");
+  await until("state.view === 'run' && state.run.dir === seen.dir");
   // Tabs that do not fit are listed in a menu.
   assert.ok(await exec("$('all-tabs').hidden"));
   await exec("$('tabs').style.maxWidth = '90px'; revealCurrentTab(); $('all-tabs').click()");
@@ -556,7 +578,9 @@ app.whenReady().then(async () => {
   await until("!state.live || state.live.error");
   assert.equal(await exec("[state.run.dir, state.run.error, state.run.experiments.length, state.run.rounds.length].join()"), parentDir + ',,6,3');
   assert.match(await exec("main.querySelector('h1').textContent"), /, best of 6$/);
-  assert.match(await exec("document.querySelector('#runs [aria-current] .s').textContent"), /^best of 6 · /);
+  await exec("openTool('runs')");
+  assert.match(await exec(`document.querySelector('#runs [data-dir="${parentDir}"] .s').textContent`), /^best of 6 · /);
+  await exec(`resumeTab(runKey('${parentDir}'))`);
   // Other library versions move scores, so the queue gets a run of its own instead.
   const drift = dir => {
     const file = path.join(root, 'runs', dir, 'recipe.json'), recipe = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -618,8 +642,10 @@ app.whenReady().then(async () => {
   await exec("$('lab-plan').elements.limit.value='2'; $('lab-plan').requestSubmit()");
   await until("!labState().busy");
   assert.equal(await exec("labState().error"),'');
-  await exec("actions.overview(); showChat(true)");
-  await until("document.querySelector('#chat-log [data-action=lab-plan-open]')");
+  await exec("actions.overview()");
+  assert.match(await exec("$('thread-list').querySelector('[aria-current], [data-id=\"' + researchId() + '\"]').textContent"), /Plan ready/);
+  await exec("actions['thread-centre']()");
+  await until("document.querySelector('#chat-log [data-action=lab-plan-open]')?.checkVisibility()");
   await exec("document.querySelector('#chat-log [data-action=lab-plan-open]').click()");
   await until("state.view === 'lab' && document.querySelector('.xp-suggest [data-action=lab-reject]')");
   // Drop one suggestion, change the mind, drop it again; then edit the other and train both it and the baseline.
@@ -707,7 +733,8 @@ app.whenReady().then(async () => {
   await exec("actions['thread-create'](); $('thread-form').elements.title.value='Blank'; $('thread-form').requestSubmit()");
   await until("currentResearch().name==='Blank' && chat.items.length===0");
   assert.equal(await exec("referenceRun()"),undefined);
-  assert.equal(await exec("$('thread-list').children.length"), 3);
+  assert.equal(await exec("$('thread-list').querySelectorAll('[data-id]').length"), 3);
+  assert.equal(await exec("document.body.dataset.layout"), 'thread');
   assert.equal(await exec("$('thread-list').querySelector('[aria-current] span').textContent"),'Blank');
   await exec("document.querySelector('[data-action=thread-open][data-id=main]').click()");
   await until("chat.items.some(i=>i.text==='Setup question')");
@@ -719,7 +746,7 @@ app.whenReady().then(async () => {
   await exec(`(s => { s.value = '${blank}'; s.dispatchEvent(new Event('change', { bubbles: true })); })($('run-link'))`);
   await until(chip);
   assert.equal(await exec("researchId()"), 'main', 'linking to a thread does not open it');
-  assert.equal(await exec(`$('thread-list').querySelector('[data-id="${blank}"] small').textContent`), '1');
+  assert.match(await exec(`$('thread-list').querySelector('[data-id="${blank}"]').title`), /^Blank · 1 linked run$/);
   // The agent may work in one thread while you read another.
   await exec("chat.working = threadKey('main'); renderChat()");
   await exec(`${chip}.click()`);
@@ -733,14 +760,14 @@ app.whenReady().then(async () => {
   await until("researchId() === 'main' && chat.items.some(i=>i.text==='Setup question')");
   await exec("openTab(wasOn)");
   await until("currentTab() === wasOn");
-  assert.equal(await exec("state.view"), 'studio');
+  assert.equal(await exec("state.view"), 'thread', 'from the sidebar a thread opens in the centre');
   assert.ok(await exec("chat.items.some(i=>i.text==='Setup question')"));
   // Every project on one page. Runs move between them several at a time, and an archived project steps aside.
   await exec("$('all-projects').click()");
   await until("state.view === 'projects' && main.querySelectorAll('.project-card').length === 2");
   assert.equal(await exec("$('all-projects').getAttribute('aria-current') + $('project-count').textContent"), 'page2');
   assert.match(await exec("main.querySelector('.project-card.current').innerText"), /Wine study\s+Current\s+Identify the cultivar[\s\S]*2 runs/);
-  assert.match(await exec("chatScope() + threadContext()"), /Project brief[\s\S]*Identify the cultivar[\s\S]*Project overview/);
+  assert.match(await exec("chatScope() + threadContext()"), /Project brief[\s\S]*Identify the cultivar[\s\S]*No page is open beside the thread/);
   await exec("main.querySelector('[data-tab=runs]').click()");
   const mine = "main.querySelector('[data-project=\"' + project.id + '\"]')";
   await exec(`${mine}.querySelector('[data-all]').click()`);
@@ -805,6 +832,8 @@ app.whenReady().then(async () => {
   assert.equal(await exec("document.querySelector('[data-action=start]').textContent"), 'Add to queue');
   await exec("document.querySelector('[data-action=start]').click()");
   await until("state.queued.length === 1 && state.run?.waiting");
+  assert.match(await exec("$('runs-badge').textContent + $('thread-list').textContent"), /Training[\s\S]*Working/);
+  await exec("openTool('runs')");
   assert.match(await exec("$('runs').textContent"), /Starts next/);
   await exec("$('runs').querySelector('[data-action=cancel-queued]').click()");
   await until("!state.queued.length && !state.run?.waiting");
@@ -822,6 +851,49 @@ app.whenReady().then(async () => {
   assert.equal(await exec("project.name"), 'Wine study');
   await exec("window.asked = ''; window.confirm = text => { asked = text; return true; }; 0");
   await exec("window.told = ''; window.alert = text => { told = text; }; 0");
+  // A message sent from Home starts a thread named after its first line, and opens it in the centre.
+  assert.deepEqual(await exec("[threadTitle('\\n  Why did   recall drop?\\nmore', []), threadTitle('main', ['Main', 'main 2']), threadTitle('x'.repeat(30) + ' ' + 'y'.repeat(30), [])]"),
+    ['Why did recall drop?', 'main 3', 'x'.repeat(30) + '…']);
+  await exec("actions.overview()");
+  await until("document.body.dataset.layout === 'home' && $('home-composer').contains(chatInput) && $('chat-send').textContent === 'Start thread'");
+  await exec("chatInput.value = 'Which column leaks?\\nIt scores too well.'; $('chat-form').requestSubmit()");
+  await until("currentResearch().name === 'Which column leaks?' && state.view === 'thread' && chat.working === null && chat.items.some(i => i.text?.startsWith('Which column leaks?'))");
+  assert.ok(await exec("$('assistant-panel').contains(chatInput) && chatInput.checkVisibility() && !main.checkVisibility() && told === ''"));
+  // A reply is Markdown, escaped first. Underscores in a column name are not emphasis, and only a web address becomes a link.
+  const reply = ['## Result', '<b>worst_radius_mean</b> and *nothing* else, see [the docs](https://example.com/a?b=1&c=2) or [a file](file:///etc/passwd).', '',
+    '1. First', '   wrapped', '2. `a*b*c`', '   - nested', '', '| Model | Score |', '|---|---|', '| Ridge | **0.91** |', '', '> quoted', 'tail'].join('\n');
+  assert.equal(await exec(`md(${JSON.stringify(reply)})`), '<h4>Result</h4>'
+    + '<p>&lt;b&gt;worst_radius_mean&lt;/b&gt; and <i>nothing</i> else, see <a href="https://example.com/a?b=1&amp;c=2" title="https://example.com/a?b=1&amp;c=2">the docs</a> or [a file](file:///etc/passwd).</p>'
+    + '<ol start="1"><li>First wrapped</li><li><code>a*b*c</code></li><li class="in1">nested</li></ol>'
+    + '<div class="md-table"><table><thead><tr><th>Model</th><th>Score</th></tr></thead><tbody><tr><td>Ridge</td><td><b>0.91</b></td></tr></tbody></table></div>'
+    + '<blockquote>quoted</blockquote><p>tail</p>');
+  // What the agent did between two messages folds into one row, which stays open once opened. A lone step stays a line.
+  await exec(`chat.items.push({ kind: 'tool', text: 'Listed runs' }, { kind: 'tool', text: 'Ran pytest (exit 1)' }, { kind: 'tool', text: 'Profiled a dataset' },
+    { kind: 'text', text: 'Done.' }, { kind: 'tool', text: 'Queried a dataset' }); renderChat()`);
+  assert.deepEqual(await exec("[...chatLog.querySelectorAll('.steps summary b, #chat-log > .tool')].map(e => e.textContent)"), ['3 steps, 1 failed', 'Queried a dataset']);
+  assert.equal(await exec("chatLog.querySelector('.steps summary span').textContent"), 'Profiled a dataset');
+  await exec("chatLog.querySelector('.steps summary').click(); new Promise(done => setTimeout(done))");
+  await exec("renderChat()");
+  assert.deepEqual(await exec("(d => [d.open, d.querySelectorAll('li.tool').length])(chatLog.querySelector('.steps details'))"), [true, 3]);
+  // A run's card keeps the label it was given and adds how the run stands now.
+  await exec("chat.items.push({ kind: 'artifact', type: 'run', ref: projectRuns()[0].dir, label: 'Inspected validation · ' + projectRuns()[0].dir, at: Date.now() }); renderChat()");
+  assert.deepEqual(await exec(`(card => [card.querySelector('span').firstChild.textContent, card.querySelector('span small').textContent.startsWith(runName(projectRuns()[0]) + ' · '),
+    card.querySelector('b').firstChild.textContent])([...chatLog.querySelectorAll('.artifact button')].at(-1))`), ['Inspected validation', true, await exec('headline(projectRuns()[0]).text')]);
+  // A run plan the assistant's tool left becomes a card of its conversation. It fills in New run at the target step and starts nothing.
+  const plans = path.join(root, 'runs', '.workspace', await exec('project.id') + '.runplans');
+  fs.mkdirSync(plans, { recursive: true });
+  fs.writeFileSync(path.join(plans, 'left.json'), JSON.stringify({ id: 'a'.repeat(32), thread: await exec('researchId()'), data: 'demo:wine', target: 'alcohol', task: 'regression',
+    positive: '', metric: 'r2', use: 'groups', column: 'target', holdout: 25, reason: 'Alcohol varies by cultivar.' }));
+  fs.writeFileSync(path.join(plans, 'elsewhere.json'), JSON.stringify({ id: 'b'.repeat(32), thread: 'main', data: '/etc/hosts', target: 'x', task: '', positive: '', metric: '', use: 'rows', column: '', holdout: 20, reason: 'Not a table of theirs.' }));
+  await exec("enqueue('Plan a run on the wine sample')");
+  await until("chat.working === null && chat.items.some(i => i.kind === 'runplan')");
+  assert.deepEqual([fs.readdirSync(plans), await exec("chat.items.filter(i => i.kind === 'runplan').length")], [[], 1]);
+  assert.match(await exec("chatLog.querySelector('.msg.plan').innerText"), /Run plan[\s\S]*wine sample[\s\S]*alcohol as a number[\s\S]*New groups of target · 25% held out[\s\S]*R²[\s\S]*Alcohol varies/);
+  await exec("chatLog.querySelector('[data-action=plan-open]').click()");
+  await until("state.view === 'new' && state.form.data === 'demo:wine' && state.form.target === 'alcohol' && !state.form.busy");
+  assert.deepEqual(await exec("(f => [f.step, f.targetTask, f.use, f.groupCol, f.holdout, f.metric, !!state.live, f.error])(state.form)"), [1, 'regression', 'groups', 'target', 25, 'r2', false, null]);
+  await exec("actions['thread-delete']()");
+  await until("researchId() === 'main' && state.view === 'project' && project.threads.length === 2");
   const wine = await exec('project.id'), space = path.join(root, 'runs', '.workspace');
   assert.ok(await exec("document.querySelector('[data-action=thread-delete]').hidden"));
   const [alternate] = await exec("project.threads.map(t => t.id)");
@@ -831,7 +903,9 @@ app.whenReady().then(async () => {
   await until("currentResearch().name === 'Leaf'");
   await exec(`changeThread('${alternate}'); actions['thread-delete']()`);
   await until("researchId() === 'main' && project.threads.length === 2");
-  assert.deepEqual(await exec("[...$('thread-list').children].map(b => b.querySelector('span').textContent)"), ['Main', 'Leaf', 'Blank']);
+  // A branch names the thread it came from. Leaf came from the deleted one, so it moves up to that one's parent.
+  assert.deepEqual(await exec("[...$('thread-list').querySelectorAll('[data-id]')].map(b => b.querySelector('span').textContent + (b.querySelector('em')?.textContent || '')).sort()"), ['Blank', 'LeafMain', 'Main']);
+  assert.equal(await exec("state.view"), 'project', 'deleting a thread leads Home');
   assert.ok(fs.existsSync(path.join(trash, `${wine}.${alternate}.chat.json`)) && !fs.existsSync(path.join(space, `${wine}.${alternate}.chat.json`)));
   await exec("actions.features()");
   await until("state.view === 'features'");
@@ -886,6 +960,32 @@ app.whenReady().then(async () => {
   fs.renameSync(path.join(trash, doomed[0]), path.join(root, 'runs', doomed[0]));
   await exec('refreshRuns()');
   assert.equal(await exec(`state.runs.find(r => r.dir === '${doomed[0]}').project`), 'local');
+  // The thread panel is dragged at its edge, within limits that leave the page its room, and the width is kept.
+  win.setSize(1440, 900);
+  const [wide] = win.getContentSize();
+  await until(`innerWidth === ${wide}`);
+  if (wide >= 1300) {   // a smaller display has no room to drag in
+    await exec("openTool('runs'); showChat(true)");
+    await until("document.body.dataset.layout === 'page' && $('chat-resize').checkVisibility()");
+    const panel = "$('assistant-panel').offsetWidth", usual = await exec(panel);
+    const press = key => exec(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', metaKey: true, ctrlKey: true })); document.body.className`);
+    assert.match(await press('j'), /chat-hidden/);
+    assert.doesNotMatch(await press('j'), /chat-hidden/);
+    const mouse = (type, x) => win.webContents.sendInputEvent({ type, x, y: 400, button: 'left', clickCount: 1 });
+    mouse('mouseDown', wide - usual + 3); mouse('mouseMove', wide - 480); mouse('mouseMove', wide - 500); mouse('mouseUp', wide - 500);
+    await until(`${panel} === 500 && remembered('mlagent.chatWidth') === 500`);
+    mouse('mouseMove', wide - 600);   // let go: moving no longer resizes
+    await exec("$('chat-resize').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))");
+    assert.equal(await exec(panel), 524);
+    assert.deepEqual(await exec(`[(chatWidth(10), ${panel}), (chatWidth(5000), ${panel} <= 720 && main.offsetWidth >= 420)]`), [300, true]);
+    await exec("$('chat-resize').dispatchEvent(new MouseEvent('dblclick'))");
+    assert.deepEqual(await exec(`[${panel}, remembered('mlagent.chatWidth')]`), [usual, 0]);
+    await exec("actions['thread-centre']()");
+    await until("document.body.dataset.layout === 'thread' && !$('chat-resize').checkVisibility()");
+    assert.doesNotMatch(await press('j'), /chat-hidden/);   // there is no page for the thread to sit beside
+    await press('n');
+    await until("document.body.dataset.layout === 'home' && document.activeElement === chatInput");
+  }
   assert.deepEqual(errors, []);
   console.log('Electron workspace smoke test passed');
   app.quit();

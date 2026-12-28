@@ -3,7 +3,6 @@
 // model goes through esc() before it reaches innerHTML.
 const api = window.mlagent;
 const main = document.getElementById('main');
-const runList = document.getElementById('runs');
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const basename = (p) => (p ? (p.startsWith('demo:') ? `${p.slice(5).replace(/_/g, ' ')} sample` : p.split(/[\\/]/).pop()) : 'an unrecorded file');
@@ -57,6 +56,22 @@ const ROUTINE_STOPS = new Set([undefined, null, 'goal_reached', 'queue_complete'
 
 const remembered = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a convenience only */ } };
+
+// A refusal or a failure is said in the window and stays until it is dismissed. The system's own box stopped the whole app.
+function notice(text) {
+  const box = document.getElementById('toasts') || Object.assign(document.createElement('div'), { id: 'toasts', role: 'alert' });
+  // An open dialog makes the rest of the window inert, so the notice goes inside it.
+  (document.querySelector('dialog:modal') || document.body).append(box);
+  // The same notice is not stacked, and three are the most kept.
+  [...box.children].forEach((p, i, all) => { if (p.firstChild.data === String(text) || i < all.length - 2) p.remove(); });
+  const p = document.createElement('p'), close = Object.assign(document.createElement('button'), { className: 'btn quiet icon', textContent: '×', ariaLabel: 'Dismiss', title: 'Dismiss' });
+  close.onclick = () => p.remove();
+  p.append(String(text), close);
+  box.append(p);
+}
+window.alert = notice;
+// A notice outlives the dialog it was shown in.
+document.addEventListener('close', () => { const box = document.getElementById('toasts'); if (box?.childElementCount) document.body.append(box); }, true);
 
 // What a new setup starts with. Settings changes these; a setup in progress keeps its own.
 const RUN_DEFAULTS = { planner: 'fake', holdout: 20, budget: 300, maxExperiments: 14, ensemble: true, reuse: true };
@@ -957,51 +972,56 @@ function renderUpdate(update) {
 const runText = (r) => [r.name, tableName(r), r.target, r.planner, PLANNER_SHORT[String(r.planner).split(':')[0]], modelName(r.winner?.model), r.status]
   .join(' ').toLowerCase();
 
+// The Runs page lists them. The notice in the sidebar and the thread rows follow the same runs.
 function renderRuns() {
   renderRunNotice();
+  renderThreads();
   if (state.view === 'projects') paintProjects();   // it lists the same runs, for every project
+  const list = $('runs');
+  if (!list) return;
   const rows = projectRuns().filter((r) => r.dir !== state.live?.dir && !queuedRun(r.dir));
   const waits = state.queued.filter((r) => r.project === project.id);
   rows.unshift(...waits);
   if (projectLive()) rows.unshift(state.live);
-  const query = $('run-search').value.trim().toLowerCase();
+  const query = (state.runQuery || '').trim().toLowerCase();
   const matches = rows.filter(r => runText(r).includes(query));
   const groups = new Map();
   for (const r of matches) groups.set(projectKey(r), [...(groups.get(projectKey(r)) ?? []), r]);
-  const onScreen = state.view === 'run' ? state.run : null;
-  document.getElementById('run-count').textContent = matches.length;
+  const linked = (dir) => threadList().filter((t) => desk().links?.[t.id]?.includes(dir)).map((t) => t.name).join(', ');
+  $('run-count').textContent = plural(matches.length, 'run');
 
-  runList.innerHTML = [...groups.values()].map((runs) => {
+  list.innerHTML = [...groups.values()].map((runs) => {
     const items = [...runs].sort((a, b) => (b === state.live) - (a === state.live) || !!b.waiting - !!a.waiting || !!b.star - !!a.star).map((r) => {
       const planner = PLANNER_SHORT[String(r.planner ?? '').split(':')[0]] ?? '';
       if (r === state.live) {
-        return `<li class="live"><button data-action="open-live" ${onScreen === r ? 'aria-current="true"' : ''}>
+        return `<li class="live"><button data-action="open-live">
           <span class="t">${r.running ? 'Searching' : r.error ? 'Failed' : 'Finishing'}</span>
-          <span class="s">Now</span>
+          <span class="s">Now</span><span class="k">${esc(linked(r.dir))}</span>
           <span class="v">${r.running ? r.limits ? `${r.budget.experiments} / ${r.limits.max_experiments}` : 'Starting…' : ''}</span></button></li>`;
       }
       if (r.waiting) {
-        return `<li class="waiting"><button data-action="open-run" data-dir="${esc(r.dir)}" ${onScreen === r ? 'aria-current="true"' : ''}>
-          <span class="t">Waiting</span><span class="s">${state.queued[0] === r ? 'Starts next' : `Number ${state.queued.indexOf(r) + 1} in the queue`}</span></button>
+        return `<li class="waiting"><button data-action="open-run" data-dir="${esc(r.dir)}">
+          <span class="t">Waiting</span><span class="s">${state.queued[0] === r ? 'Starts next' : `Number ${state.queued.indexOf(r) + 1} in the queue`}</span><span class="k">${esc(linked(r.dir))}</span></button>
           <button data-action="cancel-queued" data-dir="${esc(r.dir)}" aria-label="Remove from queue" title="Remove from queue">×</button></li>`;
       }
       const score = r.winner ? headline(r) : null;
-      const current = onScreen?.dir === r.dir && onScreen !== state.live;
       const scheduled = schedules[projectKey(r)]?.last;
       const unfinished = scheduled?.running && scheduled.dir === r.dir ? 'Scheduled run working'
         : ['searching', 'finalizing'].includes(r.status) ? r.paused ? 'Paused queue' : 'Interrupted run' : '';
-      return `<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
+      const versions = currentVersions(r), stage = versions.some((v) => v.stage === 'production') ? 'In production' : versions.length ? 'Registered' : '';
+      return `<li><button data-action="open-run" data-dir="${esc(r.dir)}"
         title="${esc(`${when(r.mtime)}${planner && ', ' + planner}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score ${fmt(score.score)}` : 'No candidate produced a score'}`)}">
-        <span class="t">${r.star ? STAR : ''}${esc(r.name || unfinished || (r.winner ? modelName(r.winner.model) : 'No model'))}</span>
+        <span class="t">${r.star ? STAR : ''}${esc(r.name || unfinished || (r.winner ? modelName(r.winner.model) : 'No model'))}${stage ? `<i class="tag">${stage}</i>` : ''}</span>
         <span class="s">${esc(r.name && unfinished || [contest(r), whenShort(r.mtime)].filter(Boolean).join(' · '))}</span>
-        <span class="v">${score ? score.text + (r.holdout ? '' : ' CV') : ''}</span></button></li>`;
+        <span class="k">${esc(linked(r.dir))}</span>
+        <span class="v">${score ? `${score.text}<small>${esc(metricName(r.metric))}${r.holdout ? '' : ' · CV'}</small>` : ''}</span></button></li>`;
     });
     const p = runs[0];
     const s = schedules[projectKey(p)];
     const tags = s ? `<span class="sched${s.last?.moved ? ' moved' : ''}" title="${esc(s.last?.text ?? `Re-runs ${s.every}; next ${when(s.next)}`)}">${s.last?.moved ? 'score moved' : s.every}</span>` : '';
     return `<li><h3 class="project" title="${esc(`${p.data ?? 'These runs did not record their data file'}. Predicting ${p.target ?? '?'}`)}">${icon('table')}<span>${esc(tableName(p))}</span><i>${esc(p.target ?? '?')}</i>${tags}</h3>
       <ul class="runs">${items.join('')}</ul></li>`;
-  }).join('') || `<li class="runs-empty">${query ? 'No matching runs. Try a dataset, target or model.' : 'Finished runs appear here.'}</li>`;
+  }).join('') || `<li class="runs-empty">${query ? 'No matching runs. Try a table, target or model.' : 'Finished runs appear here.'}</li>`;
 }
 
 // ------------------------------------------------------------------ render + events
@@ -1068,8 +1088,10 @@ function updateLimits() {
 function render() {
   document.body.classList.remove('navigation-open');
   document.querySelector('.navigation-toggle').setAttribute('aria-expanded', 'false');
+  document.body.dataset.layout = layoutOf(state.view);
+  // Home borrows the composer. Everywhere else it ends the thread.
+  if (state.view !== 'project' && $('chat-form').parentElement !== $('assistant-panel')) $('assistant-panel').append($('chat-form'));
   renderResearch();
-  renderTabs();
   main.classList.toggle('code-main',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
   $('lab-badge').textContent = labPending() ? 'New' : labState().busy ? '…' : '';
@@ -1084,7 +1106,10 @@ function render() {
   else if (state.view === 'production') mountProduction();
   else if (state.view === 'code') codeTools.mount();
   else if (state.view === 'projects') paintProjects();
-  else main.innerHTML = state.view === 'lab' ? renderLab() : state.view === 'studio' ? renderStudio() : state.view === 'project' ? overview() : state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
+  else if (state.view === 'project') paintHome();
+  else if (state.view === 'thread') main.replaceChildren();   // the thread has the centre to itself
+  else if (state.view === 'runs') { if (!main.querySelector('.runs-page')) main.innerHTML = runsPage(); }
+  else main.innerHTML = state.view === 'lab' ? renderLab() : state.view === 'studio' ? renderStudio() : state.view === 'run' && state.run ? renderRun(state.run) : renderNew();
   $('project-picker').disabled = !!state.form.busy;
   document.querySelector('[data-action="create-project"]').disabled = !!state.form.busy;
   if (state.form.busy) {
@@ -1106,7 +1131,8 @@ async function refreshRuns() {
   state.runs = rows;
   renderRuns();
   renderTabs();
-  if (state.view === 'project') main.innerHTML = overview();
+  if (chat.items.some((i) => i.kind === 'artifact' && i.type === 'run')) renderChat();   // its run cards say how each run stands
+  if (state.view === 'project') paintHome();
 }
 
 const errText = (err) => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -1222,9 +1248,9 @@ const actions = {
   },
   'choose-task': el => chooseTask(el.dataset.task),
   sample(el) {
-    const fromOverview = state.view === 'project';
-    if (fromOverview) openTab('new');
-    return setData(`demo:${el.dataset.sample}`, { fresh: fromOverview });
+    const fromHome = state.view === 'project';
+    if (fromHome) openTab('new');
+    return setData(`demo:${el.dataset.sample}`, { fresh: fromHome });
   },
   new() { return openTab('new'); },
   async 'setup-step'(el) {
@@ -1291,6 +1317,22 @@ const actions = {
       d.views.delete('new');
       await openTab(runKey(dir), false);
     } catch (err) { fail(err); }
+  },
+  // A plan from the assistant fills in New run, as a fork does. The data check and Start stay with the person.
+  async 'plan-open'(el) {
+    const p = chat.items.find((i) => i.kind === 'runplan' && i.id === el.dataset.id)?.plan;
+    if (!p || state.form.busy) return;
+    if (state.form.data && !confirm('Replace the current setup with this plan?')) return;
+    await openTab('new');
+    if (!await setData(p.data, { fresh: true })) return;
+    const f = state.form, has = (c) => f.columns.includes(c);
+    if (!has(p.target) || (p.column && !has(p.column))) f.error = `This table has no column named ${has(p.target) ? p.column : p.target}. Choose the settings yourself.`;
+    else {
+      const other = f.columns.find((c) => c !== p.target) ?? '';
+      Object.assign(f, { target: p.target, targetTask: p.task, positive: p.positive, holdout: p.holdout, use: p.use, metric: p.metric || null,
+        groupCol: p.use === 'groups' ? p.column : other, timeCol: p.use === 'time' ? p.column : other });
+    }
+    render();
   },
   async fork() {
     const run = state.run;
@@ -1574,9 +1616,9 @@ const SECOND_OPINION = 'Give this run a second opinion. Check it for target leak
 const SERIES = ['#5975db', '#d76a32', '#149b80', '#b58a28', '#d35b91', '#549a37'];
 
 // thread: project:<id> for Main, research:<id>:<thread> for the others.
-// working: the thread the agent is busy in, null while it is idle.
+// working: the thread the agent is busy in, null while it is idle. asking: the thread where it waits for an answer.
 // queue: messages waiting for the agent, oldest first, each with its thread and settings.
-const chat = { thread: null, agent: 'claude', items: [], working: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null, opencode: null } };
+const chat = { thread: null, agent: 'claude', items: [], working: null, asking: null, stopping: false, draft: '', queue: [], files: [], models: { claude: CLAUDE_MODELS, codex: null, opencode: null } };
 const prefs = remembered('mlagent.chat', { access: 'auto', claude: { model: '', effort: '' }, codex: { model: '', effort: '' } });
 prefs.opencode ??= { model: '', effort: '' };   // saved before OpenCode joined
 prefs.connections ??= { custom: [] };   // outside MCP servers, all off at first; connections.cjs checks them
@@ -1586,9 +1628,48 @@ const chatLog = $('chat-log');
 const chatInput = $('chat-input');
 const chatAgent = $('chat-agent');
 
-// Just enough Markdown for agent replies: fenced code, charts, inline code, bold, paragraphs. Escaped first.
-const prose = (s) => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
-  .split(/\n{2,}/).filter((p) => p.trim()).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('');
+// Markdown for agent replies, escaped first so nothing the agent writes arrives as HTML. md() takes out fenced code and
+// charts. The rest is headings, lists, tables, quotes, rules, links, inline code, bold and italics.
+// Column names are full of underscores, so only asterisks mark emphasis.
+const inline = (s) => s.split(/(`[^`\n]+`)/).map((part, i) => (i % 2 ? `<code>${part.slice(1, -1)}</code>`
+  : part.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*\n]*)\*(?![\w*])/g, '$1<i>$2</i>')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" title="$2">$1</a>'))).join('');
+const MD = { head: /^(#{1,4})\s+(.*)/, rule: /^\s*([-*_])(\s*\1){2,}\s*$/, row: /^\s*\|.*\|\s*$/, item: /^(\s*)([-*+]|\d+[.)])\s+(.*)/, quote: /^\s*&gt;\s?(.*)/ };
+function prose(text) {
+  const lines = esc(text).split('\n'), out = [];
+  const row = (l, tag) => `<tr>${l.trim().replace(/^\||\|$/g, '').split('|').map((c) => `<${tag}>${inline(c.trim())}</${tag}>`).join('')}</tr>`;
+  for (let i = 0; i < lines.length;) {
+    const l = lines[i];
+    let m;
+    if (!l.trim()) i++;
+    else if ((m = MD.head.exec(l))) { out.push(`<h4>${inline(m[2])}</h4>`); i++; }
+    else if (MD.rule.test(l)) { out.push('<hr>'); i++; }
+    else if (MD.row.test(l) && /^[\s|:-]*-[\s|:-]*$/.test(lines[i + 1] ?? '')) {   // a header row over a row of dashes
+      let body = '';
+      for (i += 2; i < lines.length && MD.row.test(lines[i]); i++) body += row(lines[i], 'td');
+      out.push(`<div class="md-table"><table><thead>${row(l, 'th')}</thead><tbody>${body}</tbody></table></div>`);
+    } else if ((m = MD.item.exec(l))) {
+      // ponytail: one flat list per run of items, with nested items indented by class. A list that mixes bullets and
+      // numbers takes the kind of its first item. Build a tree when replies need real nesting.
+      const first = parseInt(m[2]), items = [];
+      for (; i < lines.length && lines[i].trim() && ((m = MD.item.exec(lines[i])) || /^\s+\S/.test(lines[i])); i++) {
+        if (m) items.push([m[1].length > 3 ? 2 : m[1].length ? 1 : 0, m[3]]);
+        else items.at(-1)[1] += ' ' + lines[i].trim();   // a wrapped line carries on its item
+      }
+      const body = items.map(([depth, t]) => `<li${depth ? ` class="in${depth}"` : ''}>${inline(t)}</li>`).join('');
+      out.push(Number.isNaN(first) ? `<ul>${body}</ul>` : `<ol start="${first}">${body}</ol>`);
+    } else if (MD.quote.test(l)) {
+      const quoted = [];
+      for (; i < lines.length && (m = MD.quote.exec(lines[i])); i++) quoted.push(inline(m[1]));
+      out.push(`<blockquote>${quoted.join('<br>')}</blockquote>`);
+    } else {
+      const para = [];   // up to a blank line or the start of another kind of block
+      for (; i < lines.length && lines[i].trim() && !(para.length && Object.values(MD).some((re) => re.test(lines[i]))); i++) para.push(inline(lines[i].trim()));
+      out.push(`<p>${para.join('<br>')}</p>`);
+    }
+  }
+  return out.join('');
+}
 function md(text) {
   const parts = String(text).split(/```([^\n`]*)\n?([\s\S]*?)```/g);   // text, lang, code, text, lang, code, ...
   let html = '';
@@ -1661,6 +1742,18 @@ function renderItem(m) {
     return `<li class="msg user">${esc(m.text)}${files ? `<span class="chips">${files}</span>` : ''}</li>`;
   }
   if (m.kind === 'tool') return `<li class="msg tool" title="${esc(m.text)}">${esc(m.text)}</li>`;
+  if (m.kind === 'runplan') {
+    const p = m.plan, version = studioState().library.find((v) => v.path === p.data);
+    const used = { rows: 'New rows like these', groups: 'New groups of ' + p.column, time: 'Future data, by ' + p.column }[p.use];
+    return `<li class="msg plan"><h3>${icon('run')}Run plan<small>${esc(when(m.at))}</small></h3>
+      <dl><dt>Table</dt><dd>${esc(version ? studioName(version) : basename(p.data))}</dd>
+        <dt>Predict</dt><dd><code>${esc(p.target)}</code>${p.task ? ` as ${p.task === 'regression' ? 'a number' : 'categories'}` : ''}${p.positive ? `, to catch “${esc(p.positive)}”` : ''}</dd>
+        <dt>Used on</dt><dd>${esc(used)} · ${Number(p.holdout)}% held out for the final check</dd>
+        ${p.metric ? `<dt>Metric</dt><dd>${esc(metricName(p.metric))}</dd>` : ''}</dl>
+      <p>${esc(p.reason)}</p>
+      <p class="plan-row"><button class="btn primary" data-action="plan-open" data-id="${esc(m.id)}">Review and start</button>
+        <span class="dim">Opens New run. Nothing trains until you start it.</span></p></li>`;
+  }
   if (m.kind === 'error') return `<li class="msg error" role="alert">${esc(m.text)}</li>`;
   if (m.kind === 'note') return `<li class="msg note">${esc(m.text)}</li>`;
   if (m.kind === 'ask') {
@@ -1684,16 +1777,33 @@ function renderItem(m) {
 }
 
 function chatScope() {
-  const scope = ['project', 'projects', 'settings'].includes(state.view) ? 'Project brief and recent runs'
+  const scope = ['project', 'thread', 'runs', 'projects', 'settings'].includes(state.view) ? 'Project brief and recent runs'
     : state.view === 'run' ? 'Viewing a run on ' + tableName(state.run)
     : { new: runTasks[state.form.task].title, features: 'Features', replay: 'Replay ZIP' }[state.view] ?? projectTools[state.view].name;
   return scope;
 }
 
+// What the agent did between two messages folds into one row. An opened row stays open while the log is redrawn.
+const openSteps = new Set();
+function renderItems(list) {
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].kind !== 'tool' || list[i + 1]?.kind !== 'tool') { out.push(renderItem(list[i])); continue; }
+    const start = i;
+    while (list[i + 1]?.kind === 'tool') i++;
+    const steps = list.slice(start, i + 1), last = steps.at(-1).text, key = `${chat.thread} ${start}`;
+    const failed = steps.filter((s) => /\((failed|exit \d+)\)$/.test(s.text)).length;   // as main.js ends a step that went wrong
+    out.push(`<li class="msg steps"><details data-steps="${esc(key)}" ${openSteps.has(key) ? 'open' : ''}>
+      <summary><b>${steps.length} steps${failed ? `, ${failed} failed` : ''}</b><span title="${esc(last)}">${esc(last)}</span></summary>
+      <ul>${steps.map(renderItem).join('')}</ul></details></li>`);
+  }
+  return out;
+}
+
 function renderChat() {
   const here = chat.working === chat.thread;
   const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
-  const items = chat.items.map(renderItem);
+  const items = renderItems(chat.items);
   if (here && chat.draft) items.push(`<li class="msg agent draft">${md(chat.draft)}</li>`);
   if (here) items.push(`<li class="msg note busy">${chat.stopping ? 'Stopping' : `${AGENT_NAMES[chat.lastAgent ?? chat.agent]} is working`}</li>`);
   else if (chat.working !== null) items.push('<li class="msg note">The agent is working in another conversation. Messages you send here wait their turn.</li>');
@@ -1703,7 +1813,9 @@ function renderChat() {
         <button class="link" data-action="chat-unqueue" data-i="${i}">Remove</button></li>`);
     }
   });
-  const inProject = ['project', 'projects', 'settings', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
+  const inProject = ['project', 'thread', 'runs', 'projects', 'settings', 'features', 'studio', 'lab', 'code', 'production', 'replay'].includes(state.view), inRun = state.view === 'run';
+  const home = state.view === 'project';   // its composer starts a thread, and the one behind it is out of sight
+  chat.shown = state.view;
   renderThreads();
   const prompts = {
     studio: ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'],
@@ -1722,12 +1834,12 @@ function renderChat() {
   chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'Set up your run'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Talk through your data and settings with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">Saved across tools in this thread.</p></li>`;
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
   updateGoalButton();
-  $('chat-stop').hidden = !here;
+  $('chat-stop').hidden = !here || home;
   $('chat-stop').disabled = chat.stopping;
-  $('chat-send').textContent = chat.working === null ? 'Send' : 'Queue';
+  $('chat-send').textContent = home ? 'Start thread' : chat.working === null ? 'Send' : 'Queue';
   $('chat-note').textContent = AGENT_NOTES[`${chat.agent} ${prefs.access}`];
   $('chat-scope').textContent = chatScope();
-  chatInput.placeholder = inProject ? 'Ask about the project or the app…' : 'Ask about your data, this run or the app…';
+  chatInput.placeholder = home ? 'Ask about your data or your results, or drop a table to look at together…' : inProject ? 'Ask about the project or the app…' : 'Ask about your data, this run or the app…';
   $('chat-files').innerHTML = chat.files.map((f, i) => `<li class="chip" title="${esc(f)}">${esc(basename(f))}
     <button class="link" data-action="chat-unattach" data-i="${i}" aria-label="Remove ${esc(basename(f))}">&#x2715;</button></li>`).join('');
 }
@@ -1769,7 +1881,7 @@ document.addEventListener('change', (e) => {
   if (own) {
     own.value = e.target.value;
     own.dispatchEvent(new Event('change', { bubbles: true }));
-  } else if (e.target.closest('.chat')) syncPickers();
+  } else if (e.target.closest('.chat, #chat-form')) syncPickers();
 });
 
 function renderConnections() {
@@ -1816,7 +1928,7 @@ function threadContext() {
   if (state.view === 'code') return projectBrief() + '\nCode workspace. Only discuss code explicitly shared by the user.';
   if (state.view === 'lab') return projectBrief() + '\n' + labContext();
   if (state.view === 'studio') return projectBrief() + '\n' + studioContext();
-  return projectBrief() + '\n\n' + (['project', 'projects', 'settings'].includes(state.view) ? 'Project overview' : runContext())
+  return projectBrief() + '\n\n' + (['project', 'thread', 'runs', 'projects', 'settings'].includes(state.view) ? 'No page is open beside the thread.' : runContext())
     + (state.run?.page === 'replay' ? '\n' + replayContext() : '');
 }
 
@@ -1862,7 +1974,7 @@ let loadingChat = 0;
 async function syncChat() {
   const thread = researchKey();
   if (thread === chat.thread) {
-    if ($('chat-scope').textContent !== chatScope()) renderChat();
+    if (chat.shown !== state.view || $('chat-scope').textContent !== chatScope()) renderChat();
     return;
   }
   const request = ++loadingChat;
@@ -1914,6 +2026,7 @@ async function pump() {
 }
 
 function submitChat() {
+  if (state.view === 'project') return startThread();
   const text = chatInput.value.trim();
   if (!text) return;
   chatInput.value = '';
@@ -1949,6 +2062,7 @@ Object.assign(actions, {
     const allow = !!el.dataset.allow;
     if (await api.chatAnswer(el.dataset.id, allow) && m) m.answer = allow ? 'allowed' : 'declined';
     else if (m) m.answer = 'expired';
+    chat.asking = null;
     renderChat();
   },
   'chat-unqueue'(el) { chat.queue.splice(Number(el.dataset.i), 1); renderChat(); },
@@ -1993,9 +2107,18 @@ $('link-form').addEventListener('submit', (e) => {
 renderConnections();
 $('chat-access').addEventListener('change', (e) => { prefs.access = e.target.value; remember('mlagent.chat', prefs); renderChat(); });
 
+// The window never navigates, so a link in a reply or a notebook goes to the browser.
+document.addEventListener('click', (e) => {
+  const link = e.target.closest?.('a[href]');
+  if (!link) return;
+  e.preventDefault();
+  api.openLink(link.href).catch((err) => alert(errText(err)));
+});
+
 // Diffs load when first opened. 'toggle' does not bubble, so it is caught on the way down.
 chatLog.addEventListener('toggle', async (e) => {
   const d = e.target;
+  if (d.dataset.steps) return void openSteps[d.open ? 'add' : 'delete'](d.dataset.steps);
   if (d.tagName !== 'DETAILS' || !d.dataset.base) return;
   const key = `${d.dataset.base} ${d.dataset.head} ${d.dataset.path}`;
   const entry = diffs.get(key) ?? {};
@@ -2055,8 +2178,9 @@ api.onChatEvent((ev) => {
     return;
   }
   if (item.kind === 'artifact' && item.type === 'run') loadLinks();
+  if (item.kind === 'ask') { chat.asking = thread; renderThreads(); }   // the sidebar says so, whichever thread is open
   if (item.kind === 'done') {
-    chat.working = null;
+    chat.working = chat.asking = null;
     chat.stopping = false;
     chat.draft = '';
     for (const m of chat.items) if (m.kind === 'ask' && !m.answer) m.answer = 'expired';
@@ -2149,7 +2273,34 @@ function showChat(visible) {
 }
 const narrowWindow = matchMedia('(max-width: 1100px)');
 showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', true));
-$('run-search').addEventListener('input', renderRuns);
+
+// The thread panel is as wide as it was last dragged. The page beside it always keeps room for a table.
+const chatEdge = document.getElementById('chat-resize');
+function chatWidth(width, keep = true) {
+  const most = Math.min(720, innerWidth - document.querySelector('.side').offsetWidth - 420);
+  const w = Math.round(Math.max(300, Math.min(width, most)));
+  document.documentElement.style.setProperty('--chat-width', w + 'px');
+  chatEdge.setAttribute('aria-valuenow', w);
+  if (keep) remember('mlagent.chatWidth', w);
+}
+if (remembered('mlagent.chatWidth', 0)) chatWidth(remembered('mlagent.chatWidth', 0), false);
+chatEdge.addEventListener('pointerdown', (event) => {
+  event.preventDefault();   // no text is selected on the way
+  chatEdge.setPointerCapture(event.pointerId);
+  const drag = (e) => chatWidth(innerWidth - e.clientX);
+  chatEdge.addEventListener('pointermove', drag);
+  chatEdge.addEventListener('pointerup', () => chatEdge.removeEventListener('pointermove', drag), { once: true });
+});
+chatEdge.addEventListener('keydown', (event) => {
+  const step = { ArrowLeft: 24, ArrowRight: -24 }[event.key];
+  if (step) chatWidth(document.getElementById('assistant-panel').offsetWidth + step);
+});
+// Twice on the edge puts the width back to the window's own.
+chatEdge.addEventListener('dblclick', () => {
+  document.documentElement.style.removeProperty('--chat-width');
+  chatEdge.removeAttribute('aria-valuenow');
+  remember('mlagent.chatWidth', 0);
+});
 narrowWindow.addEventListener('change', (event) => { if (event.matches) showChat(false); });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || document.querySelector('dialog[open], :popover-open')) return;

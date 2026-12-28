@@ -172,7 +172,7 @@ function prodMonitor(d,v) {
 function mountProduction() {
   const d=prodState(), data=d.data, v=prodSelected(data);
   if(!data && !d.busy && !d.error) {prodRequest('list');return;}
-  const header=`<header class="head"><div><h1>Production</h1><p class="dim">${esc(project.name)} · Model registry and inference</p></div>
+  const header=`<header class="head"><div><h1>Models</h1><p class="dim">${esc(project.name)} · Registry, serving and monitoring</p></div>
     <div class="prod-line">${prodButton('list','Refresh')}${v?prodButton('new','Register model',true):''}</div></header>`;
   const nav=v && !d.add?`<label>Model version<select name="version">${studioOptions(data.versions.map(row=>[row.id,prodLabel(row)+' · '+row.stage+(data.live?.id===row.id?' · Live':'')]),data.id)}</select></label>
     <nav class="studio-sections" aria-label="Production tools">${[['registry','Registry'],['deploy','Deploy'],['monitor','Monitor']].map(([key,label])=>

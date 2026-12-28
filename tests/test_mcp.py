@@ -1,4 +1,4 @@
-"""The assistant's tool server: one project, read-only apart from a proposal for review."""
+"""The assistant's tool server: one project, read-only apart from what it leaves for review."""
 import json
 import subprocess
 import sys
@@ -10,7 +10,7 @@ from mlagent.controller import RunConfig, run
 from mlagent.planner import FakePlanner
 
 
-def test_tools_stay_inside_the_project_and_only_leave_a_proposal(tmp_path):
+def test_tools_stay_inside_the_project_and_only_leave_work_for_review(tmp_path):
     runs = tmp_path / "runs"
     rng = np.random.default_rng(3)
     x = rng.normal(size=200)
@@ -37,7 +37,7 @@ def test_tools_stay_inside_the_project_and_only_leave_a_proposal(tmp_path):
     try:
         assert ask("initialize", protocolVersion="2025-06-18")["result"]["capabilities"] == {"tools": {}}
         listed = ask("tools/list")["result"]["tools"]
-        assert [t["name"] for t in listed if not t["annotations"]["readOnlyHint"]] == ["propose_experiments"]
+        assert [t["name"] for t in listed if not t["annotations"]["readOnlyHint"]] == ["propose_experiments", "propose_run"]
         assert ask("resources/list")["error"]["code"] == -32601
         assert [r["run"] for r in call("list_runs")] == ["mine"]
         assert "this project" in call("worst_slices", run="theirs")
@@ -53,6 +53,22 @@ def test_tools_stay_inside_the_project_and_only_leave_a_proposal(tmp_path):
         proposal = json.loads(saved.read_text())
         assert proposal["thread"] == "main" and proposal["dir"] == "mine" and "component" not in proposal["plans"][0]
         assert "already has a proposal" in call("propose_experiments", run="mine", objective="Again", plans=[new])
+        # A run plan names a table and a column that exist, and is only left for the person to open.
+        table = dict(file=str(path), reason="x separates the classes.")
+        assert "No column named churn" in call("propose_run", **table, target="churn")
+        assert "exactly one" in call("propose_run", **table, sample="wine", target="target")
+        assert "full path" in call("propose_run", file="train.parquet", target="target", reason="A relative path.")
+        assert "not the target" in call("propose_run", **table, target="target", split="groups", split_column="target")
+        assert "needs predict_as" in call("propose_run", **table, target="target", metric="r2")
+        assert "between 5 and 50" in call("propose_run", **table, target="target", holdout=80)
+        assert "Nothing has been trained" in call("propose_run", **table, target="target", predict_as="classification",
+                                                  metric="f1_macro", positive="yes", split="groups", split_column="z", holdout=25)["status"]
+        [left] = (runs / ".workspace/p1.runplans").glob("*.json")
+        made = json.loads(left.read_text())
+        assert {k: made[k] for k in ("thread", "data", "target", "task", "positive", "metric", "use", "column", "holdout")} == dict(
+            thread="main", data=str(path), target="target", task="classification", positive="yes", metric="f1_macro",
+            use="groups", column="z", holdout=25)
+        assert sorted(p.name for p in runs.iterdir()) == [".workspace", "mine", "theirs"]
     finally:
         server.stdin.close()
         server.wait(timeout=20)

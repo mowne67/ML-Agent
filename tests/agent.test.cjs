@@ -48,6 +48,30 @@ test('each thread holds its own proposal, and an assistant\'s arrive through the
   assert.deepEqual(lab.read(id).pending,{});
 });
 
+test('a run plan from the assistant is kept only for a table the person already has',t=>{
+  const {lab,id,runs}=fixture(t);
+  const inbox=path.join(runs,'.workspace',id+'.runplans'), version=path.join(runs,'.workspace','datasets',id,'a'.repeat(32),'churn.parquet');
+  const plan={thread:'main',data:'demo:wine',target:'target',task:'',positive:'',metric:'',use:'rows',column:'',holdout:20,reason:'A first look.'};
+  const leave=(n,change)=>fs.writeFileSync(path.join(inbox,n+'.json'),JSON.stringify({...plan,id:String(n).repeat(32),...change}));
+  fs.mkdirSync(inbox,{recursive:true});
+  leave(1,{});
+  leave(2,{data:version,task:'classification',metric:'f1_macro',use:'time',column:'signup'});
+  leave(3,{data:'/tmp/attached.csv'});
+  leave(4,{data:'/etc/passwd'});                                    // not a table the person gave
+  leave(5,{data:path.join(version,'..','..','..','other','x.parquet')});   // another project's version
+  leave(6,{metric:'r2'});                                           // a metric without its task
+  leave(7,{use:'groups'});                                          // groups without a column
+  leave(8,{holdout:90});
+  leave(9,{thread:'../main'});
+  fs.writeFileSync(path.join(inbox,'broken.json'),'{');
+  const kept=lab.collectRuns(id,['/tmp/attached.csv']);
+  assert.deepEqual(kept.map(k=>k.plan.id[0]),['1','2','3']);
+  assert.deepEqual(kept[1],{thread:'main',plan:{id:'2'.repeat(32),data:version,target:'target',task:'classification',positive:'',
+    metric:'f1_macro',use:'time',column:'signup',holdout:20,reason:'A first look.'}});
+  assert.deepEqual(fs.readdirSync(inbox),[]);   // each plan is read once
+  assert.deepEqual(lab.collectRuns(id),[]);
+});
+
 test('approval trains the queue as edited, once, and records which suggestions were kept',async t=>{
   const {lab,id,launches,runs}=fixture(t);
   // Another queue gave the run a new winner meanwhile. The suggestions can still be approved.
