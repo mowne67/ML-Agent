@@ -11,6 +11,11 @@
 - Name runs after the contest, not only its winner: **Random forest, best of 14**.
 - Count every winner scored on the same held-out rows, within a run as well as across runs.
 - Allow a run to be registered again once it has a new winner.
+- Open the assistant by default in wide windows. If you close it, it stays closed next time.
+- List a project's threads in the sidebar, above its runs, and mark the one the assistant is
+  working in. You can switch threads while it works.
+- Link a run to any number of threads from the run's page, and open a linked thread beside the run.
+  The assistant lists the runs its thread is linked to.
 
 ## 0.30.0
 
