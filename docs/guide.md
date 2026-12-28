@@ -152,8 +152,9 @@ queue is kept in memory, so quitting the app drops it after asking. Select an ex
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button beside the app name to switch between dark and light mode. The app
-starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
-the assistant starts closed so the dataset and experiment results have room.
+starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. It
+starts open, and the app remembers if you close it. In narrow windows, the assistant starts closed so
+the dataset and experiment results have room.
 
 ### Settings
 

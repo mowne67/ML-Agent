@@ -2127,7 +2127,7 @@ function showChat(visible) {
   document.querySelector('.assistant-toggle').setAttribute('aria-expanded', String(visible));
 }
 const narrowWindow = matchMedia('(max-width: 1100px)');
-showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', false));
+showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', true));
 $('run-search').addEventListener('input', renderRuns);
 narrowWindow.addEventListener('change', (event) => { if (event.matches) showChat(false); });
 document.addEventListener('keydown', (event) => {
