@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Open the assistant by default in wide windows. If you close it, it stays closed next time.
+
 ## 0.30.0
 
 - Put the app's settings on one page. **Settings**, at the bottom of the sidebar or **Cmd/Ctrl+,**,
