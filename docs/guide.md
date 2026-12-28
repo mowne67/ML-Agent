@@ -151,14 +151,30 @@ ordinary steps to the run's feature set, so you can edit them in the **Features*
 While a run trains, its page shows the best score so far, how long is left and what
 comes next. When the search has gone flat it says so, and **Stop and keep best**
 packages what has been measured. **Start run** reads **Add to queue** while another run
-trains. Queued runs start in order and wait in the sidebar, where **×** removes one. The
-queue is kept in memory, so quitting the app drops it after asking. Select an experiment to compare it with the leader fold by fold.
+trains. Queued runs start in order and wait on the **Runs** page, where **×** removes one. The
+queue is saved: runs still waiting when you quit are there the next time you open MLAgent. They
+do not start by themselves. **Start the queue**, on the **Runs** page and on **Home**, starts them.
+To have them start as soon as the app opens, switch on **Start waiting runs when MLAgent opens** in
+**Settings** → **New runs**.
+Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button beside the app name to switch between dark and light mode. The app
-starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. It
-starts open, and the app remembers if you close it. In narrow windows, the assistant starts closed so
-the dataset and experiment results have room.
+starts in dark mode and remembers your choice. **Thread**, at the top right of a page, shows or
+hides the thread beside it, and so does **Cmd/Ctrl+J**. It starts open, and the app remembers if you close it. In narrow
+windows, the thread starts closed so the dataset and experiment results have room. Drag the
+thread's left edge to make it wider or narrower, between 300 and 720 pixels, with at least 420
+left for the page. The app remembers the width. Double-click the edge to put it back. With the
+edge focused, the left and right arrow keys resize it.
+
+**Hide sidebar**, beside the sun/moon button, folds the sidebar away, and the same button at the top
+left brings it back. **Cmd/Ctrl+B** does both. The app remembers the choice, and **Settings** always
+shows the sidebar, because its sections are listed there.
+
+When the app refuses an action or an action fails, it says why in a notice under the title bar,
+for example "Finish the current action before switching threads." The notice stays until you
+dismiss it with **×**. It does not stop you from using the rest of the window. Questions that
+need a yes or no, such as deleting a run, still ask in a system box.
 
 ### Settings
 
@@ -171,10 +187,13 @@ the list. Choices are saved as you make them.
 - **Appearance** holds the [themes](#themes).
 - **New runs** sets what a new setup starts with: planner, rows for the final check, time limit,
   experiment limit, ensemble, and starting from earlier runs. A setup that already has a table keeps
-  its values. **Restore defaults** goes back to MLAgent's own.
+  its values. **Restore defaults** goes back to MLAgent's own. **Queue** says whether runs left in the
+  queue start when the app opens. That is off at first.
 - **Engines** installs or removes [PyTorch](#pytorch) for neural networks.
-- **Assistant** has the agent, permissions, model, reasoning and mode. They are the same choices as in
-  the assistant panel, so a change in one place shows in the other.
+- **Assistant** has the agent, permissions, model, reasoning and mode. They are the same choices as
+  under a thread's message box and in **Thread options**, so a change in one place shows in the other.
+  **Training** lets the assistant [start training without your click](#let-the-assistant-start-training).
+  That is off at first.
 - **Connections** switches on [outside services](#assistant-connections) for the assistant.
 - **API keys** saves a Kaggle token and an OpenAI key in the `.env` file of the MLAgent folder, as plain
   text that only your account can read. The app never shows a saved key again. **Remove** deletes it.
@@ -209,7 +228,7 @@ the command palette with **Cmd/Ctrl+K** and choose **Take the tour**, or find it
 
 ### Your first run
 
-1. On **Overview**, choose **Predict**, or open **New run**. Drop a CSV, Parquet or Excel
+1. On **Home**, choose **Predict** under **Start a run**, or choose **New run** in the sidebar. Drop a CSV, Parquet or Excel
    file, choose **Browse files**, search Kaggle, or pick a sample dataset: Breast cancer,
    Wine or Diabetes. The samples need no account or download.
 2. Under **Target**, choose the **Column to predict** and where the model will be used.
@@ -239,28 +258,54 @@ These planners choose what to try next:
 The assistant can answer questions about MLAgent itself, such as "How do I schedule a
 run?" or "What does Too close to call mean?". It looks the answer up in this guide, which
 comes with the app. It needs Claude Code, Codex or OpenCode installed and signed in. If it
-says that one was not found, install that tool or choose another at the top of the assistant.
+says that one was not found, install that tool or choose another under the message box.
 
 ## Projects, tabs and threads
 
-The left rail is a tree. Under the project's name is what belongs to the whole project:
-**Overview**, **Data Studio**, **Experiments**, **Code** and **Production**. Under **Runs** are
-the project's runs, grouped by data and target. Each is named after its winner and how many
-models it tried, such as **Random forest, best of 14**, with the score and the date. The open run is outlined and kept in view. **+ New**, beside **Runs**, opens
-**New run**, whose steps are **Data**, **Target**, **Features** (optional) and **Start**. A
+The sidebar has three parts. Under the project's name are **New thread**, **New run** and
+**Search**. Below them are the project's [threads](#threads). Under **Library** is what the
+project keeps: **Data**, **Runs**, **Experiments**, **Models** and **Code**.
+
+The window has three layouts. **Home** and an open thread have the centre to themselves. A
+Library page, a run or a setup is a page: it has the tab bar above it and the current thread
+beside it.
+
+### Home
+
+A project opens on **Home**, and **New thread** or **Cmd/Ctrl+N** returns to it. Type a question under **What do
+you want to predict?** and choose **Start thread**. The message starts a thread named after its
+first line, and the thread opens in the centre. Attach a table and say what you want to predict,
+and the assistant can leave a [run plan](#run-plans) for you to review.
+
+Under **Start a run**, choose **Predict** for classification or regression, **Forecast** for a
+time series or **Cluster** to group similar rows. These choices also appear in **New run** and
+the command palette. A project without runs lists the sample datasets there too. Once a run has
+finished, select it in **Model workflow** to inspect its data, evaluate the winner, reproduce it
+or open its registered model. Below are saved analyses and the project brief.
+
+### What needs a decision
+
+MLAgent keeps a reminder for shifted data or failed scheduled scoring, a plan waiting for review,
+an interrupted run, a winner that did worse on held-out rows, a model ready to register, and a
+project without a goal. A reminder about a run shows at the top of each thread the run is linked
+to, and a plan in the thread that asked for it. That thread moves under **Needs you** in the
+sidebar. The rest are on **Home**: shifted data, failed scoring, a missing goal and runs linked to
+no thread. **Project reminders** in the sidebar says how many of those are left to do. **×**
+dismisses a reminder until it changes.
+
+### Runs
+
+**Runs**, in the Library, lists the project's runs grouped by data and target. Each is named
+after its winner and how many models it tried, such as **Random forest, best of 14**, with the
+date, the threads it is linked to, the score and its metric. A tag marks a run whose model is
+registered or in production. The search box filters by dataset, target, model or planner. The
+sidebar shows **Training** beside **Runs** while a run trains, or how many wait in the queue.
+
+**New run** has the steps **Data**, **Target**, **Features** (optional) and **Start**. A
 finished run's page has the same name as its row in the list, and holds what you do with that
 run: the tabs **Results**, **Diagnose**, **Try it** and **Reproduce**, and links that open it in **Experiments** and **Code**.
 
-Open **Overview** to see recent results, saved datasets and the project brief. At the
-top it lists what needs a decision: shifted data or failed scheduled scoring, a plan
-waiting for review, an interrupted run, a winner that did worse on held-out rows, a
-model ready to register, or a project without a goal. **×** dismisses an entry until
-it changes. **Overview** shows how many are left to do.
-
-Start with **Predict** for classification or regression, **Forecast** for a time
-series or **Cluster** to group similar rows. These choices also appear in **New run**
-and the command palette. Select a completed run in **Model workflow** to inspect
-its data, evaluate the winner, reproduce it or open its production version.
+### Projects
 
 Use **+** beside the project
 picker to create a project. **Edit project** changes its name, goal and notes. The desktop
@@ -313,13 +358,32 @@ Returning to an open run during the session restores your work in its **Diagnose
 
 ### Threads
 
-A conversation belongs to a thread of the project, not to a run. **Threads**, in the sidebar
-above **Runs**, lists them. **Main** continues the
-original project conversation. Select a thread to open its conversation and its last tab during the session.
-Use **+ New** beside **Threads** for a fresh thread, or **Assistant options** → **Branch this thread**
-to copy the discussion, linked work, current setup and reference run. You can read or start another
-thread while the assistant works; the sidebar marks the one it is working in. Each thread
-has its own setup draft during the session. **New run** returns to that draft.
+A thread is one piece of work with the assistant: its conversation, and the runs and data it
+touched. A conversation belongs to a thread of the project, not to a run. The sidebar lists the
+threads in three groups. **Needs you** holds a thread that waits for you: the assistant asks for
+permission, a plan is ready to review, or one of its runs stopped, lost score on held-out rows or
+has a model to register. **Working** holds a thread whose assistant is busy or whose run is
+training or queued, with how far the run is. **Recent** holds the rest, each with the score of its
+latest run. In every group the thread with the latest message comes first. The dot beside a thread is
+amber when it needs you and pulses while it works. **Main** is the project's first thread.
+
+Select a thread in the sidebar to open it in the centre of the window. Open a run or a Library
+page and the thread moves beside it. **Open this thread in the centre**, at the top of the thread,
+brings it back, and **Hide thread** closes the side panel.
+
+Send a message from **Home** for a fresh thread. **New thread · Name it first** in the command
+palette makes one with a name of your own. **Thread options** → **Rename this thread**
+changes the name later, and **Branch this thread** copies the discussion, linked work, current
+setup and reference run to a new thread, which names the one it came from in the sidebar. You can
+read or start another thread while the assistant works.
+
+Threads work side by side: each has an agent of its own, and any number can be busy at once. A second
+message to a busy thread waits until its agent has finished. **Stop** ends the agent of the thread you
+are in and no other. Threads of one project share its code folder, so two agents can change the same
+file. When their work overlaps, the list of changed files says that some of it may be the other
+thread's. Runs still train one at a time, whichever thread started them.
+
+Each thread has its own setup draft during the session. **New run** returns to that draft.
 Saved datasets, feature sets, code files, runs and project memory are shared within the project.
 Each thread keeps its own queue and suggestions in **Experiments**.
 
@@ -327,12 +391,12 @@ Runs belong to the project, so any thread can open any run, and a run can be lin
 threads. A run is linked to the thread that started it and to a thread whose assistant looked at
 it. To link one yourself, open the run and choose **Link to a thread…** under its title. The
 threads it is linked to are listed there: select one to open it beside the run, or **×** to unlink it.
-Unlinking removes the run's cards from that conversation and leaves the run alone. A number in the sidebar says how many runs
-a thread is linked to, and the top of the assistant lists them.
+Unlinking removes the run's cards from that conversation and leaves the run alone. The top of a
+thread lists the runs it is linked to, and the **Runs** page names each run's threads.
 
 **Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
 the Trash and drops its open suggestions. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
-be deleted. Empty it with **Clear conversation** in **Assistant options**.
+be renamed or deleted. Empty it with **Clear conversation** in **Thread options**.
 Unsent messages and attachments survive tab switches during the session.
 After **Reset setup** or a dataset replacement, **Restore setup** brings back
 the previous draft until you dismiss it, replace it again, start training or
@@ -340,13 +404,13 @@ quit the app. If a new file fails to load, the existing setup stays in place.
 
 ### Command palette
 
-Use **Cmd/Ctrl+K** to search commands, projects and runs across the checkout. Navigate
+Use **Cmd/Ctrl+K**, or **Search** in the sidebar, to search commands, threads, projects and runs across the checkout. Navigate
 with the arrow keys, select with Enter or dismiss with Escape. The palette leaves out
 archived projects and their runs.
 
 ### Holdout reuse warning
 
-The sidebar groups each project's runs by data file and target column. Matching split
+The **Runs** page groups each project's runs by data file and target column. Matching split
 settings on the same file trigger a warning about possible reuse of holdout rows.
 Selecting the best score on a reused holdout can make the estimate optimistic.
 
@@ -355,13 +419,26 @@ Selecting the best score on a reused holdout can make the estimate optimistic.
 The conversation follows you across tools. Open a linked dataset version, saved
 feature set, run or code revision directly from the thread. The first time you open
 a tool in a thread, it opens that thread's current dataset version, feature set or
-code file. **Earlier chats** in the assistant header opens read-only setup
+code file. **Earlier chats**, at the top of the thread, opens read-only setup
 and run conversations from previous versions. New conversations are stored under
 `runs/.workspace/` and stay in their thread when training starts.
 
 With a completed reference run, type a short objective in the assistant and choose
 **Use as goal** to copy it to **Suggest candidates** in Experiments. The thread then links to the
 suggestions, where **Review in Experiments** opens them and **Dismiss** drops them.
+
+Type **@** in the message box to name a run or a dataset version of the project. Keep typing to narrow
+the list, and choose with Enter, Tab or a click. The message keeps the name, and the assistant is told
+exactly which run or version it stands for. Type **/** at the start of an empty message for the
+suggested questions and for commands: **/run** sets up a new run, **/data**, **/runs**, **/experiments**,
+**/models** and **/code** open a page, and **/new**, **/branch**, **/rename** and **/clear** act on the
+thread. Escape closes the list.
+
+The assistant works in the project's own code folder, `runs/.workspace/code/<project>/`. The scripts
+and notebooks it writes land there and appear on the **Code** page. If a file you have open there
+changes, the page shows the new version. If you have unsaved edits or a live notebook kernel, it tells
+you instead, and **Reload** opens the assistant's version. The assistant can also read this guide and
+the project's finished runs, and is told not to change them.
 
 **Edit in Python** opens a candidate as a pipeline script. **Queue plan** copies the
 structured plan into the run's queue in **Experiments** as a new candidate. Custom Python logic stays
@@ -371,28 +448,37 @@ Opening an older revision creates a separate working copy if the file has change
 Claude Code, Codex and OpenCode use your own CLI login. Assistant messages can
 include the project brief, summaries of up to eight recent runs, the thread's
 recent links, reference run, objective, setup and active tool context. Keep secrets
-out of project notes and scripts. Projects and threads share filesystem access.
+out of project notes and scripts. Each project has its own code folder, but this is no wall between
+projects: an agent's commands run with your account's permissions, as far as its own settings allow.
 
-- **Replies stream** as they are written. Messages sent while the agent works wait in a queue.
+- **Replies stream** as they are written. Messages sent while the thread's agent works wait in a queue.
+- **Formatting:** a reply shows its lists, tables, headings, quotes and code as written. A web link
+  opens in your browser, and hovering over it shows the address. Only web addresses become links.
+- **Steps:** what the agent does between two replies folds into one row, such as **4 steps**, beside
+  the latest step. Select the row to list them all. It says when a step failed.
+- **Cards:** a run, dataset version, feature set, plan or script the thread touched shows as a card
+  that opens it. A run's card adds the run's score, or how far it is while it trains.
 - **Permissions:** *Auto* lets Claude Code act on what it judges safe and keeps Codex sandboxed to the
-  folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
+  project's code folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
   the agent wants beyond that appears as a card to allow or deny. OpenCode instead follows your own OpenCode
   permission settings, and *Ask first* switches it to its Plan agent, which cannot edit files but can still run commands.
-- **Model and effort** are chosen per agent in **Assistant options** beside the permissions selector, or in **Settings** → **Assistant**. Codex lists its own models.
+  It can ask before it reads this guide or a run, because they are outside the code folder.
+- **Agent and permissions** are the two pickers under the message box. **Model and effort** are chosen per agent in **Thread options**, or in **Settings** → **Assistant**. Codex lists its own models.
   **Assistant mode** and **Clear conversation** are there too.
-- **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
-  its diff. This needs the checkout to be a git repository; your staging area is not touched.
+- **Changed files:** after a turn that changes files in the project's code folder, the chat lists them;
+  open one to see its diff. This needs git to be installed. If the MLAgent folder is a git checkout,
+  changes to it are listed too, and your staging area is not touched.
 - **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
 - **Datasets:** drop one CSV, Parquet or Excel (`.xlsx`) file in the dataset box or choose a sample.
   The split preview shows planned percentages until **Check the data** returns exact row counts.
-- **Run history:** use the sidebar search to filter this project by dataset, target, model or planner.
-- **Attachments:** open **Assistant** and drop files in chat, paste a screenshot, or use **+**.
+- **Run history:** use the search box on the **Runs** page to filter this project by dataset, target, model or planner.
+- **Attachments:** drop files on the message box, paste a screenshot, or use **+**.
 - **Ask Codex to check it** (or Claude Code, whichever is not selected) asks the other agent for a
   second opinion on a finished run, without changing files.
 - **More actions** → **Schedule** on a completed run that recorded its data file repeats the run with the same settings on the data
   file as it is by then. A separate worker continues after the window closes. A
   re-run whose cross-validation score moves by more than the previous winner's fold deviation raises a notification
-  while the app is open and marks the project in the sidebar. The run page shows the latest scheduled result and
+  while the app is open and marks the run's group on the **Runs** page. The run page shows the latest scheduled result and
   lists earlier ones under **Past outcomes**.
 
 ### Assistant tools (MCP)
@@ -403,10 +489,62 @@ conversation. It can list runs and dataset versions, profile and query a dataset
 with one read-only SELECT, compare two versions, inspect validation results, find
 weak groups, explain a row, fit a learning curve and run the project's promotion
 checks. A run, dataset or proposal a tool touched is linked in the thread.
-`propose_experiments` is the only tool that writes. It leaves up to five validated
-plans for you to edit and approve in **Experiments** and never starts training. Each research
-thread can hold one open proposal. Claude Code, Codex and OpenCode each start the
-server themselves, next to any servers you configured.
+Five tools propose the next step, and none of them trains, saves data or registers anything by itself.
+`propose_experiments` leaves up to five validated plans for you to edit and approve in
+**Experiments**. Each research thread can hold one open proposal. `propose_run`,
+`propose_more_models`, `propose_query` and `propose_registration` each leave a card in the
+thread, described below. Claude Code, Codex and OpenCode each start the server themselves, next to
+any servers you configured.
+
+### Cards the assistant leaves
+
+A card names a step and gives the assistant's reason. Its button opens the page for that step with
+everything filled in, and nothing happens until you confirm it there.
+
+- **Run plan** opens **New run**. See [Run plans](#run-plans).
+- **Try more models** adds experiments to a finished run. **Review and start** opens the run with the
+  number of experiments and the time limit filled in.
+- **Query** holds one SELECT over a dataset version, or over two joined ones. **Open in Data** puts it in
+  the query box, where you preview the result and can save it as a new version.
+- **Register a model** suggests a run's winner. **Review and register** opens **Models** with the name and
+  notes filled in.
+
+A card can only name a run or a dataset version of the project. If it is deleted later, the button is off.
+
+### Let the assistant start training
+
+By default the assistant only proposes, and you start each run. To let it train by itself, switch on
+**Let the assistant start training** in **Settings** → **Assistant** → **Training**. The line under the
+message box then ends with "It can start training."
+
+- A **Run plan**, **Try more models** and candidates for **Experiments** start without your click. The
+  card then reads **Open run**. A **Query** and **Register a model** still wait for you.
+- The planner is yours, from **Settings** → **New runs**. So are the time limit and experiment limit: a
+  proposal can ask for less, never for more.
+- One message can start up to three runs. Further proposals stay as cards for you to start.
+- Columns suspected of leaking the target are left out, as when you allow none of them in **Check the
+  data**. The run's page lists them under **Kept out of training**.
+- It works in *Auto* only. With *Ask first*, every card waits for you.
+- Runs train one at a time, so one can wait in the queue. **Stop and keep best** and **×** on the
+  **Runs** page work as for your own runs.
+
+If a run cannot start, for example because library updates make new scores incomparable, the thread says why
+and the card stays.
+
+### Run plans
+
+Ask the assistant to plan a run, for example "Predict which customers will churn" with the table
+attached. It leaves a **Run plan** card in the thread with the table, the column to predict, where
+the model will be used, the share of rows held out, a metric if it chose one, and its reason.
+
+**Review and start** opens **New run** at the **Target** step with those settings filled in. From
+there the run is yours: change anything, select **Check the data**, decide on each suspected leak
+and select **Start run**. Nothing trains until you do, unless you
+[let the assistant start training](#let-the-assistant-start-training). The planner, time limit and experiment
+limit are your own defaults from **Settings** → **New runs**.
+
+A plan can only name a sample dataset, a dataset version of the project or a table you attached
+to that thread. MLAgent drops a plan that names any other file.
 
 ### Assistant connections
 
@@ -485,7 +623,7 @@ beside another, the sidebar folds behind the menu button at the top left.
 
 ## Data Studio
 
-Open **Data Studio** in a project and try the Wine sample, import a CSV, Parquet or
+Open **Data** in the Library. It opens Data Studio, where you can try the Wine sample, import a CSV, Parquet or
 XLSX file (first worksheet), or choose **Explore in Studio** during run setup.
 Imports create local Parquet snapshots under `runs/.workspace/datasets/`. Allow disk
 space for a full copy per version. Local files are limited to 500 MB, 1 million
@@ -703,7 +841,7 @@ diagonal Gaussian mixture. Set a count of 2–30 or use 0 to search 2–8 by
 silhouette on up to 3,000 fitted rows. Cluster numbers are arbitrary. Profiles
 show original numeric means and categorical modes. Assignment rows start at 1.
 
-Project overview retains these analyses separately from supervised runs.
+**Home** keeps these analyses separately from supervised runs.
 **Show files** opens the result folder. Forecasts include future
 values, individual backtests and optional seasonal means. Clustering includes
 row assignments, profiles and a fitted predictor for new inputs. Both save
@@ -730,7 +868,7 @@ the longer explanation. **Diagnose**, **Try it** and **Reproduce** open in the s
 - Scores are rounded to what their uncertainty supports. Select a row for more digits.
 - **More actions** renames a run, stars it or moves it to the system Trash. Names and
   stars are stored in `runs/.workspace/projects.json`, not in the run. Starred runs come
-  first in their sidebar group. Put a run's folder back in `runs/` to restore it with its name and
+  first in their group on the **Runs** page. Put a run's folder back in `runs/` to restore it with its name and
   project. Registered models keep their own copy and are not affected.
 
 ## Diagnose and Try it
@@ -959,7 +1097,7 @@ Studio** saves a DataFrame as a dataset version. The session answers between cel
 
 ## Reproduce a model
 
-The project overview shows the run you opened last, or the latest completed one. Select a
+**Model workflow**, on **Home**, shows the run you opened last, or the latest completed one. Select a
 different run to keep it in view as other experiments finish. The workflow links the input
 version, winning pipeline, **Diagnose** tab, replay checks and registry entry.
 Use the links below it to plan another experiment, edit the queue or open the
@@ -980,7 +1118,7 @@ winner in Python.
    training plan, column names, fingerprints, scores and dependency versions.
    It omits predictors, credentials, local paths, agent notes and data rows.
    Including data adds **every row and label, including the holdout**. Treat
-   these archives as private. Import with **Open replay ZIP** on **Overview** in any project.
+   these archives as private. Import with **Open replay ZIP** on the **Runs** page of any project.
 
 The same workflow is available from the CLI. Use a fresh output directory
 for each rebuild.
@@ -1002,6 +1140,8 @@ Open archives only from trusted sources. The app uses the installed environment
 and never installs dependencies from a replay.
 
 ## Production
+
+**Models**, in the Library, holds the registry, deployment and monitoring.
 
 1. Choose **Register model** on a completed run. Use the same name for later
    versions with the same target and task. Each project has its own registry
@@ -1026,7 +1166,7 @@ and never installs dependencies from a replay.
 5. Under **Scheduled scoring** in **Monitor**, choose a table and a CSV to write, daily
    or weekly. Each time, the version in production scores the table, replaces that CSV
    and compares the rows with the training data. You are notified when the data has
-   shifted or scoring failed, and **Overview** keeps the reminder. **Past outcomes**
+   shifted or scoring failed, and **Home** keeps the reminder. **Past outcomes**
    lists what the schedule did before, failures included.
 6. To see whether a model is getting worse, read **Checks over time** in **Monitor**. Every
    batch check and every scheduled scoring of the model is kept, across its versions.
@@ -1068,7 +1208,7 @@ recommendation. Use fresh labeled data to assess model quality before retraining
 
 ### Promotion checks
 
-In **Production → Registry**, choose **Edit checks** to set
+In **Models → Registry**, choose **Edit checks** to set
 rules every model of the project must pass: a validation score limit, a score in
 every group of a column (accuracy for classification, mean absolute error for
 regression, groups of 20 or more validation rows), no drop against production on

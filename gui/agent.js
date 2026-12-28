@@ -186,7 +186,7 @@ async function sendLab(action,options) {
       if (state.view==='lab') { render(); if (d.error) main.scrollTop=0; }
       else {
         $('lab-badge').textContent=labPending()?'New':'';
-        if (state.view==='project') main.innerHTML=overview();
+        if (state.view==='project') paintHome();
         renderRuns();
       }
     }

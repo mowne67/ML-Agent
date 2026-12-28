@@ -114,19 +114,32 @@ function workspace(root) {
     if (changed) write({ ...data, assignments: Object.fromEntries(ids) });
     return rows;
   }
+  // A thread goes by its name in the sidebar, so no two in a project share one.
+  function threadName(list, name, self) {
+    if (typeof name !== 'string' || !name.trim() || name.length > 80) throw Error('Enter a thread name.');
+    name = name.trim();
+    if (['Main', ...list.filter(t => t !== self).map(t => t.name)].some(n => n.toLowerCase() === name.toLowerCase()))
+      throw Error('Choose a different thread name.');
+    return name;
+  }
   function createThread(id, name, parent) {
     const data = read();
     const p = project(id, data);
     const list = p.threads ??= [];
-    if (typeof name !== 'string' || !name.trim() || name.length > 80) throw Error('Enter a thread name.');
-    name = name.trim();
-    if (['Main', ...list.map(t => t.name)].some(n => n.toLowerCase() === name.toLowerCase()))
-      throw Error('Choose a different thread name.');
+    name = threadName(list, name);
     if (parent && parent !== 'main' && !list.some(t => t.id === parent)) throw Error('Unknown parent thread.');
     const item = { id: randomUUID(), name, parent: parent || null };
     list.push(item);
     write(data);
     return item;
+  }
+  function renameThread(id, thread, name) {
+    const data = read();
+    const p = project(id, data), item = p.threads?.find(t => t.id === thread);
+    if (!item) throw Error('Unknown thread.');
+    item.name = threadName(p.threads, name, item);
+    write(data);
+    return p.threads;
   }
   function removeThread(id, thread) {
     const data = read();
@@ -166,7 +179,7 @@ function workspace(root) {
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, id + (key.startsWith('draft:') ? '.draft.json' : '.chat.json'));
   }
-  return { read, project, save, archive, saveFeatures, removeFeatures, assign, label, group, createThread, removeThread, files, removeProject, chatFile };
+  return { read, project, save, archive, saveFeatures, removeFeatures, assign, label, group, createThread, renameThread, removeThread, files, removeProject, chatFile };
 }
 
 module.exports = { workspace };

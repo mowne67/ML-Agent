@@ -3,7 +3,7 @@ function analysisSetup(f) {
   const forecast = f.task === 'forecast';
   if (f.step === 2) return `${analysisResult(f.result)}
     <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="1">Edit settings</button>
-      <button class="btn primary" data-action="overview">Project overview</button></div>`;
+      <button class="btn primary" data-action="overview">Home</button></div>`;
   const a = f.analysis ??= { time:f.timeCol || f.target, target:f.target, series:'', inputs:[], horizon:5, period:0, folds:3, gaps:'repeat',
     algorithm:'kmeans', k:0, columns:f.columns.filter(c => !/^(id|target|label|index)$/i.test(c)) };
   const number = (key,label,min,max) => `<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" value="${esc(a[key])}" required></label>`;

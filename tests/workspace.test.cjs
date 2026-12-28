@@ -112,6 +112,11 @@ test('research threads have project-bound paths and validated branch parents', t
   assert.throws(()=>store.createThread('local','Wrong project',branch.id));
   assert.throws(()=>store.chatFile('research:local:'+first.id));
   assert.throws(()=>store.chatFile(key+'/../file'));
+  // A rename keeps the id, so the conversation stays with it. It may change case, but never take another thread's name.
+  assert.deepEqual(store.renameThread(p.id,first.id,' TRIAL ').map(t=>[t.id,t.name]),[[first.id,'TRIAL'],[branch.id,'Trial B']]);
+  assert.throws(()=>store.renameThread(p.id,first.id,'trial b'),/different/);
+  assert.throws(()=>store.renameThread(p.id,first.id,'main'),/different/);
+  assert.throws(()=>store.renameThread(p.id,'main','Other'),/Unknown thread/);
   // Branches of a deleted thread move up to its parent, or the list would lose them.
   const leaf = store.createThread(p.id,'Trial C',branch.id);
   assert.deepEqual(store.removeThread(p.id,branch.id).map(t=>[t.id,t.parent]),[[first.id,'main'],[leaf.id,first.id]]);

@@ -83,6 +83,10 @@ function bindSettings() {
       return [k, el.type === 'checkbox' ? el.checked : el.type === 'number' ? el.valueAsNumber : el.value];
     })));
   };
+  for (const el of $('settings').querySelectorAll('[data-remember]')) {   // off until switched on
+    el.checked = remembered(el.dataset.remember, false);
+    el.onchange = () => { remember(el.dataset.remember, el.checked); renderChat(); };
+  }
   $('notify').checked = remembered('mlagent.notify', true);
   $('notify').onchange = (e) => remember('mlagent.notify', e.target.checked);
   for (const form of document.querySelectorAll('.key-form')) {

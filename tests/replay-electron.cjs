@@ -43,8 +43,8 @@ app.whenReady().then(async()=>{
   await click('[data-op=export]');
   await until("replayState().info.filename");
   assert.ok(fs.existsSync(archive));
-  await exec("actions.overview()");
-  await click('[data-action=replay-import]');
+  await exec("openTool('runs')");
+  await click('.runs-page [data-action=replay-import]');
   await until("replayState().info?.archive");
   assert.equal(await exec("replayState().info.data"),'matched');
   await click('[data-op=rebuild]');

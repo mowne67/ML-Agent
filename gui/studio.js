@@ -69,7 +69,7 @@ async function studioRequest(options) {
     d.error = errText(err);
   } finally {
     d.busy = false;
-    if (project.id === owner && state.view === 'project') main.innerHTML = overview();
+    if (project.id === owner && state.view === 'project') paintHome();
     if (active()) {
       render();
       const sheet = main.querySelector('.sheet');
