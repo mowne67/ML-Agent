@@ -6,6 +6,10 @@
   finished run, then add, drag, resize and remove its layers in a drawing. The same editor is in
   **Experiments** and in Code's **Pipeline graph**. It scales its own inputs and target, and there is
   nothing to install.
+- Merge **Agent Lab** into **Experiments**, now one page in the left rail. Choose the run to branch from, then
+  design candidates, ask for suggestions, or mix both in one queue. Suggestions can now be edited before
+  they train. Project memory, past decisions and saved queues carry over.
+- Start a branch's queue from its winner instead of repeating its parent's whole queue.
 - List a project's threads in the sidebar, above its runs, and mark the one the assistant is
   working in. You can switch threads while it works.
 - Link a run to any number of threads from the run's page, and open a linked thread beside the run.

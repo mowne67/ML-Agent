@@ -903,11 +903,7 @@ label.setting:has([type=checkbox]) { cursor: pointer; }
 
 @media(max-height:860px) { :is(#project-nav, #settings-nav) button { padding-block:4px; } }
 .thread-proposal { padding:12px; border-radius:10px; border:1px solid var(--rule); background:var(--surface); }
-.thread-proposal summary { cursor:pointer; color:var(--signal); font-weight:600; }
 .thread-proposal h2 { margin-block:10px; font-size:15px; }
-.thread-proposal.lab article { padding:9px; }
-.thread-proposal.lab article label { font-size:13px; }
-.thread-proposal .lab-reference { padding:9px; }
 .thread-proposal .lab-actions { margin-bottom:0; }
 
 .workspace-bar { container-type: inline-size; gap: 10px; }

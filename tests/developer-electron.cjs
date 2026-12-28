@@ -88,8 +88,8 @@ app.whenReady().then(async()=>{
   assert.match(custom,/Process exited · 0/);
   assert.equal(fs.readFileSync(path.join(root,'runs/.workspace/code/local/pipeline.py'),'utf8'),modified);
   await click('candidate');
-  await until("state.run?.studio?.queue.candidates.length===2 && $('xp-form')");
-  assert.equal(await exec("state.run.studio.queue.candidates[1].source"),'pipeline.py');
+  await until("xpRun()?.studio.queue.candidates.length===2 && $('xp-form')");
+  assert.equal(await exec("xpRun().studio.queue.candidates[1].source"),'pipeline.py');
   await exec("actions['xp-python']()");
   await until("document.querySelector('.dev-edit input')?.value==='pipeline-2.py'");
   await click('save');
@@ -107,8 +107,8 @@ app.whenReady().then(async()=>{
   await exec(`(async()=>{ const old=window.confirm;window.confirm=()=>true;
     try {document.getElementById('xp-module').value='component.py';await actions['xp-test-module']();}
     finally {window.confirm=old;} })()`);
-  assert.equal(await exec("state.run.studio.localError"),'');
-  assert.equal(await exec("state.run.studio.components.results[0].module"),'component.py');
+  assert.equal(await exec("xpRun().studio.localError"),'');
+  assert.equal(await exec("xpRun().studio.components.results[0].module"),'component.py');
   await exec("openTab('code')");
   await click('book');
   await until("document.querySelectorAll('.dev-cell').length===2 && !document.querySelector('[data-do=run]').disabled");

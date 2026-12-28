@@ -133,14 +133,13 @@ function agentLab({ root, projects, python, runs, start }) {
     if (o.action==='approve') {
       const r = parent(id,plan.dir);
       if (r.dataset_id!==plan.dataset_id || r.winner.id!==plan.baseline_id) throw new Error('The parent changed. Generate a fresh plan.');
-      const indexes = [...new Set(o.selected)].sort((a,b)=>a-b);
-      if (!indexes.length || indexes.some(i=>!Number.isInteger(i) || !plan.plans[i])) throw new Error('Select proposed candidates.');
-      entry.selected=indexes;
-      const queue = {workers:1,score_target:plan.score_target,candidates:[
-        {plan:plan.baseline,source:plan.dir+' #'+plan.baseline_id,tags:'Reference'},
-        ...indexes.map(i=>({plan:plan.plans[i],source:plan.provider+' proposal '+plan.id,tags:plan.focus,notes:plan.objective}))]};
-      const {dir,queued} = start(id,plan.dir,queue,plan.budget);
-      entry.run=dir;
+      // The person may have edited the suggestions or added their own candidates, so their queue is what trains.
+      const queue = o.queue, sources = Array.isArray(queue?.candidates) ? queue.candidates.map(c=>c?.source) : [];
+      if (queue?.candidates?.some?.(c=>c?.component)) throw new Error('Package local Python from its experiment row.');
+      entry.selected=plan.plans.map((_,i)=>i).filter(i=>sources.includes(plan.provider+' proposal '+plan.id+' #'+(i+1)));
+      if (!entry.selected.length) throw new Error('Keep at least one suggestion in the queue.');
+      const {dir,queued} = start(id,plan.dir,queue,o.budget);
+      Object.assign(entry,{run:dir,budget:o.budget,score_target:queue.score_target ?? null});
       launch={dir,queued,queue,target:r.config.target,data:r.config.data};
     }
     delete state.pending[owner];
