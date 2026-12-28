@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.30.1
 
 - Open the assistant by default in wide windows. If you close it, it stays closed next time.
 - List a project's threads in the sidebar, above its runs, and mark the one the assistant is
