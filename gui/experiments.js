@@ -1,4 +1,4 @@
-// The first slot is the reference pipeline. Each launch creates a child run.
+// The first slot is the reference pipeline. New models join the run they start from; the ones it has are skipped.
 let experimentBounds;
 const xpKey = run => sessionKey + '.experiments.' + project.id + '.' + run.dir + (researchId()==='main'?'':'.'+researchId());
 const xpItem = (dir, e) => ({ plan: structuredClone(e.plan), source: dir + ' #' + e.id, tags:e.tags || '', notes:e.notes || '' });
@@ -8,11 +8,11 @@ const xpButton = (action, text, disabled=false, i='') => `<button type="button" 
 const xpNumber = (label, key, value, min, max, step, placeholder='Optional') => `<label>${esc(label)}<input type="number" data-xp="${key}" min="${min}" max="${max}" step="${step}" value="${esc(value)}" placeholder="${placeholder}" ${key === 'budget' ? 'required':''}></label>`;
 
 function experimentProgress(run) {
-  const queue = run.queue.candidates;
-  return `<details class="xp-progress" ${run.running || run.paused ? 'open' : ''}><summary>Experiment queue · ${run.experiments.length} of ${queue.length} processed</summary>
+  const queue = run.queue.candidates, from = run.from || 0;   // models the run had before this queue
+  return `<details class="xp-progress" ${run.running || run.paused ? 'open' : ''}><summary>Experiment queue · ${Math.min(run.experiments.length - from, queue.length)} of ${queue.length} processed</summary>
     ${queue.map(({plan,source,tags,notes},i) => {
-      const e = run.experiments[i];
-      return `<div><b>#${i+1} · ${esc(xpModel(plan.model))}</b> · ${e ? esc(e.status) : run.running || run.paused ? 'pending' : 'not run'}
+      const e = run.experiments[from+i];
+      return `<div><b>#${from+i+1} · ${esc(xpModel(plan.model))}</b> · ${e ? esc(e.status) : run.running || run.paused ? 'pending' : 'not run'}
         ${e?.status === 'ok' ? ` · ${e.predict_ms_per_1k_rows} ms/1k · ${size(e.fold_bytes)} on first fold${e.meets_goals === false?' · outside goals':''}` : ''}
         <small>${esc([source,tags,notes].filter(Boolean).join(' · '))}</small></div>`;
     }).join('')}</details>`;
@@ -99,7 +99,7 @@ function pythonExperiments(d) {
 function renderExperiments(run) {
   const d = run.studio, q = d.queue;
   return `<div class="evaluation xp">
-    <p class="dim xp-intro">Edit and queue candidates, then run them as a branch of this run. ${esc(capital(metricName(run.metric)))} · ${run.validation.folds} folds · Branch path · ${experimentAncestry(run)}</p>
+    <p class="dim xp-intro">Edit and queue candidates, then train them in this run. ${esc(capital(metricName(run.metric)))} · ${run.validation.folds} folds · Branch path · ${experimentAncestry(run)}</p>
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     ${d.loading ? '<p class="busy">Loading experiments…</p>' : !experimentBounds ? '' : `
     <form id="xp-form" ${d.busy ? 'inert':''}>
@@ -115,9 +115,9 @@ function renderExperiments(run) {
         ${xpNumber('Stop at CV '+metricName(run.metric)+(lowerIsBetter(run.metric)?' ≤':' ≥'),'score_target',q.score_target,-1e100,1e100,'any')}
         ${xpNumber('Max ms per 1,000 rows','latency_ms',q.latency_ms,0.000001,1000000,'any')}
         ${xpNumber('Max model size in MB','size_mb',q.size_mb,0.000001,1000000,'any')}</div>
-      <p class="dim">The best score within size and speed limits wins. The CV target stops the queue after a qualifying batch. Estimates use the first fold and can vary with parallelism. If none qualify, the best score wins. This branch reuses the parent’s holdout.</p>
-      <div class="ev-controls"><button class="btn primary" ${d.busy ? 'disabled':''}>Run queue as branch</button>
-      <span class="dim">${state.live?.running ? 'Starts when the current run finishes' : 'Parent · '+esc(run.dir)}</span></div>
+      <p class="dim">The best score within size and speed limits wins. The CV target stops the queue after a qualifying batch. Estimates use the first fold and can vary with parallelism. If none qualify, the best score wins. New models join this run and its winner is picked again. Models it already has are skipped.</p>
+      <div class="ev-controls"><button class="btn primary" ${d.busy ? 'disabled':''}>Run queue</button>
+      <span class="dim">${state.live?.running ? 'Starts when the current run finishes' : 'The current winner stays in use until it finishes'}</span></div>
     </form>
     ${pythonExperiments(d)}
     <header><h2>Candidate history</h2><input type="search" id="xp-search" placeholder="Search models, tags or notes" value="${esc(d.search)}"></header>
@@ -324,9 +324,9 @@ function bindExperiments() {
     d.busy=true;
     render();
     try {
-      const {dir,queued} = await api.experimentStart(owner,run.dir,d.queue,d.budget);
-      recordWork('run',dir,'Experiment branch · '+plural(d.queue.candidates.length,'candidate'),threadOwner(owner));
-      launched({dir,queued,project:owner,planner:'manual',queue:d.queue,target:run.target,data:run.data,status:'Checking the parent dataset'});
+      const {dir,queued,separate} = await api.experimentStart(owner,run.dir,d.queue,d.budget);
+      recordWork('run',dir,'Experiments · '+plural(d.queue.candidates.length,'candidate'),threadOwner(owner));
+      launched({dir,queued,separate,project:owner,planner:'manual',queue:d.queue,target:run.target,data:run.data,status:'Checking the parent dataset'});
       if (state.run===run) await openTab(runKey(dir));
       else renderRuns();
     } catch (err) { d.error=errText(err); }

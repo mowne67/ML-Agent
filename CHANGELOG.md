@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Add **Try more models** to a finished run. The new models join its leaderboard on the same rows
+  and folds, and its winner is picked again. The current model stays in use until they are done.
+  `mlagent extend` does the same from the command line.
+- Train an experiment queue and an approved Agent Lab plan in the run they start from, instead of
+  a new run each time. When library updates make scores incomparable, they still get a run of
+  their own, and the app says why.
+- Name runs after the contest, not only its winner: **Random forest, best of 14**.
+- Count every winner scored on the same held-out rows, within a run as well as across runs.
+- Allow a run to be registered again once it has a new winner.
+
 ## 0.30.0
 
 - Put the app's settings on one page. **Settings**, at the bottom of the sidebar or **Cmd/Ctrl+,**,

@@ -125,6 +125,9 @@ select { text-overflow: ellipsis; }
 .runs .v { flex: none; margin-left: auto; font-size: 12px; color: var(--ink-dim); }
 .runs button[aria-current] .v, .runs .live .v { color: var(--signal); }
 .runs button[aria-current] .s { color: inherit; }
+.runs li:not([class]) button { flex-wrap: wrap; }   /* the winner and its score, then how many models it beat and when */
+.runs li:not([class]) .t { flex: 1 1 0; }
+.runs li:not([class]) .s { order: 1; flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runs .waiting { display: flex; align-items: center; }
 .runs .waiting button:first-child { flex: 1; min-width: 0; }
 .runs .waiting button:last-child { width: auto; padding: 4px 9px; color: var(--ink-dim); }

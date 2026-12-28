@@ -4,6 +4,7 @@
     mlagent run demo:breast_cancer --target target
     mlagent run kaggle:owner/dataset/file.csv --target y
     mlagent kaggle search "heart disease"   (JSON; `kaggle tables owner/dataset` lists its files)
+    mlagent extend runs/2026-01-01T00-00-00   (try more models in a finished run)
     mlagent predict runs/2026-01-01T00-00-00 new_rows.csv
     mlagent profile data.csv --target y     (JSON, for the GUI's review step)
 """
@@ -23,7 +24,7 @@ import pandas as pd
 from . import kaggle_data, tools
 from .experiments import ManualPlanner
 from .planner import HYPERPARAM_BOUNDS
-from .controller import RunConfig, prepare, run
+from .controller import ROUND, RunConfig, extend, prepare, run
 from .planner import (
     ClaudePlanner, CodexPlanner, DEFAULT_EFFORT, DEFAULT_MODEL, FakePlanner, LLMPlanner, OpenCodePlanner,
 )
@@ -61,6 +62,8 @@ def load_frame(source: str) -> pd.DataFrame:
     return loader(as_frame=True).frame
 
 
+PLANNERS = ("llm", "codex", "claude", "opencode", "fake", "optuna")
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 TASKS = ("auto", "classification", "regression")
 TASK_HELP = "predict the target as categories or as a number (default: decide from its values)"
 
@@ -101,13 +104,13 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--reuse", action=argparse.BooleanOptionalAction, default=True,
                    help="start from the best plans of earlier runs on the same table")
     r.add_argument("--manual-stdin", action="store_true", help="read an experiment queue as JSON from stdin")
-    r.add_argument("--planner", choices=("manual", "llm", "codex", "claude", "opencode", "fake", "optuna"), default="llm",
+    r.add_argument("--planner", choices=("manual", *PLANNERS), default="llm",
                    help="use the OpenAI API, a logged-in agent CLI, or the offline sequence")
     r.add_argument("--model", default=None,
                    help=f"planner model id (API default {DEFAULT_MODEL}; codex uses its CLI default; "
                         "opencode takes provider/model)")
     r.add_argument("--reasoning", default=None,
-                   choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+                   choices=EFFORTS,
                    help=f"planner reasoning effort (default {DEFAULT_EFFORT})")
     r.add_argument("--max-tokens", type=int, default=200_000, help="planner token budget")
     r.add_argument("--group-col", default=None,
@@ -128,6 +131,17 @@ def main(argv: list[str] | None = None) -> int:
     destination.add_argument("--out", help="rebuild into a new run directory")
     destination.add_argument("--export", help="save a portable replay ZIP")
     replay.add_argument("--include-data", action="store_true", help="include the training rows and labels in the ZIP")
+
+    e = sub.add_parser("extend", help="try more models in a finished run and pick its winner again")
+    e.add_argument("run_dir")
+    e.add_argument("--max-experiments", type=int, default=14, help="how many more experiments")
+    e.add_argument("--budget", type=float, default=300.0, help="how many more seconds")
+    e.add_argument("--manual-stdin", action="store_true", help="read an experiment queue as JSON from stdin")
+    e.add_argument("--planner", choices=PLANNERS, default=None, help="default: the one the run started with")
+    e.add_argument("--model", default=None, help="planner model id")
+    e.add_argument("--reasoning", default=None, choices=EFFORTS, help="planner reasoning effort")
+    e.add_argument("--events", action="store_true")
+    sub.add_parser("environment", help="print the library versions that scores depend on as JSON")
 
     resume = sub.add_parser("resume", help="continue an interrupted run using its saved recipe")
     resume.add_argument("run_dir")
@@ -197,6 +211,10 @@ def main(argv: list[str] | None = None) -> int:
         from .report import write
         print(write(args.run_dir))
         return 0
+    if args.command == "environment":
+        from .persistence import environment, libraries
+        print(json.dumps(libraries(environment())))
+        return 0
     if args.command == "experiment-options":
         print(json.dumps(HYPERPARAM_BOUNDS))
         return 0
@@ -227,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.data or not args.target:
             parser.error("run requires a data source and --target, or --recipe")
     load_env()
-    return {"run": _run, "predict": _predict, "profile": _profile, "kaggle": _kaggle, "resume": _resume, "schedule": _schedule}[args.command](args)
+    return {"run": _run, "predict": _predict, "profile": _profile, "kaggle": _kaggle, "resume": _resume, "extend": _extend, "schedule": _schedule}[args.command](args)
 
 
 def _task(args) -> str | None:
@@ -293,19 +311,43 @@ def _schedule(args):
     return 0
 
 
-def _resume(args) -> int:
+def _saved_planner(settings, **changes):
+    return make_planner(argparse.Namespace(**{
+        "planner": "llm" if settings["kind"] == "openai" else settings["kind"], "model": settings["model"],
+        "reasoning": settings["reasoning"], "queue": settings.get("queue"), **changes}))
+
+
+def _extend(args) -> int:
     out_dir = Path(args.run_dir)
     recipe = json.loads((out_dir / "recipe.json").read_text())
+    if args.manual_stdin:
+        planner = ManualPlanner.model_validate(json.load(sys.stdin))
+    else:
+        settings = recipe["planner"]
+        if args.planner is None and settings["kind"] == "manual":
+            raise SystemExit("This run trained a queue. Choose --planner for more models.")
+        same = args.planner in (None, "llm" if settings["kind"] == "openai" else settings["kind"])
+        changes = {} if same else {"planner": args.planner, "model": None, "reasoning": None}
+        changes |= {k: getattr(args, k) for k in ("model", "reasoning") if getattr(args, k)}
+        planner = _saved_planner(settings, **changes)
+    if not recipe["config"].get("data"):
+        raise ValueError("this run did not record a data source")
+    df = load_frame(recipe["config"]["data"])
+    return _report(args.events, out_dir, recipe["config"]["target"], lambda emit: extend(
+        df, planner, out_dir, emit, max_experiments=args.max_experiments, budget_s=args.budget))
+
+
+def _resume(args) -> int:
+    out_dir = Path(args.run_dir)
+    waiting = out_dir / ROUND
+    recipe = json.loads(waiting.read_text())["recipe"] if waiting.exists() else json.loads((out_dir / "recipe.json").read_text())
     if recipe.get("version") != 1:
         raise ValueError("unsupported recipe version")
     cfg = RunConfig(**recipe["config"])
     cfg.allow = tuple(cfg.allow)
     if not cfg.data:
         raise ValueError("this run did not record a data source")
-    settings = recipe["planner"]
-    planner = make_planner(argparse.Namespace(
-        planner="llm" if settings["kind"] == "openai" else settings["kind"],
-        model=settings["model"], reasoning=settings["reasoning"], queue=settings.get("queue")))
+    planner = _saved_planner(recipe["planner"])
     return _execute(load_frame(cfg.data), cfg, planner, out_dir, args.events, resume=True)
 
 
@@ -339,12 +381,16 @@ def _run(args) -> int:
 
 
 def _execute(df, cfg, planner, out_dir, events, *, resume=False):
+    return _report(events, out_dir, cfg.target, lambda emit: run(df, cfg, planner, out_dir, on_event=emit, resume=resume))
+
+
+def _report(events, out_dir, target, train) -> int:
     if events:
         emit = lambda event: print(json.dumps(event, default=tools._jsonable), flush=True)
-        run(df, cfg, planner, out_dir, on_event=emit, resume=resume)
+        train(emit)
         emit({"event": "done", "out_dir": str(out_dir)})
         return 0
-    record = run(df, cfg, planner, out_dir, resume=resume)
+    record = train(None)
 
     if record.get("paused"):
         print("Queue paused. Resume with mlagent resume", out_dir)
@@ -357,9 +403,9 @@ def _execute(df, cfg, planner, out_dir, events, *, resume=False):
     if record["profile"].get("earlier"):
         print("started from: " + ", ".join(sorted({p["run"] for p in record["profile"]["earlier"]["plans"]})))
     if record["profile"].get("positive"):
-        print(f"outcome to catch: {cfg.target} = {record['profile']['positive']}")
+        print(f"outcome to catch: {target} = {record['profile']['positive']}")
     if record["profile"].get("blank_targets"):
-        print(f"left out: {record['profile']['blank_targets']:,} rows without a {cfg.target!r} value")
+        print(f"left out: {record['profile']['blank_targets']:,} rows without a {target!r} value")
     if record["profile"]["excluded"]:
         print(f"excluded before training: {', '.join(record['profile']['excluded'])}")
     print(f"\nwinner: {winner['model']}  cv={winner['score']:.6g} (±{winner['score_std']:.4g})"

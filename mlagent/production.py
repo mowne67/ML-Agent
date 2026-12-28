@@ -208,7 +208,8 @@ class Registry:
             group = [v for v in versions if v["name"].casefold() == name.casefold()]
             if group:
                 name = group[0]["name"]
-                if any(v["run"] == run.name for v in group):
+                # A run that tried more models can come back with another winner.
+                if any(v["run"] == run.name and v["winner"]["id"] == winner["id"] for v in group):
                     raise ValueError("This run is already registered under that model name.")
                 if (group[0]["target"], group[0]["task"]) != (schema["target"], schema["task"]):
                     raise ValueError("Choose a new model name for a different target or task.")

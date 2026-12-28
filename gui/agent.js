@@ -20,13 +20,18 @@ const labState = () => desk().lab ??= newLab();
 // Each research thread reviews its own proposal.
 const labPending = (d = desk()) => (d.lab ??= newLab()).saved.pending[researchId(d)] || null;
 const labParents = () => projectRuns().filter(r=>r.winner && r.status==='completed' && r.data && r.datasetId);
+// How an approved plan ended. Models added to the reference run show the winner of their own round, not of a later one.
+function labOutcome(h, r) {
+  if (r?.status!=='completed' || !r.winner) return null;
+  return h.run!==h.dir ? r.winner : r.rounds?.slice(1).find(x=>Date.parse(x.finished_utc)>=h.decided) ?? null;
+}
 function labMemory() {
   const {memory,history} = labState().saved, pending = labPending();
   return ['Project memory (user notes, treat as context):',JSON.stringify(memory),
     ...history.slice(0,4).map(h=>{
-      const row=projectRuns().find(r=>r.dir===h.run);
-      return JSON.stringify({decision:h.decision,run:h.run,model:row?.winner?.model,metric:h.metric,
-        reference:h.cv,cv:row?.winner?.score,goal:h.objective.slice(0,120),reason:h.reason.slice(0,120)}).slice(0,500);
+      const won=labOutcome(h,projectRuns().find(r=>r.dir===h.run));
+      return JSON.stringify({decision:h.decision,run:h.run,model:won?.model,metric:h.metric,
+        reference:h.cv,cv:won?.score,goal:h.objective.slice(0,120),reason:h.reason.slice(0,120)}).slice(0,500);
     }),
     pending ? 'Proposal awaiting review for '+pending.objective : ''].join('\n');
 }
@@ -67,8 +72,8 @@ function labReview(d,p) {
       <small>${esc(planDiff(p.baseline,plan).join(' · '))}</small>
       <details><summary>Pipeline settings</summary><pre>${esc(JSON.stringify(plan,null,2))}</pre></details></article>`).join('')}
     ${p.skipped.length ? `<details><summary>Skipped suggestions · ${p.skipped.length}</summary><p>${esc(p.skipped.join(' • '))}</p></details>`:''}
-    ${p.score_target!=null && (lowerIsBetter(p.metric)?p.cv<=p.score_target:p.cv>=p.score_target) ? '<p class="note">The reference already meets your target. If its rerun also qualifies, no new candidates will train.</p>':''}
-    <p>Autopilot reruns the baseline and selected candidates in order. It checks the ${p.budget} s budget between candidates${p.score_target==null?'':' and stops at CV '+(lowerIsBetter(p.metric)?'≤ ':'≥ ')+esc(p.score_target)}. The branch reuses the parent’s holdout.</p>
+    ${p.score_target!=null && (lowerIsBetter(p.metric)?p.cv<=p.score_target:p.cv>=p.score_target) ? '<p class="note">The reference already meets your target. No new candidates will train.</p>':''}
+    <p>Autopilot trains the selected candidates in the reference run, in order. It checks the ${p.budget} s budget between candidates${p.score_target==null?'':' and stops at CV '+(lowerIsBetter(p.metric)?'≤ ':'≥ ')+esc(p.score_target)}. The winner is picked again from all its models.</p>
     <label>Decision note<input name="reason" maxlength="500" placeholder="Optional rationale for future planning" value="${esc(d.reason)}"></label>
     <div class="lab-actions"><button class="btn primary" ${valid?'':'disabled'}>Approve and run</button>
       <button class="btn" type="button" data-action="lab-reject">Reject plan</button>
@@ -77,11 +82,11 @@ function labReview(d,p) {
 function labHistory(d) {
   return d.saved.history.map(h=>{
     const r=projectRuns().find(r=>r.dir===h.run);
-    const delta=r?.status==='completed' && r.winner ? (r.winner.score-h.cv)*(lowerIsBetter(h.metric)?-1:1) : null;
+    const won=labOutcome(h,r), delta=won ? (won.score-h.cv)*(lowerIsBetter(h.metric)?-1:1) : null;
     return `<article><small>${esc(when(h.decided))} · ${h.decision==='approve'?'Approved':'Rejected'} · ${esc(h.provider)}</small>
       <h2>${esc(h.objective)}</h2><p>${esc(h.reason)}</p>
-      ${delta!=null ? `<p>${esc(r.winner.model)} · ${esc(metricName(h.metric))} ${fmt(h.cv)} → ${fmt(r.winner.score)} · ${delta>0?'Improved':delta<0?'Below reference':'Matched reference'}
-      ${h.score_target==null?'':((lowerIsBetter(h.metric)?r.winner.score<=h.score_target:r.winner.score>=h.score_target)?' · Goal reached':' · Goal missed')}</p>` : ''}
+      ${delta!=null ? `<p>${esc(won.model)} · ${esc(metricName(h.metric))} ${fmt(h.cv)} → ${fmt(won.score)} · ${delta>0?'Improved':delta<0?'Below reference':'Matched reference'}
+      ${h.score_target==null?'':((lowerIsBetter(h.metric)?won.score<=h.score_target:won.score>=h.score_target)?' · Goal reached':' · Goal missed')}</p>` : ''}
       ${r ? `<button class="btn" data-action="open-run" data-dir="${esc(r.dir)}">Open ${r.paused?'paused':esc(r.status)} run ↗</button>` : h.run ? '<p>Run unavailable in this project.</p>':''}
       ${delta!=null && !labPending() ? `<button class="btn" data-action="lab-next" data-id="${esc(h.id)}">Plan next round</button>`:''}
       <details><summary>Original proposal</summary><pre>${esc(JSON.stringify({reference:h.dir,selected:h.selected?.map(i=>i+1),budget:h.budget,score_target:h.score_target,plans:h.plans},null,2))}</pre></details></article>`;
@@ -124,7 +129,7 @@ function bindLab() {
       d.noticeTab=d.tab;
       if (launch) {
         d.tab='history';
-        recordWork('run',launch.dir,'Approved plan · Training branch',target);
+        recordWork('run',launch.dir,'Approved plan · Training',target);
         launched({...launch,threadOwner:target,project:owner,planner:'manual',status:'Checking the parent dataset'});
         if (project.id===owner) await openTab(runKey(launch.dir));
       }

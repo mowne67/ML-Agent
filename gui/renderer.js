@@ -233,10 +233,10 @@ function planDiff(lead, plan) {
 function fromRecord(r, dir) {
   const v = r.validation_protocol || {};
   return {
-    partitions:r.partitions, replay:r.replay, packageBytes:r.package_bytes, queue: r.queue, paused: r.paused, selection: r.selection, parent: r.parent, datasetId: r.dataset_id, hasRecipe: r.hasRecipe, dir, running: false, savedStatus: r.status, data: r.config?.data, target: r.profile.target, profile: r.profile,
+    partitions:r.partitions, replay:r.replay, packageBytes:r.package_bytes, queue: r.queue, goals: r.goals || r.queue, rounds: r.rounds, round: r.round, paused: r.paused, selection: r.selection, parent: r.parent, datasetId: r.dataset_id, hasRecipe: r.hasRecipe, dir, running: false, savedStatus: r.status, data: r.config?.data, target: r.profile.target, profile: r.profile,
     metric: r.config.metric, planner: r.planner,
     validation: { cv: v.cv, folds: v.folds, holdout_rows: v.holdout_rows ?? 0 },
-    limits: { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments, max_tokens: r.planner_tokens ? r.config.max_tokens : 0 },
+    limits: { ...(r.limits || { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments }), max_tokens: r.planner_tokens ? (r.limits || r.config).max_tokens : 0 },
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected' && e.stage !== 'ensemble').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: ['searching','finalizing'].includes(r.status) ? null : r.winner?.id ?? null, stopReason: r.stop_reason,
     selectedFeatures:r.selected_features, ensemble: r.ensemble, holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
@@ -245,7 +245,8 @@ function fromRecord(r, dir) {
 }
 
 // A new run trains now, or waits in the queue while another one does.
-function launched({ queued, ...info }) {
+function launched({ queued, separate, ...info }) {
+  if (separate) info.status = `Training as a new run, because ${separate}`;
   const run = { profile: null, experiments: [], threadOwner: threadOwner(info.project), ...info, running: !queued, waiting: !!queued };
   if (queued) state.queued.push(run);
   else state.live = run;
@@ -520,7 +521,7 @@ function runActions(run, interrupted, scheduledActive) {
   if (run.waiting) return '<div class="actions"><button class="btn" data-action="cancel-queued">Remove from queue</button></div>';
   if (run.running) {
     const canPause = run.planner === 'manual' && run.profile && !run.finalizing &&
-      run.experiments.length + run.queue.workers < run.queue.candidates.length;
+      run.experiments.length - (run.from || 0) + run.queue.workers < run.queue.candidates.length;
     return `<div class="actions">
       ${canPause ? `<button class="btn" data-action="xp-pause" ${run.pausing || run.stopping ? 'disabled' : ''}>${run.pausing ? 'Pausing…' : 'Pause queue'}</button>` : ''}
       <button class="btn" data-action="stop" ${run.stopping || (run.planner === 'manual' && run.finalizing) ? 'disabled' : ''}>${run.stopping ? 'Stopping' : 'Stop and keep best'}</button>
@@ -534,6 +535,7 @@ function runActions(run, interrupted, scheduledActive) {
   return `<div class="actions run-tools">
     ${won ? '<button class="btn primary" data-action="prod-run">Register model</button>'
       : interrupted && !scheduledActive ? '<button class="btn primary" data-action="resume">Resume run</button>' : ''}
+    ${won && editable(run) && !run.replay ? '<button class="btn" data-action="more-models">Try more models</button>' : ''}
     <button class="btn" popovertarget="run-menu">More actions ${icon('down')}</button>
     <div id="run-menu" popover>
       ${item('rename-run', 'Rename')}
@@ -605,6 +607,8 @@ function renderRun(run) {
       ${esc(schedule.last?.text || '')}
       ${schedule.last?.dir ? `<button class="btn" data-action="open-run" data-dir="${esc(schedule.last.dir)}">Open latest scheduled run</button>` : ''}</p>${pastOutcomes(schedule)}` : ''}
     ${won ? renderVerdict(run) : ''}
+    ${run.round ? `<p class="note">${run.round.paused ? 'Paused' : 'Interrupted'} while trying more models. ${run.round.added ? plural(run.round.added, 'new model') + ' saved. ' : ''}The result below is unchanged.
+      <button class="btn" data-action="resume">Resume</button></p>` : ''}
     ${run.paused ? '<p class="note">Queue paused. Resume to continue from the last completed batch.</p>' : ''}
     ${run.queue ? experimentProgress(run) : ''}
     ${renderLedger(run)}
@@ -645,13 +649,13 @@ function renderLive(run) {
     : run.next.length ? `<ol>${run.next.slice(0, 3).map((label) => `<li>${esc(modelName(label))}</li>`).join('')}</ol>${run.next.length > 3 ? `<p class="dim">and ${run.next.length - 3} more</p>` : ''}`
       : '<p class="dim">Nothing. The search is complete.</p>';
   if (!lead) return `<section class="live-run"><h2>Measuring the baseline</h2>${line}</section>`;
-  const at = all.indexOf(lead), flat = all.length - 1 - at;
+  const at = all.indexOf(lead), flat = all.length - Math.max(at + 1, run.from || 0);   // added models start a fresh count
   const waste = flat >= 4 && left && !run.stopping && !run.finalizing;
   return `<section class="live-run"><h2>${esc(candidateName(lead))} leads at ${rounded(show(lead.score, m), lead.score_std, 1)} <small>${esc(metricName(m))}</small></h2>
     ${line}${scoreTrail(run, lead, Math.max(all.length + left, 2))}
     <p class="live-note ${waste ? 'flat' : ''}">${waste
       ? `<span>Nothing has beaten it in ${flat} experiments.</span><button class="btn" data-action="stop">Finish now, save about ${duration(seconds)}</button>`
-      : all.length < 2 ? '' : flat ? `Last improvement ${plural(flat, 'experiment')} ago.` : 'The last experiment took the lead.'}</p>
+      : all.length < 2 || all.length === run.from ? '' : flat ? `Last improvement ${plural(flat, 'experiment')} ago.` : 'The last experiment took the lead.'}</p>
     <div class="live-next"><h3>Next up</h3>${next}</div></section>`;
 }
 
@@ -804,13 +808,15 @@ function renderCompare(e, lead, m, intro = '') {
   </div>`;
 }
 
+// How many winners were scored on this run's held-out rows, here and in runs that drew the same ones.
 function holdoutUses(run) {
+  const uses = (r) => r.holdout.uses || 1;
   return state.runs.filter(r=>{
     if(!r.holdout || r.target!==run.target) return false;
     if(r.datasetId && run.datasetId && r.datasetId!==run.datasetId) return false;
     if(r.partitions?.holdout && run.partitions?.holdout) return r.partitions.holdout===run.partitions.holdout;
     return r.split===run.split && (r.datasetId && run.datasetId || projectKey(r)===projectKey(run));
-  }).length;
+  }).reduce((sum, r) => sum + uses(r), 0);
 }
 
 const COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
@@ -832,17 +838,17 @@ function renderVerdict(run) {
   const proof = [
     h && ['Held-out score', `${fmt(h.score)} on the ${plural(h.rows, 'row')} the search never saw.${h.interval ? ` 95% bootstrap interval ${h.interval.map(fmt).join(' – ')}.` : ''}`],
     ['Cross-validation', `${fmt(show(w.score, m))} ±${fmt(w.score_std)} over ${run.validation.folds} folds (${esc(run.validation.cv)}).${w.interval ? ` 95% interval ${span(w.interval, m)}.` : ''}`],
-    ['Search', `${plural(run.budget.experiments, 'experiment')} in ${Math.round(run.budget.elapsed_s)} of ${run.limits.budget_s} s, planned by ${esc(plannerName(run.planner))}. ${esc(stopSentence(run.stopReason))}`],
+    ['Search', `${plural(run.budget.experiments, 'experiment')} in ${Math.round(run.budget.elapsed_s)} of ${run.limits.budget_s} s, planned by ${esc([...new Set((run.rounds || [run]).map((r) => plannerName(r.planner)))].join(', then '))}. ${esc(stopSentence(run.stopReason))}`],
     run.range && ['Prediction range', `${Math.round(100 * run.range.level)}% of the ${plural(run.range.rows, 'validation row')} landed between ${brief(-run.range.low)} below and ${brief(run.range.high)} above their prediction, and each prediction carries the range of rows predicted about the same.${h?.covered != null ? ` On the held-out rows it covered ${Math.round(100 * h.covered)}%.` : ''}`],
     run.profile.positive && ['Outcome to catch', `“${esc(run.profile.positive)}”. Average precision, the cut-off in Diagnose and the chance in Try it are about it.`],
     run.profile.earlier?.plans?.length && ['Started from', earlierNote(run)],
     ensembleNote(run, w) && ['Ensemble', ensembleNote(run, w)],
-    run.packageBytes && ['Packaged model', `${size(run.packageBytes)}${run.queue?.size_mb && run.packageBytes > run.queue.size_mb * 1e6 ? ', which exceeds the size goal after refitting' : ''}.`],
+    run.packageBytes && ['Packaged model', `${size(run.packageBytes)}${run.goals?.size_mb && run.packageBytes > run.goals.size_mb * 1e6 ? ', which exceeds the size goal after refitting' : ''}.`],
   ].filter(Boolean);
   return `<section class="verdict" aria-label="Winning model"><span class="big" title="${fmt(answer.score)}">${answer.text}</span>
     <div><p><b>${w.stage === 'ensemble' && w.members ? `An ensemble of ${w.members.length} models` : esc(candidateName(w))} won.</b> ${esc(run.selection || tie)}</p>
     <p class="dim">${scope}</p>
-    ${reuse > 1 ? `<p class="note">${reuse} runs share a holdout partition or matching split settings. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}
+    ${reuse > 1 ? `<p class="note">${reuse} winners were scored on the same held-out rows or matching split settings. Picking the best of those scores makes it optimistic, so choose by validation score instead.</p>` : ''}
     ${ROUTINE_STOPS.has(run.stopReason) ? '' : `<p class="note">${esc(stopSentence(run.stopReason))}</p>`}
     <details ${run.how ? 'open' : ''}><summary data-action="how">How this was measured</summary>
       <dl>${proof.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details></div></section>`;
@@ -907,8 +913,9 @@ const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM
 const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0].split(' + ')[0]] ?? label;
 const candidateName = (e) => (e.component ? e.label : modelName(e.plan.model));
 const candidateText = (e) => candidateName(e) + (e.component ? '' : ` · ${xpSettings(e.plan)}`);
-// The name you gave a run, or else what it found.
-const runName = (r) => r.name || (r.winner ? modelName(r.winner.model) : 'No model');
+// The name you gave a run, or else what it found. A run is a contest, so its name says how many models it tried.
+const contest = (r) => (r.winner && r.tried > 1 ? `best of ${r.tried}` : '');
+const runName = (r) => r.name || (r.winner ? [modelName(r.winner.model), contest(r)].filter(Boolean).join(', ') : 'No model');
 const STAR = '<span class="star" role="img" aria-label="Starred">★</span> ';
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 // Short enough for the sidebar: the time for a run from today, the date for an older one.
@@ -977,8 +984,8 @@ function renderRuns() {
         : ['searching', 'finalizing'].includes(r.status) ? r.paused ? 'Paused queue' : 'Interrupted run' : '';
       return `<li><button data-action="open-run" data-dir="${esc(r.dir)}" ${current ? 'aria-current="true"' : ''}
         title="${esc(`${when(r.mtime)}${planner && ', ' + planner}. ${r.winner ? `${r.winner.model}, ${r.holdout ? 'holdout' : 'cross-validated'} score ${fmt(score.score)}` : 'No candidate produced a score'}`)}">
-        <span class="t">${r.star ? STAR : ''}${esc(unfinished && !r.name ? unfinished : runName(r))}</span>
-        <span class="s">${esc(r.name && unfinished || whenShort(r.mtime))}</span>
+        <span class="t">${r.star ? STAR : ''}${esc(r.name || unfinished || (r.winner ? modelName(r.winner.model) : 'No model'))}</span>
+        <span class="s">${esc(r.name && unfinished || [contest(r), whenShort(r.mtime)].filter(Boolean).join(' · '))}</span>
         <span class="v">${score ? score.text + (r.holdout ? '' : ' CV') : ''}</span></button></li>`;
     });
     const p = runs[0];
@@ -1297,7 +1304,7 @@ const actions = {
     try {
       const run = state.run, owner = project.id;
       const { dir, queued } = await api.resumeRun(run.dir);
-      const next = launched({ ...run, queued, project: owner, dir, paused:false, pausing:false, stopping: false, status: 'Resuming saved experiments' });
+      const next = launched({ ...run, queued, project: owner, dir, round: null, winnerId: null, error: null, paused:false, pausing:false, stopping: false, status: 'Resuming saved experiments' });
       if (state.run === run) state.run = next;
       render();
     } catch (err) { fail(err); }
@@ -1329,9 +1336,10 @@ const actions = {
   },
   'show-all'() { state.run.all = !state.run.all; render(); refocus('[data-action=show-all]'); },
   how() { state.run.how = !state.run.how; },   // the browser opens it; this keeps it open through a render
-  'view-outcome'() {
-    const {project: id, dir} = state.lastRun;
-    return switchProject(projects.find(p => p.id === id), runKey(dir));
+  async 'view-outcome'() {
+    const {project: id, dir, error} = state.lastRun;
+    await switchProject(projects.find(p => p.id === id), runKey(dir));
+    if (error && state.run?.dir === dir && !state.run.running) { state.run.error = error; render(); }
   },
   'dismiss-outcome'() { state.lastRun = null; renderRunNotice(); },
   update() { return api.update(); },
@@ -1469,6 +1477,7 @@ async function onRunEvent(ev) {
   if (ev.event === 'start') {
     Object.assign(live, {
       profile: ev.profile, metric: ev.metric, planner: ev.planner, validation: ev.validation, limits: ev.limits,
+      from: ev.round?.from || 0, queue: ev.round ? ev.round.queue : live.queue,
       next: ev.next, experiments: ev.experiments || [], budget: ev.budget || { elapsed_s: 0, experiments: 0, tokens: 0 }, startedAt: Date.now() - (ev.budget?.elapsed_s || 0) * 1000, winnerId: null,
     });
   } else if (ev.event === 'experiment') {
@@ -1481,9 +1490,11 @@ async function onRunEvent(ev) {
     if (!live.stopping) live.status = ev.text.replace(/^(Cross-validating )(\w+)(?:\(.*)?$/, (_, verb, key) => verb + modelName(key));
   } else if (ev.event === 'exit') {
     let finished;
+    const failure = ev.code !== 0 ? (ev.message || 'Training failed.').replace(/^\w+Error: /, '') : '';
     try {
-      if (ev.code !== 0) throw new Error(ev.message || 'Training failed.');
-      finished = fromRecord(await api.readRun(ev.dir), ev.dir);
+      const record = await api.readRun(ev.dir).catch((err) => { throw failure ? new Error(failure) : err; });
+      if (failure && record.status !== 'completed') throw new Error(failure);
+      finished = Object.assign(fromRecord(record, ev.dir), { error: failure || null });   // failing to add models leaves the run as it was
     } catch (err) {
       live.error = 'The run stopped with an error. ' + errText(err);
       live.status = 'Failed';
@@ -1493,16 +1504,16 @@ async function onRunEvent(ev) {
       if (state.live === live) state.live = null;   // a new run may have started while this one was read
       if (state.run === live) state.run = finished;
     }
-    const outcome = !finished ? 'Run failed' : finished.paused ? 'Run paused' : finished.stopReason === 'stopped_by_user' ? 'Run stopped' : 'Run finished';
+    const outcome = !finished ? 'Run failed' : failure ? 'No models added' : finished.paused || finished.round?.paused ? 'Run paused' : finished.stopReason === 'stopped_by_user' ? 'Run stopped' : 'Run finished';
     if (state.run?.dir !== live.dir) {
-      state.lastRun = { dir: live.dir, project: live.project, name: tableName(live), failed: !finished, status: outcome };
+      state.lastRun = { dir: live.dir, project: live.project, name: tableName(live), failed: !finished || !!failure, error: failure, status: outcome };
     }
     await refreshRuns();
     const owner = live.threadOwner || threadOwner(live.project);
     const row = state.runs.find(r => r.dir === live.dir);
     if (finished && row) {
       const score = row.winner ? ' · '+headline(row).text+' '+metricName(row.metric) : '';
-      recordWork('run',live.dir,(finished.paused?'Paused':row.winner?modelName(row.winner.model):'Run finished')+score,owner);
+      recordWork('run',live.dir,(outcome==='Run paused'?'Paused':failure?outcome:row.winner?modelName(row.winner.model):'Run finished')+score,owner);
       if (!finished.paused && row.winner) {
         updateFocus({run:live.dir},owner);
         const d = desks.get(owner.owner);
@@ -1510,8 +1521,8 @@ async function onRunEvent(ev) {
       }
     }
     if (!document.hasFocus()) {
-      const note = new Notification(`${outcome} · ${tableName(live)}`, { body: finished
-        ? row?.winner ? `${runName(row)} · ${headline(row).text} ${metricName(row.metric)}` : `Predicting ${live.target}` : live.error });
+      const note = new Notification(`${outcome} · ${tableName(live)}`, { body: failure || finished
+        ? failure || row?.winner ? `${runName(row)} · ${headline(row).text} ${metricName(row.metric)}` : `Predicting ${live.target}` : live.error });
       note.onclick = () => {
         window.focus();
         switchProject(projects.find(p => p.id === live.project), runKey(live.dir));

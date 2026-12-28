@@ -34,7 +34,7 @@ class ManualPlanner(BaseModel):
 
     def meets(self, record):
         return ((self.latency_ms is None or record["predict_ms_per_1k_rows"] <= self.latency_ms)
-                and (self.size_mb is None or record["fold_bytes"] <= self.size_mb * 1_000_000))
+                and (self.size_mb is None or (record.get("fold_bytes") or float("inf")) <= self.size_mb * 1_000_000))
 
     def summary(self, scored):
         if self.latency_ms is None and self.size_mb is None:

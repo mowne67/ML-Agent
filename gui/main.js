@@ -145,7 +145,7 @@ const python = (args) => new Promise((resolve, reject) => execFile(PYTHON, args,
 // A schedule or a terminal can still be training into an unfinished run. Python holds this lock while it does.
 async function idle(folders) {
   const open = folders.filter((folder) => {
-    try { return JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed'; } catch { return true; }
+    try { return fs.existsSync(path.join(folder, 'round.json')) || JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8')).status !== 'completed'; } catch { return true; }
   });
   if (open.length) await python(['-c', 'import sys, pathlib; from mlagent.persistence import run_lease\nfor p in sys.argv[1:]:\n  with run_lease(pathlib.Path(p)): pass', ...open]);
 }
@@ -245,6 +245,32 @@ let child = null, activeDir = null, manualRun = false;
 const waiting = [];
 ipcMain.handle('experiment-options', () => collectJson(['experiment-options']));
 ipcMain.handle('agent-lab', (_e,id,options)=>lab.request(id,options));
+// Why new models cannot join a finished run, or null when they can. Python checks again before it trains.
+let libraries = null;
+async function separate(dir) {
+  const read = (name) => JSON.parse(fs.readFileSync(path.join(insideRuns(dir), name), 'utf8'));
+  const run = read('run.json'), then = read('recipe.json').environment || {};
+  if (run.replay) return 'a replay repeats one model';
+  if (!run.partitions) return 'the earlier run did not record its validation rows';
+  libraries ??= collectJson(['environment']).catch((error) => { libraries = null; throw error; });
+  const now = await libraries, moved = Object.keys(now).filter((name) => then[name] && then[name] !== now[name]);
+  return moved.length ? `scores can move with ${moved.join(', ')}, updated since the earlier run` : null;
+}
+function finishedRun(project, dir) {
+  const run = JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'run.json'), 'utf8'));
+  if (run.status !== 'completed' || !run.config.data || !run.winner ||
+      (projects.read().assignments[dir] || 'local') !== project) throw new Error('Select a completed project run.');
+}
+function extendRun(project, dir, flags, budget, input = null) {
+  if (dir === activeDir || waiting.some((w) => w.dir === dir)) throw new Error('This run is already training or waiting. Add models when it finishes.');
+  return launchRun(['extend', '--events', ...flags, `--budget=${num(budget, 'Time budget', 10, 86400)}`, '--', insideRuns(dir)], dir, input, project);
+}
+ipcMain.handle('separate', (_e, dir) => separate(dir));
+ipcMain.handle('extend-run', (_e, project, dir, o) => {
+  finishedRun(project, dir);
+  if (!PLANNERS.has(o.planner)) throw new Error('unknown planner');
+  return extendRun(project, dir, [`--planner=${o.planner}`, `--max-experiments=${num(o.maxExperiments, 'experiment limit', 1, 200)}`], o.budget);
+});
 ipcMain.handle('experiment-start', (_e, project, dir, queue, budget) => {
   // Code enters a queue only below, from a file the user already ran.
   if (queue?.candidates?.some?.((c) => c?.component)) throw new Error('Package local Python from its experiment row.');
@@ -259,15 +285,18 @@ ipcMain.handle('experiment-package', (_e, project, dir, key) => {
   const won = record.experiments.find((e) => e.id === record.winner.id).plan;
   const plan = won.members ? won.members.reduce((a, b) => (b.weight > a.weight ? b : a)).plan : won;
   const shown = { plan, source: `Local Python · ${part.name}`, tags: 'Custom' };
-  const started = startExperiments(project, dir, { workers: 1, candidates: [{ ...shown, component: part }] }, 86400);
+  const started = branch(project, dir, JSON.stringify({ workers: 1, candidates: [{ ...shown, component: part }] }), 86400);
   return { ...started, queue: { workers: 1, candidates: [shown] } };
 });
-function startExperiments(project, dir, queue, budget) {
+// More models on the same question join the run they start from. When their scores could not be compared, they get a run of their own.
+async function startExperiments(project, dir, queue, budget) {
+  finishedRun(project, dir);
+  const input = JSON.stringify(queue), why = await separate(dir);
+  return why ? { ...branch(project, dir, input, budget), separate: why } : extendRun(project, dir, ['--manual-stdin'], budget, input);
+}
+function branch(project, dir, input, budget) {
+  finishedRun(project, dir);
   const folder = insideRuns(dir);
-  const parent = JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'));
-  if (parent.status !== 'completed' || !parent.config.data ||
-      (projects.read().assignments[dir] || 'local') !== project) throw new Error('Select a completed project run.');
-  const input = JSON.stringify(queue);
   if (input.length > 4000000) throw new Error('Reduce the queue size.');
   const name = new Date().toISOString().replace(/[-:.]/g, '');
   return launchRun(['run', '--events', '--planner=manual', '--manual-stdin',
@@ -398,6 +427,12 @@ ipcMain.handle('cancel-queued', (_e, dir) => {
   return at >= 0 && !!waiting.splice(at, 1);
 });
 
+// What a resumed run carries on with: the round that adds models to it, if one was interrupted, or the run itself.
+function resumed(dir) {
+  const read = (name) => JSON.parse(fs.readFileSync(path.join(insideRuns(dir), name), 'utf8'));
+  return fs.existsSync(path.join(insideRuns(dir), 'round.json')) ? read('round.json').recipe : read('recipe.json');
+}
+
 function launchRun(args, name, input = null, project = null) {
   if (!child) return begin(args, name, input, project);
   waiting.push({ dir: name, args, input, project });
@@ -407,8 +442,7 @@ function launchRun(args, name, input = null, project = null) {
 function begin(args, name, input, project) {
   if (project) projects.assign(name, project);
   activeDir = name;
-  const manual = input !== null || (args[0] === 'resume' &&
-    JSON.parse(fs.readFileSync(path.join(insideRuns(name), 'recipe.json'), 'utf8')).planner.kind === 'manual');
+  const manual = input !== null || (args[0] === 'resume' && resumed(name).planner.kind === 'manual');
   manualRun = manual;
   child = mlagent(args, manual);
   if (input !== null) {
@@ -425,6 +459,7 @@ function begin(args, name, input, project) {
   child.on('close', (code) => {
     child = null;
     activeDir = null;
+    evaluation.close(insideRuns(name));   // its worker keeps the model it opened, and this run may have another now
     if (threads.has(name)) saveThread(threads.get(name));   // a chat held while the run had no folder yet
     send({ event: 'exit', code, message: code ? lastLine(err) : null, dir: name });
     const next = waiting.shift();
@@ -465,6 +500,8 @@ function listRuns() {
         const r = JSON.parse(fs.readFileSync(file, 'utf8'));
         return {
           dir: d.name, parent: r.config?.parent_run, metric: r.config?.metric, mtime: fs.statSync(file).mtimeMs, target: r.profile?.target,
+          tried: (r.experiments || []).filter((e) => e.status !== 'rejected' && e.stage !== 'ensemble').length,
+          rounds: r.rounds, round: fs.existsSync(path.join(RUNS, d.name, 'round.json')),
           status: r.status, paused: r.paused, datasetId: r.dataset_id, data: r.config?.data ?? null, winner: r.winner, holdout: r.holdout ?? null,
           partitions:r.partitions, replay:r.replay, fingerprint:r.evidence?.spec, folds:r.config?.folds,
           hasRecipe:fs.existsSync(path.join(RUNS,d.name,'recipe.json')),
@@ -484,7 +521,12 @@ ipcMain.handle('read-run', (_e, dir) => {
   if (r.config?.parent_run) {
     try { parent = JSON.parse(fs.readFileSync(path.join(insideRuns(r.config.parent_run), 'run.json'), 'utf8')); } catch { /* parent may have been removed */ }
   }
-  return { ...r, parent, hasRecipe: fs.existsSync(path.join(insideRuns(dir), 'recipe.json')), split: splitOf(r.config), ...shapeOf(r) };
+  let round = null;   // models being added when it was interrupted; the run itself is as it was
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(insideRuns(dir), 'round.json'), 'utf8'));
+    round = { paused: !!saved.paused, added: saved.experiments.length - saved.rounds.at(-1).from };
+  } catch { /* none */ }
+  return { ...r, parent, round, hasRecipe: fs.existsSync(path.join(insideRuns(dir), 'recipe.json')), split: splitOf(r.config), ...shapeOf(r) };
 });
 ipcMain.handle('open-report', async (_e, dir) => {
   const page = path.join(insideRuns(dir), 'report.html');
@@ -1160,7 +1202,7 @@ function keepCurrent() {
 // Both would lose the engine under them, so the update waits for the next quit.
 function training() {
   const python = PYTHON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  try { return !!execFileSync('pgrep', ['-f', `^${python}[^ ]* -m mlagent\\.cli (run|resume) `]).length; } catch (error) { return error.status !== 1; }
+  try { return !!execFileSync('pgrep', ['-f', `^${python}[^ ]* -m mlagent\\.cli (run|resume|extend) `]).length; } catch (error) { return error.status !== 1; }
 }
 ipcMain.handle('update-state', () => updates?.state());
 ipcMain.handle('version', () => ({ version: app.getVersion(), updates: !!updates }));

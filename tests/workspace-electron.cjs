@@ -355,7 +355,7 @@ app.whenReady().then(async () => {
   // The current run is marked in both places, inside the visible part of the list. Its tab names data, target and time.
   assert.ok(await exec(`(() => { const row = document.querySelector('#runs [aria-current]').getBoundingClientRect(), list = $('runs').getBoundingClientRect();
     return row.top >= list.top && row.bottom <= list.bottom; })()`));
-  assert.equal(await exec("main.querySelector('h1').textContent"), await exec("document.querySelector('#runs [aria-current] .t').textContent"));
+  assert.ok(await exec("main.querySelector('h1').textContent.startsWith(document.querySelector('#runs [aria-current] .t').textContent)"));
   assert.match(await exec("document.querySelector('.tab[aria-current] button').innerText"), /Wine-v2\.parquet\s+\S+\s+\S.*\s+\d/);
   // Tabs that do not fit are listed in a menu.
   assert.ok(await exec("$('all-tabs').hidden"));
@@ -417,32 +417,74 @@ app.whenReady().then(async () => {
   assert.equal(await exec("state.run.studio.queue.candidates[0].plan.hyperparams.alpha"),2);
   await exec("actions['xp-duplicate']()");
   await setOption('hp.alpha','3');
+  await exec("actions['xp-duplicate']()");
+  await setOption('hp.alpha','4');
+  // The queue trains in the run it starts from. The winner it began with is there already, so three models are new.
+  const before = await exec("({ winner: state.run.winnerId, holdout: state.run.holdout })");
   await exec("$('xp-form').requestSubmit()");
   await until("state.live?.running");
   await until("state.live?.profile || state.live?.error");
   await exec("actions['xp-pause']()");
   await until("!state.live || state.live.error");
-  assert.ok(await exec("state.run.paused"));
-  assert.equal(await exec("state.run.holdout"), null);
+  assert.equal(await exec('state.run.dir'), parentDir);
+  assert.ok(await exec("state.run.round.paused"));
+  assert.match(await exec("main.textContent"), /Paused while trying more models[\s\S]*unchanged/);
+  assert.deepEqual(await exec("({ winner: state.run.winnerId, holdout: state.run.holdout })"), before);
   await exec("actions.resume()");
   assert.ok(await exec("state.live?.running"));
   await until("!state.live || state.live.error");
   assert.equal(await exec("state.live?.error || ''"),'');
   assert.equal(await exec("state.run.savedStatus"),"completed");
-  assert.equal(await exec("state.run.experiments.length"),3);
-  assert.equal(await exec('state.run.config.parent_run'),parentDir);
+  assert.equal(await exec('state.run.dir'), parentDir);
+  assert.equal(await exec("state.run.experiments.length"),5);
+  assert.deepEqual(await exec("state.run.rounds.map(r => [r.planner, r.from])"), [['fake', 0], ['manual', 2]]);
+  assert.equal(await exec("rowOf(state.run).round"), false);
   assert.equal(await exec('state.run.config.features.steps[0].name'), 'interaction');
-  await until("document.querySelector('#fe-compare')");
-  await exec("$('fe-compare').selectedIndex=1; $('fe-compare').dispatchEvent(new Event('change',{bubbles:true}))");
-  await until("document.querySelector('#fe-comparison tbody tr')");
   assert.match(await exec("state.run.selection"),/No candidate/);
-  assert.equal(await exec('state.run.experiments[0].tags'),'candidate');
-  assert.equal(await exec('state.run.experiments[0].plan.balance'),'weighted');
+  assert.equal(await exec('state.run.experiments[2].tags'),'candidate');
+  assert.equal(await exec('state.run.experiments[2].plan.balance'),'weighted');
   await exec("actions.experiments()");
   await until("document.querySelector('#xp-form')");
   assert.equal(await exec("state.run.studio.history.length"),5);
   await exec("document.querySelectorAll('[data-action=xp-compare]')[3].click()");
   assert.ok(await exec("document.querySelector('#xp-history .folds') !== null"));
+  // A queue with nothing new changes nothing and says why.
+  await exec("$('xp-form').requestSubmit()");
+  await until("state.live?.running");
+  await until("!state.live");
+  assert.match(await exec("main.querySelector('[role=alert]').textContent"), /already in this run/);
+  assert.equal(await exec("state.run.experiments.length"),5);
+  // Try more models continues the search with a planner.
+  await exec("main.querySelector('[data-action=more-models]').click()");
+  await until("!$('extend-form').querySelector('.btn.primary').disabled");
+  await exec("Object.assign($('extend-form').elements.planner, {value:'fake'}); $('extend-form').elements.maxExperiments.value = 1; $('extend-form').requestSubmit()");
+  await until("state.live?.running && !$('extend').open");
+  await until("!state.live || state.live.error");
+  assert.equal(await exec("[state.run.dir, state.run.error, state.run.experiments.length, state.run.rounds.length].join()"), parentDir + ',,6,3');
+  assert.match(await exec("main.querySelector('h1').textContent"), /, best of 6$/);
+  assert.match(await exec("document.querySelector('#runs [aria-current] .s').textContent"), /^best of 6 · /);
+  // Other library versions move scores, so the queue gets a run of its own instead.
+  const drift = dir => {
+    const file = path.join(root, 'runs', dir, 'recipe.json'), recipe = JSON.parse(fs.readFileSync(file, 'utf8'));
+    recipe.environment['scikit-learn'] = '0.1';
+    fs.writeFileSync(file, JSON.stringify(recipe));
+  };
+  drift(parentDir);
+  await exec("main.querySelector('[data-action=more-models]').click()");
+  await until("/scikit-learn/.test($('extend-form').querySelector('.error').textContent)");
+  assert.ok(await exec("$('extend-form').querySelector('.btn.primary').disabled"));
+  await exec("$('extend').close(); actions.experiments()");
+  await until("document.querySelector('#xp-form')");
+  await exec("$('xp-form').requestSubmit()");
+  await until("state.live?.running");
+  assert.match(await exec("state.live.status"), /new run, because .*scikit-learn/);
+  await until("!state.live || state.live.error");
+  assert.equal(await exec('state.run.config.parent_run'),parentDir);
+  assert.equal(await exec("state.run.experiments.length"),4);
+  await until("document.querySelector('#fe-compare')");
+  await exec("$('fe-compare').selectedIndex=1; $('fe-compare').dispatchEvent(new Event('change',{bubbles:true}))");
+  await until("document.querySelector('#fe-comparison tbody tr')");
+  drift(await exec('state.run.dir'));
   await exec("actions['run-results']()");
   await exec("chatInput.value='Improve validation accuracy'; chatInput.dispatchEvent(new Event('input'))");
   assert.equal(await exec("$('chat-goal').hidden"),false);
