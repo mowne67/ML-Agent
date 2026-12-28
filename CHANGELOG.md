@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+- Rebuild the window around threads. The sidebar lists the project's threads by state, **Needs you**,
+  **Working** and **Recent**, above a **Library** of **Data**, **Runs**, **Experiments**, **Models** and **Code**.
+- Open a project on **Home**. A message sent there starts a thread named after its first line, and
+  **Start a run** has Predict, Forecast and Cluster.
+- Open a thread in the centre of the window. It moves beside a run or a Library page when you open one.
+- Move the run list from the sidebar to a **Runs** page, with search, each run's threads and its registry state.
+- Show a reminder about a run in the threads linked to it. **Home** keeps the reminders that belong to no thread.
+- Let the assistant plan a run. It leaves a **Run plan** card in the thread, and **Review and start**
+  opens **New run** with the table, target, split and metric filled in. Nothing trains until you start it.
+- Let the assistant propose more next steps as cards: **Try more models** on a finished run, a **Query**
+  whose result you can save as a dataset version, and **Register a model**. Each opens its page filled in.
+- Work in several threads at once. Each thread has an agent of its own, and **Stop** ends only that one.
+- Let the assistant start training without your click, if you want: **Settings** → **Assistant** →
+  **Training**. It keeps to your planner and limits, and starts up to three runs per message. Off by default.
+- Type **@** in the message box to name a run or dataset version, and **/** for commands and suggested questions.
+- Give the assistant the project's own code folder to work in, where it used to work in the MLAgent
+  folder. What it writes appears on the **Code** page, and the thread lists the files with their diffs.
+- Keep the run queue when you quit. Runs that were still waiting are there next time, and start when you
+  choose **Start the queue**, or as soon as the app opens if you switch that on in **Settings** → **New runs**.
+- Fold what the agent did between two replies into one **steps** row in the thread, and show a run's
+  score or progress on its card.
+- Show lists, tables, headings, quotes and web links in the assistant's replies and in a notebook's text cells.
+- Rename a thread from **Thread options**. The agent and permission pickers are now under the message box.
+- Drag the left edge of the thread beside a page to resize it. The app remembers the width.
+- Press **Cmd/Ctrl+N** for a new thread, **Cmd/Ctrl+J** to show or hide the thread beside a page and
+  **Cmd/Ctrl+B** to fold the sidebar away.
+- Put the thread with the latest message first in each group of the sidebar.
+- Say why an action was refused in a notice inside the window, where a system box used to stop the app.
+- Rename **Data Studio** to **Data** and **Production** to **Models** in the sidebar.
+
 ## 0.32.0
 
 - Design a neural network and compare it with the other models. Choose **Design a neural network** on a

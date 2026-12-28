@@ -1,6 +1,6 @@
 const workflowRuns = () => projectRuns().filter(r=>r.status==='completed' && r.winner);
 // The run the project is about: the one opened or picked last, so it stays put while new experiments finish.
-// Overview and everything that starts from it ask here, so they cannot mean different runs.
+// Home and everything that starts from it ask here, so they cannot mean different runs.
 const workflowRun = () => workflowRuns().find(r=>r.dir===researchFocus().run) || workflowRuns()[0];
 const workflowLabel = r => [tableName(r),r.target,runName(r),when(r.mtime),r.replay?'Replay':''].filter(Boolean).join(' · ');
 // A run that tried more models can have another winner than the one registered from it.
@@ -10,17 +10,7 @@ const workflowLink = (action,dir,title) =>
 
 function workflowPanel() {
   const rows = workflowRuns(), row = workflowRun();
-  const open = `<button class="btn" data-action="replay-import">${icon('upload')} Open replay ZIP</button>`;
-  if (!row) return `<section class="workflow wf-empty">
-    <div><h2>Explore your data</h2>
-      <p>Profile columns, check data quality and prepare a dataset for training.</p>
-      <div class="actions"><button class="btn primary" data-action="studio">${icon('table')} Open Data Studio</button>${open}</div>
-    </div>
-    <svg aria-hidden="true" viewBox="0 0 520 180" preserveAspectRatio="none">
-      ${Array.from({length: 35}, (_, i) => `<path stroke="hsl(${258 - i * 1.7} 80% 62%)"
-        d="M-10 ${160-i} C140 ${180-i*1.2} 176 ${-80+6*i} 290 ${70+i*2} S445 ${195-6*i} 550 ${99-3*i}"/>`).join('')}
-    </svg>
-  </section>`;
+  if (!row) return '';
   const dataset = studioState().library.find(m => m.path === row.data);
   const versions = currentVersions(row), version = versions.find(v => v.stage === 'production') || versions[0];
   const verification = row.replay ? row : rows.find(r => r.replay && r.replay.origin === row.fingerprint);
@@ -29,12 +19,11 @@ function workflowPanel() {
     ['cube', 'Winner', modelName(row.winner.model), row.target, 'run'],
     ['bars', 'Score', headline(row).text + ' ' + metricName(row.metric), row.holdout ? 'On held-out rows' : row.folds ? row.folds + ' folds' : 'Cross-validation', 'evaluation'],
     ['replay', 'Reproduce', verification?.replay.status || (row.hasRecipe ? 'Check run' : 'No recipe'), verification ? 'View comparison' : row.hasRecipe ? 'Offline rebuild' : 'Open original run', row.hasRecipe ? 'reproduce' : 'run'],
-    ['production', 'Production', version ? prodLabel(version) : 'Register model', version ? version.stage + (version.checked ? ' · monitored' : '') : 'Review required', version ? 'version' : 'register'],
+    ['production', 'Models', version ? prodLabel(version) : 'Register model', version ? version.stage + (version.checked ? ' · monitored' : '') : 'Review required', version ? 'version' : 'register'],
   ];
   return `<section class="workflow">
     <div class="wf-bar"><h2>Model workflow</h2>
       <select aria-label="Workflow run" id="wf-run">${studioOptions([['','Latest completed run'], ...rows.map(r => [r.dir, workflowLabel(r)])], row.dir === researchFocus().run ? row.dir : '')}</select>
-      ${open}
     </div>
     <div class="wf-track">
       <div class="wf-path">${stages.map(([glyph, name, value, detail, step]) =>
@@ -174,6 +163,6 @@ function bindReplay() {
     }
   });
   main.addEventListener('change',e=>{
-    if(e.target.id==='wf-run') {if(e.target.value) selectReference(projectRuns().find(r=>r.dir===e.target.value)); else updateFocus({run:null}); main.innerHTML=overview();}
+    if(e.target.id==='wf-run') {if(e.target.value) selectReference(projectRuns().find(r=>r.dir===e.target.value)); else updateFocus({run:null}); paintHome();}
   });
 }

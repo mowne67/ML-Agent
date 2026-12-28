@@ -21,23 +21,27 @@ function projectOptions(list) {
   return list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
 }
 
-// The rail lists what belongs to the whole project. A step of a setup stays in New run, and an action on
+// The Library lists what the project keeps. A step of a setup stays in New run, and an action on
 // one run stays on that run's page, so neither has to guess what it is about.
 // `opens` is what the first visit does: it follows the thread's focus.
 const projectTools = {
-  project: { name: 'Overview', glyph: 'overview', badge: 'needs-badge' },
-  studio: { name: 'Data Studio', glyph: 'table', opens: 'thread-data' },
+  studio: { name: 'Data', glyph: 'table', opens: 'thread-data' },
+  runs: { name: 'Runs', glyph: 'run', badge: 'runs-badge' },
   lab: { name: 'Experiments', glyph: 'lab', badge: 'lab-badge', opens: 'thread-plan' },
+  production: { name: 'Models', glyph: 'cube', badge: 'prod-badge' },
   code: { name: 'Code', glyph: 'code', opens: 'thread-code' },
-  production: { name: 'Production', glyph: 'production', badge: 'prod-badge' },
 };
+// The centre holds Home, a thread, or a page with its thread beside it.
+const layoutOf = view => ({ project: 'home', thread: 'thread' }[view] || 'page');
 
 async function initWorkspace() {
   $('project-nav').innerHTML = Object.entries(projectTools).map(([view, tool]) =>
     `<button data-action="tool" data-view="${view}">${icon(tool.glyph)}${tool.name}${tool.badge ? `<span id="${tool.badge}"></span>` : ''}</button>`
   ).join('');
-  const [workspace, runs] = await Promise.all([api.workspace(), api.listRuns()]);
+  const [workspace, runs, queued] = await Promise.all([api.workspace(), api.listRuns(), api.queued()]);
   state.runs = runs;
+  state.queued = queued.map(({ thread, ...w }) => ({ profile: null, experiments: [], ...w,
+    threadOwner: { owner: w.project, id: thread || 'main' }, running: false, waiting: true }));
   projects = workspace.projects;
   sessionKey = 'mlagent.workspace.' + workspace.root;
   const saved = remembered(sessionKey, {});
@@ -45,12 +49,13 @@ async function initWorkspace() {
   if (!saved.project && !remembered('mlagent.tour')) remember('mlagent.tour', 'due');
   for (const p of projects) {
     const s = saved.sessions?.[p.id];
-    const valid = new Set(['new', 'features', 'studio', 'lab', 'code', 'production', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
+    const valid = new Set(['new', 'features', 'studio', 'lab', 'code', 'production', 'runs', 'thread', ...runs.filter(r => r.project === p.id).map(r => runKey(r.dir))]);
     const tabs = ['project', ...(s?.tabs || []).filter(k => valid.has(k))];
     desks.set(p.id, { threadId:p.threads?.some(t=>t.id===s?.thread) ? s.thread : 'main', tabs, active: tabs.includes(s?.active) ? s.active : 'project', form: newForm(), views: new Map(),
       lab: newLab(workspace.agents[p.id]), studio: newStudio(workspace.datasets?.[p.id] || []) });
   }
   await switchProject(openProjects().find(p => p.id === saved.project) || home());
+  if (state.queued.length && remembered('mlagent.queueResumes', false)) releaseQueue().catch(console.error);
   refreshSchedules();
 }
 
@@ -108,7 +113,7 @@ async function openTab(key, capture = true, target = project, resume = false) {
   if (moved) {
     project = target;
     state.form = d.form;
-    $('run-search').value = '';
+    state.runQuery = '';
     $('project-picker').innerHTML = projectOptions(openProjects());
     $('project-picker').value = project.id;
   }
@@ -143,12 +148,6 @@ function closeTab(key) {
 function revealCurrentTab() {
   offerAllTabs();
   $('tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  const list = $('runs'), row = list.querySelector('[aria-current]'), group = row?.closest('#runs > li');
-  if (!row) return;
-  // Start at the top of the group, so its heading never hides newer runs. A group longer than the list keeps the row in view.
-  const box = list.getBoundingClientRect(), at = group.getBoundingClientRect();
-  if (at.height > box.height) row.scrollIntoView({ block: 'nearest' });
-  else if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top;
 }
 
 // Tabs that do not fit stay in reach through a menu of all of them.
@@ -161,7 +160,7 @@ function offerAllTabs() {
   button.ariaLabel = `All ${all} open tabs`;
 }
 
-// Tabs hold open work: runs, and a setup that has data. Tools stay in the rail.
+// Tabs hold open work: runs, and a setup that has data. The Library stays in the sidebar.
 const openWork = () => desk().tabs.filter(k => k.startsWith('run:') || k === 'new' && state.form.data);
 
 function openTool(k) {
@@ -183,8 +182,10 @@ function renderTabs() {
   mark($('all-projects'), state.view === 'projects');
   const open = state.view === 'features' ? 'new' : currentTab();   // Features is a step of the setup
   mark($('new-run'), open === 'new');
+  mark($('new-thread'), state.view === 'project');
   $('project-count').textContent = openProjects().length;
-  needsBadge();
+  const waits = state.queued.filter(r => r.project === project.id).length;
+  $('runs-badge').textContent = projectLive()?.running ? 'Training' : waits ? waits + ' waiting' : '';
   $('tabs').innerHTML = openWork().map(k => {
     const r = k !== 'new' && (projectLive()?.dir === k.slice(4) ? state.live : queuedRun(k.slice(4)) || projectRuns().find(r => r.dir === k.slice(4)));
     // The data and target first, as in the runs list: runs of one table often share a winner.
@@ -237,25 +238,28 @@ const dismissed = (p = project) => remembered(`${sessionKey}.dismissed.${p.id}`,
 
 function needs(p = project) {
   const list = [], runs = savedRuns(p), groups = new Map();
-  const add = (key, title, text, label, action, data = {}) => list.push({ key, title, text, label, action, data });
+  const add = (key, note, title, text, label, action, data = {}) => list.push({ key, note, title, text, label, action, data });
   for (const s of scoring) {
     if (s.project !== p.id || !(s.last?.alert || s.last?.failed)) continue;
     const version = runs.flatMap(r => r.versions || []).find(v => v.name === s.model && v.stage === 'production')?.id;
-    add(`${s.key} ${s.last.at}`, s.last.failed ? `Scheduled scoring of ${s.model} failed` : `The data for ${s.model} has shifted`,
+    add(`${s.key} ${s.last.at}`, '', s.last.failed ? `Scheduled scoring of ${s.model} failed` : `The data for ${s.model} has shifted`,
       s.last.text, 'Open monitor', 'workflow', { step: 'monitor', version });
   }
+  const held = heldRuns(p.id);
+  if (held.length) add('queue ' + held.map(r => r.dir).join(' '), '', `${plural(held.length, 'run')} ${held.length === 1 ? 'was' : 'were'} waiting when MLAgent closed`,
+    'Nothing trains until you start the queue.', 'Start the queue', 'start-queue');
   const plan = labPending(desks.get(p.id));
-  if (plan) add('plan ' + plan.id, 'An experiment plan is waiting for you', plan.objective, 'Review plan', 'lab-plan-open');
+  if (plan) add('plan ' + plan.id, 'Plan ready', 'An experiment plan is waiting for you', plan.objective, 'Review plan', 'lab-plan-open');
   for (const r of runs) groups.set(projectKey(r), [...(groups.get(projectKey(r)) || []), r]);
   // ponytail: the three newest data and target pairs, so an old workspace does not open on a wall of reminders.
   for (const [key, rows] of [...groups].slice(0, 3)) {
     const last = rows[0], done = rows.filter(r => r.status === 'completed' && r.winner && !r.replay);
     if (last.round && last.dir !== state.live?.dir) {
-      add('round ' + last.dir, `${last.name || 'A run on ' + tableName(last)} stopped while trying more models`,
+      add('round ' + last.dir, 'Run stopped', `${last.name || 'A run on ' + tableName(last)} stopped while trying more models`,
         'Its winner is unchanged, and the models it finished are saved. Resume it to carry on.', 'Open run', 'open-run', { dir: last.dir });
     }
     if (['searching', 'finalizing'].includes(last.status) && !schedules[key]?.last?.running) {
-      add('stopped ' + last.dir, `${last.name || 'A run on ' + tableName(last)} ${last.paused ? 'is paused' : 'stopped before it finished'}`,
+      add('stopped ' + last.dir, last.paused ? 'Run paused' : 'Run stopped', `${last.name || 'A run on ' + tableName(last)} ${last.paused ? 'is paused' : 'stopped before it finished'}`,
         'What it finished is saved. Resume it to carry on.', 'Open run', 'open-run', { dir: last.dir });
     }
     const r = done.find(x => x.star) || done[0], h = r?.holdout;
@@ -263,76 +267,77 @@ function needs(p = project) {
     const name = r.name || `${modelName(r.winner.model)} on ${tableName(r)}`, found = headline(r), metric = metricName(r.metric);
     const drop = (r.winner.score - h.score) * (lowerIsBetter(r.metric) ? -1 : 1);
     const outside = h.interval && (lowerIsBetter(r.metric) ? r.winner.score < h.interval[0] : r.winner.score > h.interval[1]);
-    if (outside && drop > r.winner.score_std) add('slipped ' + r.dir, `${name} did worse on held-out rows`,
+    if (outside && drop > r.winner.score_std) add('slipped ' + r.dir, 'Score dropped', `${name} did worse on held-out rows`,
       `${capital(metric)} of ${found.text}, against ${rounded(r.winner.score, found.err)} during the search.`, 'Diagnose', 'workflow', { step: 'evaluation', dir: r.dir });
-    else if (r.hasRecipe) add('ready ' + r.dir, `${name} is ready to register`,
+    else if (r.hasRecipe) add('ready ' + r.dir, 'Register?', `${name} is ready to register`,
       `${capital(metric)} of ${found.text} on ${plural(h.rows, 'held-out row')}.`, 'Review', 'workflow', { step: 'register', dir: r.dir });
   }
-  if (runs.length && !p.goal) add('goal', 'This project has no goal', 'Experiments and the assistant plan better with one.', 'Add goal', 'edit-project');
+  if (runs.length && !p.goal) add('goal', '', 'This project has no goal', 'Experiments and the assistant plan better with one.', 'Add goal', 'edit-project');
   const hidden = new Set(dismissed(p));
   return list.filter(n => !hidden.has(n.key));
 }
 
-function needsList() {
-  const list = needs();
-  return !list.length ? '' : `<h2>${list.length === 1 ? '1 thing needs' : list.length + ' things need'} you</h2><ul>${list.map(n =>
+// A reminder about a run belongs to the threads linked to that run, and a plan to the thread that asked for it.
+// The rest belong to the project, and Home lists them.
+function needThreads(n) {
+  if (n.action === 'lab-plan-open') return [researchId()];
+  return n.data.dir ? threadList().filter(t => desk().links?.[t.id]?.includes(n.data.dir)).map(t => t.id) : [];
+}
+const threadNeeds = (id = researchId()) => needs().filter(n => needThreads(n).includes(id));
+const homeNeeds = () => needs().filter(n => !needThreads(n).length);
+
+function needsList(list, heading) {
+  return !list.length ? '' : `${heading ? `<h2>${list.length === 1 ? '1 thing needs' : list.length + ' things need'} you</h2>` : ''}<ul>${list.map(n =>
     `<li><div><b>${esc(n.title)}</b><p>${esc(n.text)}</p></div>
       <button class="btn" data-action="${n.action}" ${Object.entries(n.data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}>${n.label}</button>
       <button class="btn quiet icon" data-action="dismiss-need" data-key="${esc(n.key)}" aria-label="Dismiss: ${esc(n.title)}" title="Dismiss">×</button></li>`).join('')}</ul>`;
 }
 
-function needsBadge() {
-  const count = needs().length;
-  $('needs-badge').textContent = count ? count + ' to do' : '';
-}
-
-// New information arrives while Overview is open. A focused list is left alone.
+// New information arrives while a list is open. A focused list is left alone.
 function refreshNeeds() {
   const box = main.querySelector('.needs');
-  needsBadge();
-  if (box && !box.contains(document.activeElement)) box.innerHTML = needsList();
+  if (box && !box.contains(document.activeElement)) box.innerHTML = needsList(homeNeeds(), true);
+  renderThreads();
 }
 
+// Home asks one question and holds the composer every thread uses, so a first message is typed where the
+// later ones are. Below it: a run set up by hand, and what waits for you outside any thread.
 function overview() {
-  const rows = projectRuns().filter(r => r.dir !== state.live?.dir);
-  const live = projectLive();
-  const latest = latestVersions(studioState().library);
-  const analyses = project.analyses?.length || 0;
   return `<div class="page overview">
-    <header class="head"><div><h1>${esc(project.name)}</h1>
-      <p class="project-stats"><span>${icon('table')}${plural(datasetCount(project, rows), 'dataset')}</span>
-        <span>${icon('run')}${plural(rows.length, 'saved run')}</span>
-        ${analyses ? `<span>${icon('trend')}${analyses} ${analyses === 1 ? 'analysis' : 'analyses'}</span>` : ''}
-        ${featureSets().length ? `<span>${icon('features')}${plural(featureSets().length,'feature set')}</span>` : ''}
-      </p></div>
-      <button class="btn" data-action="edit-project">${icon('edit')} Edit project</button>
-    </header>
-    ${live ? `<button class="project-alert" data-action="open-live">${icon('run')}${live.running ? 'Training' : 'Review run'} · ${esc(tableName(live))}${icon('next')}</button>` : ''}
-    <section class="needs" aria-label="Needs you">${needsList()}</section>
+    <section class="home-start"><h1>What do you want to predict?</h1><div id="home-composer"></div></section>
+    <div class="home-rest">${homeRest()}</div>
+  </div>`;
+}
+
+function homeRest() {
+  const fresh = !projectRuns().length && !project.analyses?.length;
+  return `<h2 class="home-label">Start a run</h2>
     ${taskChoices()}
-    ${workflowPanel()}
-    <div class="project-content">
-      <section class="history">
-        ${rows.length ? `<h2>Recent runs</h2>
-          <div class="history-head"><span>Dataset / target</span><span>Model</span><span>Score</span><span>Updated</span></div>
-          ${rows.slice(0, 12).map(r => `<button class="recent" data-action="open-run" data-dir="${esc(r.dir)}">
-            <span title="${esc(tableName(r))}">${esc(tableName(r))}<small>${esc(r.target)}</small></span>
-            <span>${r.star ? STAR : ''}${esc(r.winner ? runName(r) : r.name || r.status || 'No model')}<small>${esc(r.name && r.winner ? modelName(r.winner.model) + ' · ' : '')}${esc(r.replay ? 'Replay' : PLANNER_SHORT[plannerParts(r.planner || '').kind] || r.planner)}</small></span>
-            <span>${r.winner ? headline(r).text : '—'}<small>${r.metric ? esc(metricName(r.metric)) : ''}${r.winner ? ' · ' + headline(r).kind : ''}</small></span>
-            <time title="${esc(when(r.mtime))}">${esc(whenShort(r.mtime))}</time>${icon('next')}</button>`).join('')}` : ''}
-        ${!rows.length && !analyses ? `<h2>Sample datasets</h2>${sampleChoices(state.form.busy)}` : ''}
-        ${analysisHistory()}
-      </section>
-      <aside class="project-info">
-        <section class="brief"><h2>Project brief</h2>
-          ${project.goal ? `<p>${esc(project.goal)}</p>` : '<button class="link" data-action="edit-project">Add a project goal</button>'}
-          ${project.notes ? `<p class="dim">${esc(project.notes)}</p>` : ''}
-          <button class="btn" data-action="ask-project">${icon('spark')} Ask about this project</button>
-        </section>
-        ${latest.length ? `<section class="overview-data"><h2>Saved datasets</h2>${latest.slice(0, 5).map(m =>
-          `<button data-action="studio-version" data-id="${esc(m.id)}">${icon('table')}${esc(studioName(m))}</button>`).join('')}</section>` : ''}
-      </aside>
-    </div>
+    <section class="needs" aria-label="Needs you">${needsList(homeNeeds(), true)}</section>
+    ${fresh ? `<h2 class="home-label">Or try a sample</h2>${sampleChoices(state.form.busy)}` : workflowPanel()}
+    ${analysisHistory()}
+    ${fresh && !project.goal && !project.notes ? '' : `<section class="brief"><h2>Project brief</h2>
+      ${project.goal ? `<p>${esc(project.goal)}</p>` : '<p class="dim">No goal yet. Experiments and the assistant plan better with one.</p>'}
+      ${project.notes ? `<p class="dim">${esc(project.notes)}</p>` : ''}
+      <button class="btn" data-action="edit-project">${icon('edit')} Edit project</button></section>`}`;
+}
+
+// Only what is below the composer is redrawn, so new results never interrupt typing.
+function paintHome() {
+  const rest = main.querySelector('.home-rest');
+  if (rest) return void (rest.innerHTML = homeRest());
+  main.innerHTML = overview();
+  $('home-composer').append($('chat-form'));
+}
+
+// Every run of the project, one click below the Library. renderRuns fills the list.
+function runsPage() {
+  return `<div class="page runs-page">
+    <header class="head"><div><h1>Runs</h1><p class="dim"><span id="run-count"></span>, grouped by table and target.</p></div>
+      <div class="actions"><button class="btn" data-action="replay-import">${icon('upload')} Open replay ZIP</button>
+        <button class="btn primary" data-action="new">New run</button></div></header>
+    <label class="run-search">${icon('search')}<input id="run-search" type="search" placeholder="Search by table, target, model or planner" aria-label="Search runs" value="${esc(state.runQuery)}"></label>
+    <ul id="runs" class="projects" aria-label="Runs, grouped by data and target"></ul>
   </div>`;
 }
 
@@ -503,7 +508,9 @@ function editProject(p) {
 
 async function deleteProject(p = project) {
   const runs = projectRuns(p), library = desks.get(p.id).studio?.library || [], form = $('project-form');
-  if (threadBusy()) return alert('Finish the current action before deleting this project.');
+  if (setupBusy() || [...chat.working.keys(), ...chat.queue.map(q => q.thread)].some(key => key.split(':')[1] === p.id)) {
+    return alert('Finish the current action before deleting this project.');
+  }
   const paths = new Set(library.map(m => m.path));
   if (trainingOn(paths)) return alert('A run is training on this project’s data or waiting to. Stop it or remove it from the queue first.');
   const elsewhere = state.runs.filter(r => r.project !== p.id && paths.has(r.data)).length;
@@ -529,7 +536,7 @@ async function deleteProject(p = project) {
   finally { form.inert = false; }
 }
 
-const inChat = dir => chat.working === dir || chat.queue.some(q => q.thread === dir);
+const inChat = key => chat.working.has(key) || chat.queue.some(q => q.thread === key);
 const runInChat = () => inChat(state.run.dir);
 
 function renameRun() {
@@ -541,12 +548,12 @@ function renameRun() {
 }
 
 // The same question, more tries. Another table, target, metric or split is another run.
-async function tryMore() {
+async function tryMore({ maxExperiments = 10, budget } = {}) {
   const run = state.run, form = $('extend-form'), f = form.elements, { kind } = plannerParts(run.planner);
   const last = kind === 'openai' ? 'llm' : kind;
   f.planner.innerHTML = studioOptions(Object.entries(PLANNERS), Object.hasOwn(PLANNERS, last) ? last : 'fake');
-  f.maxExperiments.value = 10;
-  f.budget.value = Math.max(10, Math.ceil(run.config.budget_s));
+  f.maxExperiments.value = maxExperiments;
+  f.budget.value = budget ?? Math.max(10, Math.ceil(run.config.budget_s));
   form.querySelector('.error').textContent = '';
   form.querySelector('.btn.primary').disabled = true;
   $('extend').showModal();
@@ -586,6 +593,7 @@ function moveRun() {
 
 function bindWorkspace() {
   bindResearch();
+  bindComposer();
   new ResizeObserver(revealCurrentTab).observe($('tabs').parentElement);
   // A copy made on opening, so a run that reports progress does not take the focus out of the menu.
   $('tab-menu').onbeforetoggle = e => { if (e.newState === 'open') $('tab-menu').innerHTML = $('tabs').innerHTML; };
@@ -655,13 +663,12 @@ function bindWorkspace() {
     'projects-tab': el => { sorting.tab = el.dataset.tab; render(); refocus(`[data-action=projects-tab][data-tab=${sorting.tab}]`); },
     'archive-project': el => archiveProject(projectOf(el), true), 'restore-project': el => archiveProject(projectOf(el), false),
     'sort-move': moveSorted, 'sort-clear': () => { sorting.picked.clear(); syncSort(); $('sort-filter').focus(); },
-    'ask-project': () => { showChat(true); chatInput.focus(); },
     'dismiss-need': el => {
-      const all = [...dismissed(), el.dataset.key];
+      const all = [...dismissed(), el.dataset.key], box = el.closest('.needs');
       remember(`${sessionKey}.dismissed.${project.id}`, all.slice(-200));
-      main.focus({ preventScroll: true });
+      el.blur();   // a focused list is left alone
       refreshNeeds();
-      main.querySelector('.needs button')?.focus();
+      (box.querySelector('button') || chatInput).focus();
     },
     cancel: el => el.closest('dialog').close(), palette: openPalette,
     'tour-back': () => showTourStep(tourStep - 1),
@@ -679,6 +686,7 @@ function bindWorkspace() {
     syncSort();
   });
   main.addEventListener('input', e => {
+    if (e.target.id === 'run-search') { state.runQuery = e.target.value; renderRuns(); }
     if (e.target.id !== 'sort-filter') return;
     sorting.query = e.target.value;
     syncSort();
@@ -706,12 +714,11 @@ function bindWorkspace() {
 const tourSteps = [
   ['welcome', 'Welcome to MLAgent', 'Bring a table. MLAgent trains and compares models on it, then helps you check and ship the best one. This tour shows where everything is. You can skip it and take it later from the command palette.'],
   ['projects', 'Projects', 'A project keeps its datasets, runs and notes together. Switch between projects here, or add one with +. All projects shows every project and sorts runs between them.'],
-  ['data', 'Prepare your data', 'Data Studio opens a table so you can check, clean and query it. Each version you save stays in the project.'],
-  ['train', 'Train models', '+ New takes you from a table to ranked models, and can build new features on the way. Your runs are listed here. Open one to diagnose, try, improve or reproduce it.'],
-  ['improve', 'Go further', 'Experiments is where you design candidates, such as a neural network, or have the next ones suggested. Code holds your scripts and notebooks.'],
-  ['ship', 'Ship the winner', 'Production registers a winning model, serves it and monitors it.'],
-  ['assistant', 'Ask the assistant', 'Ask about your data, your results or how the app works. It uses your own Claude Code, Codex or OpenCode login.'],
-  ['palette', 'Find anything', 'The command palette searches every command, project and run. This tour is in there too.'],
+  ['threads', 'Threads', 'A thread is one piece of work with the assistant, together with the runs and data it touched. The ones that wait for you come first, then the ones still working. New thread, above, starts another.'],
+  ['train', 'Train models', 'New run takes you from a table to ranked models, and can build new features on the way.'],
+  ['library', 'The Library', 'What the project keeps. Data opens a table to check, clean and query. Runs lists every run. Experiments designs the next candidates. Models registers a winner, serves it and monitors it. Code holds scripts and notebooks.'],
+  ['palette', 'Find anything', 'Search finds every command, project and run. This tour is in there too.'],
+  ['ask', 'Ask the assistant', 'Ask about your data, your results or how the app works. A message sent from here starts a new thread. The assistant uses your own Claude Code, Codex or OpenCode login.'],
   ['start', 'Start here', 'Choose what you want to do with your table. If you do not have one yet, New run has sample datasets that need no account.'],
 ];
 let tourStep = 0;
@@ -719,9 +726,10 @@ let tourStep = 0;
 function showTourStep(i) {
   const [key, title, text] = tourSteps[tourStep = i], last = i === tourSteps.length - 1;
   document.documentElement.dataset.tour = key;
-  document.body.classList.toggle('navigation-open', !['welcome', 'assistant', 'start'].includes(key));   // a narrow window hides the rail
+  document.body.classList.toggle('navigation-open', !['welcome', 'ask', 'start'].includes(key));   // a narrow window hides the rail
+  foldSide(false);   // so does folding it
   // In a short window, what this step points at can be below the fold.
-  [...document.querySelectorAll('.side *, .task-choices')].find(el => getComputedStyle(el).anchorName.includes('--tour-from'))?.scrollIntoView();
+  [...document.querySelectorAll('.side *, #chat-input, .task-choices')].find(el => getComputedStyle(el).anchorName.includes('--tour-from'))?.scrollIntoView();
   $('tour-title').textContent = title;
   $('tour-text').textContent = text;
   $('tour-count').textContent = i ? `${i} of ${tourSteps.length - 1}` : '';
@@ -756,12 +764,17 @@ function searchCommands() {
   for (const [task, {title, detail}] of Object.entries(runTasks)) {
     add(title + ' · ' + detail, () => chooseTask(task));
   }
-  add('New research thread',actions['thread-create']);
+  add('New thread · Ask from Home', actions['thread-new']);
+  add('New thread · Name it first', actions['thread-create']);
   add('Branch current thread',actions['thread-branch']);
-  if (researchId() !== 'main') add('Delete current thread',actions['thread-delete']);
-  for (const t of threadList()) add(t.name,()=>changeThread(t.id),'Thread');
+  if (researchId() !== 'main') {
+    add('Rename current thread', actions['thread-rename']);
+    add('Delete current thread',actions['thread-delete']);
+  }
+  for (const t of threadList()) add(t.name, () => openThread(t.id), 'Thread');
   add('Feature Engineering Studio', actions.features);
-  add('Data Studio · Explore datasets and SQL', actions.studio);
+  add('Data · Explore datasets and SQL in Data Studio', actions.studio);
+  add('Runs · Every run of this project', () => openTool('runs'));
   add('Code · Python scripts, notebooks and terminal', actions.code);
   const subject = state.run ? state.run.winnerId != null && rowOf(state.run) : workflowRun();
   if (subject?.hasRecipe) add('Reproduce · Verify or rebuild the winning model',
@@ -769,15 +782,16 @@ function searchCommands() {
   if (labParents().some(r => r.dir === subject?.dir)) add('Design a neural network · Try it against the winning model',
     () => actions.workflow({ dataset: { step: 'design-network', dir: subject.dir } }), workflowLabel(subject));
   add('Open replay ZIP', actions['replay-import']);
-  add('Production · Registry, deployment and monitoring', actions.production);
+  add('Models · Registry, deployment and monitoring', actions.production);
   add('Experiments · Design candidates, agent suggestions and project memory', actions.lab);
   for (const m of studioState().library) add(studioName(m), () => openStudioVersion(m.id), 'Dataset · ' + when(m.created));
   if (!state.form.busy) add('New project', actions['create-project']);
   add('Edit project brief', actions['edit-project']);
   if (project.id !== 'local') add('Delete project', () => deleteProject());
-  add('Project overview', actions.overview);
+  add('Home', actions.overview);
   add('All projects · Open, archive and sort runs', actions.projects);
-  add('Toggle assistant', actions['chat-toggle']);
+  add('Show or hide the thread beside a page', actions['chat-toggle']);
+  add('Show or hide the sidebar', actions['side-toggle']);
   add('Switch between dark and light', () => $('theme-toggle').click());
   for (const [section, about] of Object.entries(settingsSections)) add('Settings · ' + about, () => openSettings(section));
   add('Take the tour', startTour, 'Help');
@@ -844,6 +858,12 @@ function bindPalette() {
     if (e.target.closest?.('.xterm') || document.querySelector('dialog[open]') || !(e.metaKey || e.ctrlKey)) return;
     if (e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
     if (e.key === ',') { e.preventDefault(); openSettings(); }
+    // On a Mac, Control with these letters moves the cursor in a message, so only Command counts there.
+    if (navigator.platform.includes('Mac') ? e.metaKey : e.ctrlKey) {
+      if (e.key.toLowerCase() === 'n' && !e.shiftKey) { e.preventDefault(); actions['thread-new'](); }
+      if (e.key.toLowerCase() === 'b' && state.view !== 'settings') { e.preventDefault(); actions['side-toggle'](); }
+      if (e.key.toLowerCase() === 'j' && document.body.dataset.layout === 'page') { e.preventDefault(); actions['chat-toggle'](); }
+    }
     if (e.ctrlKey && e.key === 'Tab') {
       e.preventDefault();
       const tabs = ['project', ...openWork()];

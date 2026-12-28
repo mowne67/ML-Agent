@@ -38,8 +38,8 @@ part python-search 4-5 test uv run --frozen pytest -q tests/test_smarter_search.
   part node 6-7 test sh -c 'node --test tests/*.test.cjs'; } &
 wait
 { desktop replay 0-1; desktop production 0-1; } &
-desktop workspace 2-3 &
-desktop developer 4-5 &
+{ desktop workspace 2-3; desktop queue 2-3; } &
+{ desktop developer 4-5; desktop training 4-5; } &
 part installed 6-7 installed dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' node /linux-installed.cjs &
 wait
 [ ! -e "$OUT/failed" ]

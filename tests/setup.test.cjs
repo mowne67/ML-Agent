@@ -41,3 +41,13 @@ test('sets the engine up, reports failures and leaves runs alone', { skip: proce
     assert.ok(!ready(home, '1.1.0'));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('the packaged app carries every file the window and the main process load', () => {
+  const gui = path.join(__dirname, '../gui'), read = file => fs.readFileSync(path.join(gui, file), 'utf8');
+  const packed = read('make-app.sh').match(/^cp -R (.+) "\$RESOURCES\/app\/"$/m)[1].split(' ');
+  const needed = [...read('index.html').matchAll(/(?:src|href)="([^"#:]+)"/g)].map(m => m[1].split('/')[0]);
+  for (const file of packed.filter(f => /^(main|preload)\.js$|\.cjs$/.test(f)))
+    needed.push(...[...read(file).matchAll(/require\('\.\/([^']+)'\)/g)].map(m => m[1]));
+  assert.ok(needed.length > 20);
+  assert.deepEqual(needed.filter(f => !packed.includes(f) && f !== 'package.json'), []);
+});

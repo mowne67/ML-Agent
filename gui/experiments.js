@@ -217,7 +217,7 @@ function bindExperiments() {
     update(to);
   }
   Object.assign(actions, {
-    // From a run, its tab or the workflow on Overview. The page then adds to that run.
+    // From a run, its tab or the workflow on Home. The page then adds to that run.
     async experiments(el) {
       const d = labState(), dir = el?.dataset?.dir || state.run?.dir;
       selectReference(labParents().find(r=>r.dir===dir));

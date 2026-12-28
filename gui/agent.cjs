@@ -59,16 +59,17 @@ function agentLab({ root, projects, python, runs, start }) {
       proc.stdin.end(JSON.stringify(payload));
     });
   }
-  // Proposals an assistant left through its tools. Each becomes the open proposal of its thread.
-  function collect(id) {
+  // Proposals an assistant left through its tools in one thread. What another thread's assistant left waits for that one.
+  function collect(id, owner='main') {
     const inbox = path.join(runs, '.workspace', projects.project(id).id + '.proposals');
     const state = read(id), added = [];
     for (const name of fs.existsSync(inbox) ? fs.readdirSync(inbox).filter(n=>n.endsWith('.json')).sort() : []) {
       const src = path.join(inbox,name);
       try {
         const {thread,...plan} = JSON.parse(fs.readFileSync(src,'utf8'));
+        if (thread!==owner) continue;
         parent(id,plan.dir);
-        if (/^(main|[a-f0-9-]{36})$/.test(thread) && typeof plan.id==='string' && Array.isArray(plan.plans)
+        if (typeof plan.id==='string' && Array.isArray(plan.plans)
             && typeof plan.objective==='string' && !state.pending[thread]) {
           state.pending[thread]=plan;
           added.push({thread,plan});
@@ -78,6 +79,45 @@ function agentLab({ root, projects, python, runs, start }) {
     }
     if (added.length) save(id,state);
     return {state,added};
+  }
+  // Cards an assistant left through its tools in one thread. A card only fills in a page of the app, and is checked here again because
+  // the file could come from anywhere. A run plan names a table the person already has: a sample, a dataset version of
+  // this project, or a file they attached to the conversation. The others name a run or a version of this project.
+  const SAMPLES = ['demo:breast_cancer','demo:wine','demo:diabetes'];
+  const METRICS = {classification:['accuracy','balanced_accuracy','f1_macro','f1_weighted','neg_log_loss'],
+    regression:['neg_root_mean_squared_error','neg_mean_absolute_error','r2']};
+  function collectCards(id, thread, attached=[]) {
+    const owner = projects.project(id).id, inbox = path.join(runs,'.workspace',owner+'.cards');
+    const datasets = path.join(runs,'.workspace','datasets',owner), cards = [];
+    const text = (v,max) => typeof v==='string' && v.length<=max;
+    const whole = (v,min,max) => Number.isInteger(v) && v>=min && v<=max;
+    const version = v => /^[a-f0-9]{32}$/.test(v) && fs.existsSync(path.join(datasets,v,'version.json'));
+    const ownRun = dir => text(dir,200) && dir && path.basename(dir)===dir && !dir.startsWith('.') && fs.existsSync(path.join(runs,dir,'run.json'))
+      && (projects.read().assignments[dir] || 'local')===owner;
+    const kinds = {
+      run: c => (SAMPLES.includes(c.data) || attached.includes(c.data) || text(c.data,4096) && path.resolve(c.data).startsWith(datasets+path.sep))
+        && text(c.target,300) && c.target && ['','classification','regression'].includes(c.task) && text(c.positive,300)
+        && (!c.metric || METRICS[c.task]?.includes(c.metric)) && ['rows','groups','time'].includes(c.use)
+        && text(c.column,300) && (c.use==='rows')===!c.column && Number.isFinite(c.holdout) && c.holdout>=5 && c.holdout<=50
+        && {data:c.data, target:c.target, task:c.task, positive:c.positive, metric:c.metric||'', use:c.use, column:c.column, holdout:c.holdout},
+      extend: c => ownRun(c.run) && whole(c.experiments,1,200) && whole(c.budget,10,86400)
+        && {run:c.run, experiments:c.experiments, budget:c.budget},
+      query: c => version(c.dataset) && (c.other==='' || version(c.other)) && text(c.sql,32000) && c.sql.trim()
+        && {dataset:c.dataset, other:c.other, sql:c.sql},
+      register: c => ownRun(c.run) && text(c.name,80) && text(c.note,500) && {run:c.run, name:c.name, note:c.note},
+    };
+    for (const name of fs.existsSync(inbox) ? fs.readdirSync(inbox).filter(n=>n.endsWith('.json')).sort() : []) {
+      const src = path.join(inbox,name);
+      try {
+        const c = JSON.parse(fs.readFileSync(src,'utf8'));
+        if (c.thread!==thread) continue;
+        const card = Object.hasOwn(kinds,c.kind) && kinds[c.kind](c);
+        if (card && /^[a-f0-9]{32}$/.test(c.id) && text(c.reason,600) && c.reason)
+          cards.push({created:Number(c.created)||0, card:{id:c.id, kind:c.kind, ...card, reason:c.reason}});
+      } catch { /* an unreadable card is dropped */ }
+      fs.rmSync(src,{force:true});
+    }
+    return cards.sort((a,b)=>a.created-b.created).map(c=>c.card);
   }
   // A deleted thread takes its open proposal with it.
   function forget(id, thread) {
@@ -147,6 +187,6 @@ function agentLab({ root, projects, python, runs, start }) {
     state.history.unshift(entry);
     return {state:save(id,state),launch};
   }
-  return {read,request,collect,forget,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
+  return {read,request,collect,collectCards,forget,close(){ for (const cancel of jobs.values()) cancel('Closing app.'); }};
 }
 module.exports={agentLab};
