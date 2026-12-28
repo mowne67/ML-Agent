@@ -22,7 +22,7 @@ function selectReference(row) {
   if (!row || row.dir === researchFocus().run) return;
   const version = studioState().library.find(m => m.path === row.data);
   updateFocus({run:row.dir, file:undefined, data:version?.id, target:row.target});
-  if (row.winner) Object.assign(labState().draft, {dir:row.dir, score_target:''});
+  if (row.winner) labState().draft.dir = row.dir;
 }
 
 function recordWork(type, ref, label, target = threadOwner()) {
@@ -35,12 +35,7 @@ function recordWork(type, ref, label, target = threadOwner()) {
 const artifactIcons = {data:'table', features:'features', run:'bars', plan:'lab', code:'code', analysis:'trend'};
 function artifactCard(m) {
   const pending = labPending();
-  if (m.type === 'plan' && pending?.id === m.ref && state.view !== 'lab') {
-    const d = labState();
-    return `<li class="thread-proposal lab"><details open><summary>Review agent proposal</summary>
-      ${d.busy ? '<p class="busy">Working…</p>' : labReview(d,pending)}
-      ${d.error ? '<p role="alert">'+esc(d.error)+'</p>' : ''}</details></li>`;
-  }
+  if (m.type === 'plan' && pending?.id === m.ref && state.view !== 'lab') return suggestionCard(pending);
   const available = m.type === 'run' ? projectRuns().some(r => r.dir === m.ref) || projectLive()?.dir === m.ref
     : m.type === 'data' ? studioState().library.some(v => v.id === m.ref)
     : m.type === 'features' ? featureSets().some(s => s.id === m.ref) : true;
@@ -91,7 +86,7 @@ function renderResearch() {
 }
 
 function threadBusy() {
-  return state.form.busy || studioState().busy || labState().busy || state.run?.studio?.busy || chat.working || chat.queue.length;
+  return state.form.busy || studioState().busy || labState().busy || xpRun()?.studio.busy || xpRun()?.studio.testing || chat.working || chat.queue.length;
 }
 
 function changeThread(id, branch = false) {
@@ -116,7 +111,7 @@ function changeThread(id, branch = false) {
   d.studio = saved?.studio || newStudio();
   d.studio.library = library;
   d.lab.draft = saved?.lab || (branch ? structuredClone(d.lab.draft) : newLab().draft);
-  d.lab.tab = 'plan';
+  Object.assign(d.lab,{tab:'plan',run:null,stamp:''});   // each thread keeps its own queue
   if (referenceRun()) d.lab.draft.dir = referenceRun().dir;
   const key = saved?.active || 'project';
   openTab(key, false, project, key !== currentTab());
@@ -140,8 +135,9 @@ async function openArtifact(el) {
     if (featureSets().some(s=>s.id===ref)) actions['fe-load']({dataset:{id:ref}});
   }
   if (type === 'plan') {
-    labState().tab = labPending()?.id === ref ? 'plan' : 'history';
-    return openTab('lab');
+    if (labPending()?.id === ref) return actions['lab-plan-open']();
+    labState().tab = 'history';
+    return state.view === 'lab' ? render() : openTab('lab');
   }
   if (type === 'analysis') {
     await openTab('project');
@@ -234,10 +230,12 @@ function bindResearch() {
     },
     async 'chat-goal'() {
       const d = labState(), objective = chatInput.value.trim();
-      if (d.draft.objective && d.draft.objective !== objective && !confirm('Replace the current Agent Lab objective?')) return;
+      if (d.draft.objective && d.draft.objective !== objective && !confirm('Replace the current objective in Experiments?')) return;
       d.draft.objective = objective;
+      d.suggest = true;
       if (narrowWindow.matches) showChat(false);
-      await actions['thread-plan']();
+      if (state.view === 'lab') { d.tab = 'plan'; render(); } else await actions['thread-plan']();
+      await d.loading;
       $('lab-plan')?.elements.objective.focus();
     },
     'thread-plan':()=>{labState().tab='plan';return actions.lab();},

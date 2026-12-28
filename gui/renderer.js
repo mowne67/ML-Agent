@@ -544,7 +544,6 @@ function runActions(run, interrupted, scheduledActive) {
     <div id="run-menu" popover>
       ${item('rename-run', 'Rename')}
       ${item('star-run', row.star ? 'Remove star' : 'Star')}
-      ${won && editable(run) ? item('lab-run', 'Plan next experiments') : ''}
       ${run.hasRecipe && run.planner !== 'manual' ? item('fork', 'Fork run') : ''}
       ${won ? `${item('second-opinion', `Ask ${chat.agent === 'claude' ? 'Codex' : 'Claude Code'} to check it`)}
         ${item('report', 'Open report')}` : ''}
@@ -566,8 +565,8 @@ function runTabs(run, page) {
     ${tab('run-results', 'Results', !page)}
     ${tab('evaluation', 'Diagnose', d && !d.play)}
     ${tab('ev-play', 'Try it', d?.play)}
-    ${editable(run) ? tab('experiments', 'Experiments', page === 'studio') : ''}
     ${run.hasRecipe ? tab('reproduce', 'Reproduce', page === 'replay') : ''}
+    ${labParents().some(r => r.dir === run.dir) ? '<button data-action="experiments" title="Branch from this run with your own or suggested candidates">Experiments ↗</button>' : ''}
     ${editable(run) ? '<button data-action="code-run" title="Open this pipeline as Python">Code ↗</button>' : ''}
     ${d?.busy === true ? '<span class="busy" role="status">Working…</span>' : ''}</nav>`;
 }
@@ -602,7 +601,7 @@ function renderRun(run) {
     return `<div class="page">${head}<p class="status busy">${esc(run.status)}</p>${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}</div>`;
   }
   const error = run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : '';
-  const open = page === 'studio' ? renderExperiments(run) : page === 'evaluation' ? renderEvaluation(run)
+  const open = page === 'evaluation' ? renderEvaluation(run)
     : page === 'replay' ? `<div class="replay">${replayPanel()}</div>` : '';
   if (open) return `<div class="page">${head}${runTabs(run, page)}${error}${open}</div>`;
 
@@ -848,7 +847,7 @@ function renderVerdict(run) {
   return `<section class="verdict" aria-label="Winning model"><span class="big" title="${fmt(answer.score)}">${answer.text}</span>
     <div><p><b>${w.stage === 'ensemble' && w.members ? `An ensemble of ${w.members.length} models` : esc(candidateName(w))} won.</b> ${esc(run.selection || tie)}</p>
     <p class="dim">${scope}</p>
-    ${editable(run) ? '<div class="actions"><button class="btn" data-action="design-network">Design a neural network</button></div>' : ''}
+    ${labParents().some(r => r.dir === run.dir) ? '<div class="actions"><button class="btn" data-action="design-network">Design a neural network</button></div>' : ''}
     ${reuse > 1 ? `<p class="note">${reuse} runs share a holdout partition or matching split settings. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}
     ${ROUTINE_STOPS.has(run.stopReason) ? '' : `<p class="note">${esc(stopSentence(run.stopReason))}</p>`}
     <details ${run.how ? 'open' : ''}><summary data-action="how">How this was measured</summary>
@@ -1064,7 +1063,7 @@ function render() {
   renderTabs();
   main.classList.toggle('code-main',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
-  $('lab-badge').textContent = labPending() ? 'Review' : labState().busy ? '…' : '';
+  $('lab-badge').textContent = labPending() ? 'New' : labState().busy ? '…' : '';
   $('prod-badge').textContent = desk().production?.data?.live ? 'Live' : '';
   const settings = state.view === 'settings';
   document.body.classList.toggle('in-settings', settings);
@@ -1513,7 +1512,8 @@ async function onRunEvent(ev) {
       if (!finished.paused && row.winner) {
         updateFocus({run:live.dir},owner);
         const d = desks.get(owner.owner);
-        if (researchId(d) === owner.id && d.lab) Object.assign(d.lab.draft,{dir:live.dir,score_target:''});
+        // The next experiments branch from it, unless the queue of another run is open.
+        if (researchId(d) === owner.id && d.lab && !$('xp-form')) d.lab.draft.dir = live.dir;
       }
     }
     if (!document.hasFocus()) {
@@ -1525,7 +1525,7 @@ async function onRunEvent(ev) {
       };
     }
     // Leave unrelated editors and keyboard focus intact when a background run ends.
-    if (state.run?.dir === live.dir || state.view === 'project' || $('lab-decision') || $('xp-form')) return render();
+    if (state.run?.dir === live.dir || state.view === 'project' || $('xp-form')) return render();
     updateLimits();
   }
   if (state.run === live) render();

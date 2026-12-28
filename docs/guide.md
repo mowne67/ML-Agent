@@ -16,7 +16,6 @@ train models on images, audio or documents.
 - [The run page](#the-run-page)
 - [Diagnose and Try it](#diagnose-and-try-it)
 - [Experiments](#experiments)
-- [Agent Lab](#agent-lab)
 - [Code and visual pipelines](#code-and-visual-pipelines)
 - [Reproduce a model](#reproduce-a-model)
 - [Production](#production)
@@ -238,12 +237,12 @@ says that one was not found, install that tool or choose another at the top of t
 ## Projects, tabs and threads
 
 The left rail is a tree. Under the project's name is what belongs to the whole project:
-**Overview**, **Data Studio**, **Agent Lab**, **Code** and **Production**. Under **Runs** are
+**Overview**, **Data Studio**, **Experiments**, **Code** and **Production**. Under **Runs** are
 the project's runs, grouped by data and target, with the model that won, the date and the
 score. The open run is outlined and kept in view. **+ New**, beside **Runs**, opens
 **New run**, whose steps are **Data**, **Target**, **Features** (optional) and **Start**. A
 finished run's page has the same name as its row in the list, and holds what you do with that
-run: the tabs **Results**, **Diagnose**, **Try it**, **Experiments** and **Reproduce**.
+run: the tabs **Results**, **Diagnose**, **Try it** and **Reproduce**, and links that open it in **Experiments** and **Code**.
 
 Open **Overview** to see recent results, saved datasets and the project brief. At the
 top it lists what needs a decision: shifted data or failed scheduled scoring, a plan
@@ -303,7 +302,7 @@ tabs on this device. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through them. Clo
 continues. A sidebar notice links to the result when a background run finishes.
 If MLAgent is not the active app, a desktop notification says that the run finished.
 Returning to an open run during the session restores your work in its **Diagnose**,
-**Try it**, **Experiments** and **Reproduce** tabs, including inputs and predictions.
+**Try it** and **Reproduce** tabs, including inputs and predictions.
 
 ### Threads
 
@@ -313,10 +312,10 @@ original project conversation. Select a thread to reopen its last tab during the
 Use **+** for a fresh thread or **Branch this thread**
 to copy the discussion, linked work, current setup and reference run. Each thread
 has its own setup draft during the session. **New run** returns to that draft.
-Saved datasets, feature sets, code files, runs, project memory and the single pending
-Agent Lab proposal are shared within the project.
+Saved datasets, feature sets, code files, runs and project memory are shared within the project.
+Each thread keeps its own queue and suggestions in **Experiments**.
 **Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
-the Trash and drops its open Agent Lab proposal. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
+the Trash and drops its open suggestions. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
 be deleted. Empty it with **Clear conversation** in **Assistant options**.
 Unsent messages and attachments survive tab switches during the session.
 After **Reset setup** or a dataset replacement, **Restore setup** brings back
@@ -345,11 +344,11 @@ and run conversations from previous versions. New conversations are stored under
 `runs/.workspace/` and stay in their thread when training starts.
 
 With a completed reference run, type a short objective in the assistant and choose
-**Use as goal** to copy it to Agent Lab. Check the reference and budget, then generate
-a proposal. Review and approve or reject it in the thread or Agent Lab.
+**Use as goal** to copy it to **Suggest candidates** in Experiments. The thread then links to the
+suggestions, where **Review in Experiments** opens them and **Dismiss** drops them.
 
 **Edit in Python** opens a candidate as a pipeline script. **Queue plan** copies the
-structured plan into the run's **Experiments** tab as a new candidate. Custom Python logic stays
+structured plan into the run's queue in **Experiments** as a new candidate. Custom Python logic stays
 in the script. The editor keeps saved revisions in `runs/.workspace/code/<project>/.revisions/`.
 Opening an older revision creates a separate working copy if the file has changed.
 
@@ -389,7 +388,7 @@ with one read-only SELECT, compare two versions, inspect validation results, fin
 weak groups, explain a row, fit a learning curve and run the project's promotion
 checks. A run, dataset or proposal a tool touched is linked in the thread.
 `propose_experiments` is the only tool that writes. It leaves up to five validated
-plans for you to review in Agent Lab and never starts training. Each research
+plans for you to edit and approve in **Experiments** and never starts training. Each research
 thread can hold one open proposal. Claude Code, Codex and OpenCode each start the
 server themselves, next to any servers you configured.
 
@@ -623,12 +622,12 @@ leaders** on the review step turns this off, as does `--no-ensemble`.
   leaderboard. Its weights were chosen on the same validation rows, so its
   cross-validated score leans optimistic. The holdout score does not.
 - The step is skipped when measuring would not fit in the remaining time limit,
-  and in runs queued from the **Experiments** tab.
+  and in runs queued from **Experiments**.
 
 The run page lists the members and their weights under **What the winner
 averages**. An ensemble winner reproduces, registers, serves and exports as a
 FastAPI bundle like any other model. It is larger and slower to predict than one
-model. The **Experiments** tab shows it read-only: queue one of its members to change
+model. **Experiments** shows it read-only: queue one of its members to change
 it. ONNX export is unavailable. A component or custom experiment built on
 an ensemble run starts from the heaviest member's pipeline.
 
@@ -681,7 +680,8 @@ uv run mlagent predict results/groups demo:wine
 
 A finished run opens on **Results**: the winner, its score and the likely range. Runs
 without a holdout show the cross-validated score instead. **How this was measured** has
-the longer explanation. **Diagnose**, **Try it** and **Experiments** open in the same page.
+the longer explanation. **Diagnose**, **Try it** and **Reproduce** open in the same page.
+**Experiments** opens the project's Experiments page with this run as the reference.
 
 - Experiments are ranked by score. Those within one fold deviation of the winner are
   grouped under **Too close to call**. Sort by speed, size or run order instead, and
@@ -742,13 +742,21 @@ They omit feature values, holdout rows and the training-only window of time spli
 
 ## Experiments
 
-Open a completed run with a saved recipe and select **Experiments**.
-The first slot is the baseline. Duplicate it, start a new candidate, or queue a
+**Experiments**, in the left rail, is where you improve on a finished run. Design candidates
+yourself, ask for suggestions, or mix both in one queue. It holds what used to be Agent Lab and a
+run's Experiments tab.
+
+**Reference run** is the run you branch from. It starts on the run you opened last. **Experiments** on
+a run's page opens this page with that run chosen, and **Design a neural network** adds a network too.
+Only completed runs with a saved recipe are listed.
+
+The queue starts with the winner as the pinned baseline. Duplicate it, start a new candidate, or queue a
 previous model from **Candidate history**. Edit its model, hyperparameters,
 imputation, scaling, categorical encoding and dropped columns. Required exclusions
 carry over from the parent. Add a hypothesis, notes and tags to explain each change.
-Drafts stay in the local desktop profile. Launching saves the queue in the child
-run's recipe, leaving the parent unchanged.
+Every run and thread keeps its own draft in the local desktop profile. Launching saves the queue in the child
+run's recipe, leaving the parent unchanged. A branch also starts with its parent's run settings,
+such as a size limit, until you change them under **Run settings**.
 
 - **Run queue as branch** verifies the original data fingerprint and reuses the
   parent validation settings. The policy and duplicate checks apply to every slot.
@@ -767,9 +775,43 @@ run's recipe, leaving the parent unchanged.
   using validation evidence. Repeatedly choosing between branches by their shared
   holdout scores can bias the estimate.
 
+### Suggest candidates
+
+Open **Suggest candidates**, write an objective, choose a strategy and ask for one to five candidates.
+Offline rules use the strategy, compatible validation history and the queue's CV target. For
+natural-language planning, choose Codex, Claude Code, OpenCode or OpenAI. These providers can incur costs.
+Planning sends the project brief, saved memory, recent decisions, objective,
+schema and validation summaries to the selected provider. The planner payload
+omits raw rows and holdout scores. Keep sensitive details out of your notes.
+
+Suggestions join the queue, marked **Suggested**. Edit or remove them like any other candidate and add your
+own beside them. **Add back removed** restores the ones you took out. Nothing trains until you choose **Run queue as branch**,
+which approves the suggestions still in the queue. **Dismiss suggestions** drops them all. Open suggestions
+survive a restart. The planner skips
+previously scored pipelines on compatible splits and recently dismissed plans
+for the same reference.
+
+The queue runs from top to bottom, and the baseline is first unless you move it. The time budget and the optional CV target
+are checked between batches, so a fit can exceed the budget and the baseline can end
+the search early. Enter error targets in positive units.
+Branches reuse the original holdout, so reserve independent data for a final
+assessment if you use holdout results to guide later decisions.
+
+### Project memory and decisions
+
+**Project memory** stores dataset definitions, constraints, leakage risks,
+lessons and open questions locally under `runs/.workspace`. The assistant
+uses this context too. Ask, Explore, Plan, Build, Experiment, Debug and Review
+guide chat behavior. Permissions are controlled separately. Written constraints
+guide AI suggestions. Pipeline checks enforce the model policy and required
+column exclusions.
+
+**Decisions** links each approved set of suggestions to its run and outcome. **Plan next round** starts another one from there.
+A **Decision note** you add is passed to later planning.
+
 ### Package custom Python as a run
 
-In a run's **Experiments** tab, **Package as run** on a
+In **Experiments**, **Package as run** on a
 Local Python result trains that saved file as a branch of the reference run: the
 reference pipeline with your estimator or transformer swapped in, scored on the
 run's own metric. The result is an ordinary run that you can compare, reproduce
@@ -779,34 +821,6 @@ runs that one file in MLAgent's environment, so its imports must be installed
 there and it cannot import sibling files. Portable replay archives and ONNX export
 refuse these runs, because archives never carry code. Add the packages your
 component imports to the exported FastAPI bundle's `requirements.txt`.
-
-## Agent Lab
-
-Open **Agent Lab** and choose a completed run with a saved recipe. Write a goal,
-choose a strategy and request one to five new candidates. Offline rules use the
-strategy and compatible validation history. For natural-language planning,
-choose Codex, Claude Code, OpenCode or OpenAI. These providers can incur costs.
-Planning sends the project brief, saved memory, recent decisions, objective,
-schema and validation summaries to the selected provider. The planner payload
-omits raw rows and holdout scores. Keep sensitive details out of your notes.
-
-**Project memory** stores dataset definitions, constraints, leakage risks,
-lessons and open questions locally under `runs/.workspace`. The assistant
-uses this context too. Ask, Explore, Plan, Build, Experiment, Debug and Review
-guide chat behavior. Permissions are controlled separately. Written constraints
-guide AI suggestions. Pipeline checks enforce the model policy and required
-column exclusions.
-
-Review the hypotheses and pipeline settings, then reject the plan or select
-candidates to approve. Pending proposals survive restart. The planner skips
-previously scored pipelines on compatible splits and recently rejected plans
-for the same reference. **Autopilot** runs the reference first, followed by
-approved candidates in order. It checks elapsed time and the optional CV target
-between candidates, so a fit can exceed the budget and the reference can end
-the search early. Enter error targets in positive units. **Decisions** links
-each approved branch to its outcome and lets you plan another round.
-Branches reuse the original holdout, so reserve independent data for a final
-assessment if you use holdout results to guide later decisions.
 
 ## Code and visual pipelines
 
