@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.32.0
 
 - Design a neural network and compare it with the other models. Choose **Design a neural network** on a
   finished run, then add, drag, resize and remove its layers in a drawing. The same editor is in
