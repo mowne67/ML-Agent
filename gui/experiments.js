@@ -19,8 +19,11 @@ function experimentProgress(run) {
 }
 
 const xpSettings = plan => plan.members ? plan.members.map(m=>Math.round(100*m.weight)+'% '+xpModel(m.plan.model)).join(' + ')
-  : (Object.entries(plan.hyperparams).map(([k,v])=>k+'='+(Number.isInteger(v) ? v : +Number(v).toPrecision(3))).join(', ') || 'Defaults')
+  : ([...(plan.network ? [networkText(plan.network)] : []), ...Object.entries(plan.hyperparams).map(([k,v])=>k+'='+(Number.isInteger(v) ? v : +Number(v).toPrecision(3)))].join(', ') || 'Defaults')
     + (plan.features?.length ? ' · with '+plan.features.map(f=>f.name).join(', ') : '');
+
+const xpBlank = (profile, plan) => ({source:'',notes:'',tags:'',plan:{hyperparams:{},scale:'none',encode_categorical:'onehot',
+  impute_numeric:'median',rationale:'',drop_columns:[...profile.excluded],...plan}});
 
 function xpEditor(run,d) {
   const item = d.queue.candidates[d.index], p = item.plan;
@@ -40,9 +43,10 @@ function xpEditor(run,d) {
     <p class="dim">${item.source ? 'Branched from '+esc(item.source) : 'Manual configuration'}</p>
     <div class="xp-fields">${xpSelect('Model','model',p.model,models.map(k=>[k,xpModel(k)]))}
       ${run.profile.task==='classification'? xpSelect('Class balance','balance',p.balance||'none',opts(balancing)):''}
-      ${xpSelect('Scale','scale',p.scale,opts(['none','standard']))}
+      ${p.network ? '' : xpSelect('Scale','scale',p.scale,opts(['none','standard']))}
       ${xpSelect('Numeric imputation','impute_numeric',p.impute_numeric,opts(['median','mean']))}
       ${xpSelect('Categorical encoding','encode_categorical',p.encode_categorical,opts(['onehot','ordinal']))}</div>
+    ${p.network ? `<h3>Network</h3>${networkEditor(p,run.profile)}<p class="dim">The network scales its own inputs${run.profile.task==='regression'?' and target':''}.</p>` : ''}
     <h3>Hyperparameters</h3><div class="xp-fields">${Object.entries(experimentBounds[p.model]).map(([key,[lo,hi,integer]])=>
       xpNumber(key,'hp.'+key,p.hyperparams[key],lo,hi,integer ? 1:'any', 'Default · '+lo+'–'+hi)).join('')}</div>
     <details><summary>Excluded features · <span id="xp-count">${p.drop_columns.length}</span></summary>
@@ -129,6 +133,9 @@ function bindExperiments() {
   function persist(d) {
     remember(xpKey(state.run), {queue:d.queue,index:d.index,budget:d.budget});
   }
+  function label(item) {
+    main.querySelector('.xp-entry[aria-pressed=true] small:last-child').textContent = xpSettings(item.plan) + (item.tags?' · '+item.tags:'');
+  }
   function update(index) {
     const d = current();
     d.index = index;
@@ -176,6 +183,16 @@ function bindExperiments() {
       d.loading = false;
       if (state.run===run) render();
     },
+    // The way in from a run's results. A network already in the queue is reopened, so pressing it twice adds one.
+    async 'design-network'() {
+      const run = state.run;
+      await actions.experiments();
+      const d = run.studio, p = run.profile;
+      if (run!==state.run || d.loading || d.busy || d.error) return;
+      const at = d.queue.candidates.findIndex(c=>c.plan.network);
+      if (at<0) append(xpBlank(p,{model:'mlp',network:newNetwork(p.n_rows,p.structured_split)}));
+      else update(at);
+    },
     async 'xp-python'() {
       const d=current(), owner=desk(), dir=state.run.dir;
       const plan=structuredClone(d.queue.candidates[d.index].plan);
@@ -189,8 +206,8 @@ function bindExperiments() {
       experimentBounds ??= await api.experimentOptions();
       if (typeof plan.model!=='string' || !(Object.hasOwn(experimentBounds,plan.model) || Array.isArray(plan.members)) ||
           !plan.hyperparams || typeof plan.hyperparams!=='object' || Array.isArray(plan.hyperparams) ||
-          !Object.values(plan.hyperparams).every(Number.isFinite) ||
-          !Array.isArray(plan.drop_columns) || !plan.drop_columns.every(c=>typeof c==='string')) throw Error('Check the JSON model, hyperparameters and exclusions.');
+          !Object.values(plan.hyperparams).every(Number.isFinite) || (plan.model==='mlp' ? !validNetwork(plan.network) : plan.network) ||
+          !Array.isArray(plan.drop_columns) || !plan.drop_columns.every(c=>typeof c==='string')) throw Error('Check the JSON model, network, hyperparameters and exclusions.');
       await openTab(runKey(dir));
       if (state.run?.dir!==dir) return;
       const run=state.run;
@@ -239,7 +256,7 @@ function bindExperiments() {
     'xp-pin': () => move(0),
     'xp-up': () => move(current().index-1),
     'xp-down': () => move(current().index+1),
-    'xp-add': () => append({source:'',notes:'',tags:'',plan:{model:'hist_gbdt',hyperparams:{},scale:'none',encode_categorical:'onehot',impute_numeric:'median',rationale:'',drop_columns:[...state.run.profile.excluded]}}),
+    'xp-add': () => append(xpBlank(state.run.profile,{model:'hist_gbdt'})),
     'xp-duplicate': () => append(structuredClone(current().queue.candidates[current().index])),
     'xp-copy'(el) {
       const e = current().history[el.dataset.index], item = xpItem(e.dir,e);
@@ -295,6 +312,8 @@ function bindExperiments() {
     else p[key]=v;
     if (key==='model') {
       p.hyperparams={};
+      delete p.network;
+      if (v==='mlp') Object.assign(p,{network:newNetwork(state.run.profile.n_rows,state.run.profile.structured_split),scale:'none'});
       if (['stacking','blending'].includes(v) || (v==='knn' && p.balance==='weighted')) p.balance='none';
       const original = d.history.find(h=>h.dir+' #'+h.id===item.source);
       if (original && original.plan.rationale===p.rationale) p.rationale='';
@@ -302,8 +321,16 @@ function bindExperiments() {
       return;
     }
     persist(d);
-    const label = main.querySelector('.xp-entry[aria-pressed=true] small:last-child');
-    label.textContent = xpSettings(p) + (item.tags?' · '+item.tags:'');
+    label(item);
+    const net = p.network && main.querySelector('network-editor');
+    if (net) { net.setAttribute('inputs', networkInputs(state.run.profile,p)); net.draw(); }
+  });
+  main.addEventListener('network', e => {
+    if (!e.target.closest('#xp-form')) return;
+    const d = current(), item = d.queue.candidates[d.index];
+    item.plan.network = e.detail;
+    persist(d);
+    label(item);
   });
   main.addEventListener('submit', async e => {
     if (e.target.id!=='xp-form') return;

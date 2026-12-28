@@ -207,6 +207,12 @@ function planDiff(lead, plan) {
       if (a !== b) out.push(`${k} ${b ?? 'default'}, leader has ${a ?? 'default'}`);
     }
   }
+  if (plan.network && lead.network && networkText(plan.network) !== networkText(lead.network)) {
+    out.push(`Layers ${networkText(plan.network)}, leader has ${networkText(lead.network)}`);
+  }
+  if (plan.network && lead.network && plan.network.early_stopping !== lead.network.early_stopping) {
+    out.push(plan.network.early_stopping ? 'Stops early; the leader trains to the end' : 'Trains to the end; the leader stops early');
+  }
   const words = {
     scale: { standard: 'scales numeric features', none: 'leaves numeric features unscaled' },
     encode_categorical: { onehot: 'one-hot encodes categories', ordinal: 'encodes categories as integers' },
@@ -844,6 +850,7 @@ function renderVerdict(run) {
   return `<section class="verdict" aria-label="Winning model"><span class="big" title="${fmt(answer.score)}">${answer.text}</span>
     <div><p><b>${w.stage === 'ensemble' && w.members ? `An ensemble of ${w.members.length} models` : esc(candidateName(w))} won.</b> ${esc(run.selection || tie)}</p>
     <p class="dim">${scope}</p>
+    ${editable(run) ? '<div class="actions"><button class="btn" data-action="design-network">Design a neural network</button></div>' : ''}
     ${reuse > 1 ? `<p class="note">${reuse} runs share a holdout partition or matching split settings. Choosing the run with the best holdout score makes that score optimistic, so decide which run to trust on other grounds.</p>` : ''}
     ${ROUTINE_STOPS.has(run.stopReason) ? '' : `<p class="note">${esc(stopSentence(run.stopReason))}</p>`}
     <details ${run.how ? 'open' : ''}><summary data-action="how">How this was measured</summary>
@@ -904,7 +911,7 @@ function renderImportances(run) {
 // Runs from before the data file was recorded are told apart by the table's size instead.
 const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
 const PLANNER_SHORT = { optuna:'Optuna', manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
-const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge', linear_svc: 'Linear SVM' };
+const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', mlp:'Neural network', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
 const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0].split(' + ')[0]] ?? label;
 const candidateName = (e) => (e.component ? e.label : modelName(e.plan.model));

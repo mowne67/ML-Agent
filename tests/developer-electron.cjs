@@ -41,6 +41,21 @@ app.whenReady().then(async()=>{
   await exec(`(()=>{const el=document.querySelector('[data-plan=scale]');el.value='standard';el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await until("document.querySelector('[data-plan=scale]').value==='standard'");
   await exec(`(()=>{const el=document.querySelector('[data-plan=scale]');el.value='none';el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  // The layer editor writes the plan and keeps the selected layer. A broken network asks for a repair instead of drawing.
+  const pick=(what,value)=>exec(`(()=>{const el=document.querySelector('.dev-graph ${what}');el.value='${value}';el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  const written=()=>exec("JSON.parse(/^plan = (\\{[\\s\\S]*?\\n\\})\\nconfig/m.exec([...document.querySelectorAll('.dev-script .cm-line')].map(l=>l.textContent).join('\\n'))[1])");
+  const before=await written();
+  await pick('[data-plan=model]','mlp');
+  await until("document.querySelector('.dev-graph network-editor')");
+  await exec("document.querySelector('.dev-graph [data-net=select][data-i=\"1\"]').click()");
+  await pick('[type=number][data-set=units]','20');
+  assert.deepEqual((await written()).network.layers,[{units:64},{units:20}]);
+  assert.equal(await exec("document.querySelector('.dev-graph [data-net=select][aria-pressed=true]').dataset.i"),'1');
+  await snapshot('network');
+  await pick('[data-plan=model]',before.model);
+  const after=await written();
+  assert.equal(after.network,undefined);
+  assert.deepEqual({...after,scale:before.scale},before);
   await click('run');
   await until("document.querySelector('.dev-log').textContent.includes('Process exited')");
   const log=await exec("document.querySelector('.dev-log').textContent");

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Design a neural network and compare it with the other models. Choose **Design a neural network** on a
+  finished run, then add, drag, resize and remove its layers in a drawing. The same editor is in
+  **Experiments** and in Code's **Pipeline graph**. It scales its own inputs and target, and there is
+  nothing to install.
 - List a project's threads in the sidebar, above its runs, and mark the one the assistant is
   working in. You can switch threads while it works.
 - Link a run to any number of threads from the run's page, and open a linked thread beside the run.

@@ -566,8 +566,8 @@ balanced accuracy, macro F1 or, with two classes, average precision. Average pre
 scores one class, so set **Outcome to catch** to the rare one first. Choose log loss
 when the probabilities themselves matter. Linear SVM and ridge classifiers have none,
 so a log loss run rejects them. Open **Experiments** on a completed run
-to compare XGBoost, LightGBM, CatBoost, Extra Trees, nearest neighbors and
-three ensembles alongside the original five families.
+to compare XGBoost, LightGBM, CatBoost, Extra Trees, nearest neighbors, a neural
+network you design and three ensembles alongside the original five families.
 
 - Voting averages class probabilities or regression predictions from a linear
   model and Extra Trees. Stacking trains a final estimator on three-fold
@@ -584,6 +584,34 @@ three ensembles alongside the original five families.
   median pruner can stop weak candidates between folds. Only complete scores
   rank. This planner uses the time and experiment limits instead of patience.
   Replay rebuilds the winning plan without rerunning search.
+
+### Neural networks
+
+Open a finished run and choose **Design a neural network** under its result, or find it in the command
+palette (**Cmd/Ctrl+K**). It opens **Experiments** with a network beside the baseline. You can also
+choose **Neural network** as the model of any candidate there. The drawing shows your
+inputs, each hidden layer and the output.
+
+- **+** between two layers adds one. Click a layer to set its neurons with the slider or
+  the number box, move it or remove it. Dragging a layer onto another moves it too. More dots
+  mean more neurons, on a log scale. **Small**, **Balanced**, **Wide** and **Deep** are starting points.
+- A network has 1 to 8 hidden layers of 1 to 512 neurons, and one activation for all of them:
+  ReLU, Tanh or Sigmoid. The weight count estimates how much it has to learn. A network with
+  far more weights than rows can memorize the table.
+- **Stop early** holds back a random tenth of the training rows and stops when they stop
+  improving. It starts switched on in **Experiments** for tables of 300 rows or more, and off in Code.
+  It is not available when rows are split by time or group. A class with one row in a training fold makes it fail.
+- **Hyperparameters** are the learning rate, `alpha` (weight decay), `max_iter` (the most passes over
+  the rows) and batch size. Blank ones use the scikit-learn defaults: 0.001, 0.0001, 200 and up to 200 rows.
+- The network scales its own inputs, and a numeric target, so there is no **Scale** setting.
+- Large networks are slow on many rows. The time budget is only checked between candidates, so
+  start small.
+
+Networks train on the processor with scikit-learn, so there is nothing to install. They reproduce,
+register, serve and export as a FastAPI bundle like other models, and can join an ensemble. ONNX export
+covers classification networks on numeric inputs without class balancing. Regression networks need the FastAPI bundle. The planners, Optuna
+and the offline sequence do not propose networks. In a plan, a network is `"model": "mlp"` with
+`"network": {"layers": [{"units": 64}, {"units": 32}], "activation": "relu", "early_stopping": true}`.
 
 ### Ensemble of the leaders
 
@@ -833,7 +861,8 @@ Exported scripts need the MLAgent Python environment and the original data sourc
 
 **Pipeline graph** reads the generated double-quoted `plan` dictionary above
 `config`. Edit numeric imputation, category encoding, scaling, model, class
-balance or hyperparameters from the graph or Python. Changing family clears
+balance or hyperparameters from the graph or Python. A neural network shows
+its layers above the graph, with the same editor as **Experiments**. Changing family clears
 its parameters. Status tracks script preparation and cross-validation. The
 diagram covers the generated plan. Subsequent Python overrides can change
 the executed model.

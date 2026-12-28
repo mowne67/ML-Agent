@@ -399,6 +399,7 @@ button.row:focus-visible { outline-offset: -2px; }
 .verdict p { max-width: 72ch; }
 .verdict .dim, .verdict .note { font-size: 13px; }
 .verdict .note { margin: 6px 0 0; }
+.verdict .actions { margin-top: 12px; }
 .verdict summary { cursor: pointer; font-size: 13px; color: var(--dim); margin-top: 8px; width: fit-content; }
 .verdict summary:hover { color: var(--fg); }
 .verdict dl { display: grid; grid-template-columns: max-content minmax(0, 72ch); gap: 8px 18px; margin: 12px 0 0; font-size: 13px; }

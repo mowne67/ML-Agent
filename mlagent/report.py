@@ -17,7 +17,7 @@ METRICS = {"roc_auc": "ROC AUC", "root_mean_squared_error": "RMSE", "mean_absolu
 SHOWN = 12
 # The words the app uses for each family.
 MODELS = {"ensemble": "Ensemble", "xgboost": "XGBoost", "lightgbm": "LightGBM", "catboost": "CatBoost",
-          "extra_trees": "Extra trees", "knn": "Nearest neighbors", "voting": "Voting", "stacking": "Stacking",
+          "extra_trees": "Extra trees", "knn": "Nearest neighbors", "mlp": "Neural network", "voting": "Voting", "stacking": "Stacking",
           "blending": "Blending", "hist_gbdt": "Gradient boosting", "rf": "Random forest",
           "logreg": "Logistic regression", "ridge": "Ridge", "linear_svc": "Linear SVM"}
 
@@ -58,7 +58,9 @@ def _title(experiment: dict) -> str:
         return experiment["label"]
     if plan.get("members"):
         return "Ensemble of " + ", ".join(MODELS[m["plan"]["model"]] for m in plan["members"])
-    details = [f"{k.replace('_', ' ')} {v:g}" for k, v in sorted(plan["hyperparams"].items())]
+    net = plan.get("network")
+    details = ["-".join(str(layer["units"]) for layer in net["layers"]) + " " + net["activation"]] if net else []
+    details += [f"{k.replace('_', ' ')} {v:g}" for k, v in sorted(plan["hyperparams"].items())]
     details += [f["name"] for f in plan.get("features", [])]
     return MODELS.get(plan["model"], plan["model"]) + (f" ({', '.join(details)})" if details else "")
 
