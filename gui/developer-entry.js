@@ -492,7 +492,14 @@ estimator = ${estimator}(n_estimators=80, random_state=42)
     else setDoc(unique('script','.py'),example);
     show('output');
   }).catch(failed);
-  return {root,ready,receive,dispatch,unsaved:()=>dirty,
+  // The assistant changed files in this folder. An open file follows only when that loses neither edits nor a live kernel.
+  async function wrote(paths) {
+    await ready;
+    if(paths.includes(name) && !dirty && !busy && !locked && !token) await dispatch('read',name);
+    else if(paths.includes(name)) error('The assistant changed '+name+'. Reload opens its version.');
+    await list();
+  }
+  return {root,ready,receive,dispatch,unsaved:()=>dirty,wrote:paths=>wrote(paths).catch(err=>error(errText(err))),
     attach(rows){
       runs.replaceChildren(new Option('Open pipeline…',''),...rows.filter(r=>r.winner && r.status==='completed' && r.datasetId && r.data)
         .map(r=>new Option(tableName(r)+' · '+r.target+' · '+when(r.mtime),r.dir)));

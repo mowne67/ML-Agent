@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { app, BrowserWindow, dialog, shell } = require('electron');
+process.on('uncaughtException', err => { console.error(err); app.exit(1); });   // or Electron shows a box and waits
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mlagent-workspace-'));
 app.setPath('userData', path.join(root, 'profile'));
 fs.symlinkSync(path.resolve('mlagent'), path.join(root, 'mlagent'), 'dir');
@@ -14,12 +15,14 @@ fs.cpSync('gui', path.join(root, 'gui'), { recursive: true, filter: f => path.ba
 // Stub the provider boundary so this test never invokes a user's agent or login.
 const child = require('node:child_process');
 const spawn = child.spawn;
-const contexts = [], launches = [];
+const contexts = [], launches = [], places = [];
 child.spawn = (command, args, options) => {
   if (command !== 'claude') return spawn(command, args, options);
   contexts.push(args[args.indexOf('--append-system-prompt') + 1]);
   launches.push(args);
-  return spawn('/bin/sh', ['-c', `read -r message && echo '{"type":"result"}'`], options);
+  places.push(options.cwd);
+  // Told to write, it leaves a file where it works.
+  return spawn('/bin/sh', ['-c', `read -r message; case "$message" in *"write a script"*) echo 'print(1)' >> made.py;; esac; echo '{"type":"result"}'`], options);
 };
 require(path.join(root, 'gui/main.js'));
 child.spawn = spawn;
@@ -153,9 +156,10 @@ app.whenReady().then(async () => {
   await exec("enqueue('Project question')");
   await until("chat.working === null && chat.items.length");
   assert.match(contexts[0], /Only pre-harvest signals/);
-  assert.match(contexts[0], /docs\/guide\.md in that folder is the complete guide/);
+  assert.match(contexts[0], /docs\/guide\.md is the complete guide/);
   // Connections are off until chosen; then Claude Code gets the servers and must ask before using them.
-  assert.ok(!launches[0].includes('--settings') && !contexts[0].includes('outside services'));
+  assert.deepEqual(Object.keys(JSON.parse(launches[0][launches[0].indexOf('--settings') + 1]).permissions), ['allow']);
+  assert.ok(!contexts[0].includes('outside services'));
   // Settings opens from the assistant, keeps the page behind it, and its pickers are the panel's own.
   await exec("document.querySelector('#project-nav [data-view=lab]').click()");
   await until("state.view === 'lab'");
@@ -879,19 +883,87 @@ app.whenReady().then(async () => {
   await exec("chat.items.push({ kind: 'artifact', type: 'run', ref: projectRuns()[0].dir, label: 'Inspected validation · ' + projectRuns()[0].dir, at: Date.now() }); renderChat()");
   assert.deepEqual(await exec(`(card => [card.querySelector('span').firstChild.textContent, card.querySelector('span small').textContent.startsWith(runName(projectRuns()[0]) + ' · '),
     card.querySelector('b').firstChild.textContent])([...chatLog.querySelectorAll('.artifact button')].at(-1))`), ['Inspected validation', true, await exec('headline(projectRuns()[0]).text')]);
-  // A run plan the assistant's tool left becomes a card of its conversation. It fills in New run at the target step and starts nothing.
-  const plans = path.join(root, 'runs', '.workspace', await exec('project.id') + '.runplans');
-  fs.mkdirSync(plans, { recursive: true });
-  fs.writeFileSync(path.join(plans, 'left.json'), JSON.stringify({ id: 'a'.repeat(32), thread: await exec('researchId()'), data: 'demo:wine', target: 'alcohol', task: 'regression',
-    positive: '', metric: 'r2', use: 'groups', column: 'target', holdout: 25, reason: 'Alcohol varies by cultivar.' }));
-  fs.writeFileSync(path.join(plans, 'elsewhere.json'), JSON.stringify({ id: 'b'.repeat(32), thread: 'main', data: '/etc/hosts', target: 'x', task: '', positive: '', metric: '', use: 'rows', column: '', holdout: 20, reason: 'Not a table of theirs.' }));
-  await exec("enqueue('Plan a run on the wine sample')");
-  await until("chat.working === null && chat.items.some(i => i.kind === 'runplan')");
-  assert.deepEqual([fs.readdirSync(plans), await exec("chat.items.filter(i => i.kind === 'runplan').length")], [[], 1]);
+  // The agent works in the project's own folder, may read the guide and the runs, and what it leaves there is listed with its diff.
+  const home = fs.realpathSync(root), own = path.join(home, 'runs', '.workspace', 'code', await exec('project.id'));
+  await exec("enqueue('Please write a script')");
+  await until("chat.working === null && chat.items.some(i => i.kind === 'changes')");
+  assert.equal(places.at(-1), own);
+  assert.match(contexts.at(-1), /You are working in [^,]+\.workspace\/code\/[\s\S]*Run Python with [\s\S]*docs\/guide\.md is the complete guide/);
+  assert.deepEqual(JSON.parse(launches.at(-1)[launches.at(-1).indexOf('--settings') + 1]).permissions.allow, [`Read(/${home}/docs/**)`, `Read(/${home}/runs/**)`]);
+  assert.deepEqual(await exec("(i => [i.files, i.repo === project.id])(chat.items.find(i => i.kind === 'changes'))"), [[{ status: 'A', path: 'made.py' }], true]);
+  await exec("chatLog.querySelector('.changes summary').click()");
+  await until("chatLog.querySelector('.changes .diff').textContent.includes('print(1)')");
+  assert.ok(fs.existsSync(path.join(own, 'made.py')) && !fs.existsSync(path.join(own, '.git')));
+  // The Code page follows the file while it holds no edits, and leaves edits alone.
+  const from = await exec('currentTab()'), shown = "main.querySelector('.dev-source .cm-content').innerText.trim()";
+  await exec("openTab('code')");
+  await exec("desk().code.ready.then(() => desk().code.dispatch('read', 'made.py'))");
+  assert.equal(await exec(shown), 'print(1)');
+  await exec("enqueue('Please write a script')");
+  await until(`chat.working === null && ${shown} === 'print(1)\\nprint(1)'`);
+  await exec("main.querySelector('.dev-edit input').dispatchEvent(new Event('input')); enqueue('Please write a script')");
+  await until("chat.working === null && main.querySelector('.dev-error').textContent.startsWith('The assistant changed made.py')");
+  assert.equal(await exec(shown), 'print(1)\nprint(1)');
+  await exec(`desk().code.dispatch('read', 'made.py').then(() => resumeTab(${JSON.stringify(from)}))`);
+  // @ offers runs and dataset versions, and the agent is told what a picked name stands for. / fills in a question or runs a command.
+  const type = text => exec(`chatInput.focus(); chatInput.value = ${JSON.stringify(text)}; chatInput.dispatchEvent(new Event('input')); offers.map(x => x.name)`);
+  const key = name => exec(`chatInput.dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true })); [chatInput.value, offers.length, $('offers').matches(':popover-open')]`);
+  const named = await exec("(m => [studioName(m), m.id])(studioState().library[0])");
+  assert.ok((await type('Compare @')).length > 1);
+  assert.deepEqual([await type(`Compare @${named[0].slice(0, 4).toLowerCase()}`).then(names => names.includes(named[0])), await type('me@example.com'), await type('see /tmp')], [true, [], []]);
+  assert.deepEqual(await type(`Compare @${named[0]}`), [named[0]]);
+  assert.deepEqual(await key('Enter'), [`Compare @${named[0]} `, 0, false]);
+  assert.deepEqual(await type(`Compare @${named[0]} to the last one`), []);
+  assert.equal(await exec("mentions(chatInput.value)"), `Names in this message (from the app): @${named[0]} is the dataset version ${named[1]}.\n`);
+  assert.equal(await exec(`mentions('@${named[0]}0')`), '');
+  await exec("$('chat-form').requestSubmit()");
+  await until("chat.working === null && chat.items.some(i => i.text?.startsWith('Compare @'))");
+  assert.ok(contexts.at(-1).includes(`@${named[0]} is the dataset version ${named[1]}`));
+  assert.deepEqual(await type('/runs'), ['/runs']);
+  assert.deepEqual(await key('Escape'), ['/runs', 0, false]);
+  await type('/runs');
+  assert.deepEqual(await key('Enter'), ['', 0, false]);
+  await until("state.view === 'runs'");
+  const [question] = await exec("showChat(true); starterPrompts()");
+  assert.ok((await type('/')).includes(question));
+  assert.equal((await key('Tab'))[0], question);
+  await exec("chatInput.value = ''; openTab('thread')");
+  // A card the assistant's tool left becomes part of its conversation. It fills in a page and starts nothing.
+  const cards = path.join(root, 'runs', '.workspace', await exec('project.id') + '.cards');
+  const thread = await exec('researchId()'), parentRun = await exec("projectRuns().find(r => r.winner && r.hasRecipe).dir");
+  fs.mkdirSync(cards, { recursive: true });
+  [{ kind: 'run', data: 'demo:wine', target: 'alcohol', task: 'regression', positive: '', metric: 'r2', use: 'groups', column: 'target', holdout: 25, reason: 'Alcohol varies by cultivar.' },
+    { kind: 'run', data: '/etc/hosts', target: 'x', task: '', positive: '', metric: '', use: 'rows', column: '', holdout: 20, reason: 'Not a table of theirs.' },
+    { kind: 'extend', run: parentRun, experiments: 7, budget: 120, reason: 'Still climbing.' },
+    { kind: 'query', dataset: named[1], other: '', sql: 'SELECT * FROM data LIMIT 5', reason: 'A small sample.' },
+    { kind: 'register', run: parentRun, name: 'cultivar', note: 'First version.', reason: 'It held up.' },
+  ].forEach((card, i) => fs.writeFileSync(path.join(cards, i + '.json'), JSON.stringify({ id: String(i).repeat(32), thread, created: i, ...card })));
+  await exec("enqueue('What next?')");
+  await until("chat.working === null && chat.items.some(i => i.kind === 'card')");
+  assert.deepEqual([fs.readdirSync(cards), await exec("chat.items.filter(i => i.kind === 'card').map(i => i.card.kind)")], [[], ['run', 'extend', 'query', 'register']]);
+  const card = kind => `chatLog.querySelector('[data-action=card-open][data-id="' + chat.items.find(i => i.card?.kind === '${kind}').id + '"]')`;
   assert.match(await exec("chatLog.querySelector('.msg.plan').innerText"), /Run plan[\s\S]*wine sample[\s\S]*alcohol as a number[\s\S]*New groups of target · 25% held out[\s\S]*R²[\s\S]*Alcohol varies/);
-  await exec("chatLog.querySelector('[data-action=plan-open]').click()");
+  await exec(card('register') + ".click()");
+  await until("state.view === 'production' && $('prod-form')");
+  assert.deepEqual(await exec("['dir', 'name', 'note'].map(k => $('prod-form').elements[k].value)"), [parentRun, 'cultivar', 'First version.']);
+  await exec("Object.assign(prodState(), { add: false, name: '', note: '', dir: '' }); 0");
+  await exec(card('query') + ".click()");
+  await until("state.view === 'studio' && !studioState().busy && $('studio-sql')");
+  assert.deepEqual(await exec("[$('studio-sql').value, studioState().meta.id, studioState().preview]"), ['SELECT * FROM data LIMIT 5', named[1], null]);
+  await exec(card('extend') + ".click()");
+  await until("$('extend').open && !$('extend-form').querySelector('.primary').disabled");
+  assert.deepEqual(await exec("(f => [f.maxExperiments.value, f.budget.value, state.run.dir, !!state.live])($('extend-form').elements)"), ['7', '120', parentRun, false]);
+  await exec("$('extend').close()");
+  await exec(card('run') + ".click()");
   await until("state.view === 'new' && state.form.data === 'demo:wine' && state.form.target === 'alcohol' && !state.form.busy");
   assert.deepEqual(await exec("(f => [f.step, f.targetTask, f.use, f.groupCol, f.holdout, f.metric, !!state.live, f.error])(state.form)"), [1, 'regression', 'groups', 'target', 25, 'r2', false, null]);
+  // Within its group, the thread that was written in last comes first, also after its file is all that is left to tell.
+  const order = () => exec(`(rows => rows.filter(b => b.querySelector('i').className === rows.find(b => b.dataset.id === '${thread}').querySelector('i').className).map(b => b.dataset.id))([...$('thread-list').querySelectorAll('[data-id]')])`);
+  assert.ok((await order()).length > 1);
+  assert.equal((await order())[0], thread);
+  await exec("desk().last = {}; loadLinks()");
+  await until("Object.values(desk().last).some(Boolean)");
+  assert.equal((await order())[0], thread);
   await exec("actions['thread-delete']()");
   await until("researchId() === 'main' && state.view === 'project' && project.threads.length === 2");
   const wine = await exec('project.id'), space = path.join(root, 'runs', '.workspace');
@@ -968,7 +1040,13 @@ app.whenReady().then(async () => {
     await exec("openTool('runs'); showChat(true)");
     await until("document.body.dataset.layout === 'page' && $('chat-resize').checkVisibility()");
     const panel = "$('assistant-panel').offsetWidth", usual = await exec(panel);
+    await exec("actions['side-toggle']()");
+    assert.deepEqual(await exec("[document.querySelector('.side').checkVisibility(), $('side-unfold').checkVisibility(), document.activeElement.id, remembered('mlagent.sideFolded')]"), [false, true, 'side-unfold', true]);
+    await exec("openSettings()");
+    assert.ok(await exec("$('settings-nav').checkVisibility() && !$('side-unfold').checkVisibility()"), 'Settings keeps its list');
+    await exec("actions['settings-back']()");
     const press = key => exec(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', metaKey: true, ctrlKey: true })); document.body.className`);
+    assert.doesNotMatch(await press('b'), /side-folded/);
     assert.match(await press('j'), /chat-hidden/);
     assert.doesNotMatch(await press('j'), /chat-hidden/);
     const mouse = (type, x) => win.webContents.sendInputEvent({ type, x, y: 400, button: 'left', clickCount: 1 });

@@ -68,9 +68,9 @@ const linkedRuns = (id = researchId()) => (desk().links?.[id] || []).map(dir => 
 async function loadLinks(owner = project) {
   const d = desks.get(owner.id), request = d.linkRequest = (d.linkRequest || 0) + 1;
   try {
-    const links = await api.threadRuns(owner.id);
+    const { links, last } = await api.threadRuns(owner.id);
     if (request !== d.linkRequest) return;   // a later request has newer links
-    d.links = links;
+    Object.assign(d, { links, last });
   } catch (err) { return console.error(err); }
   if (project !== owner) return;
   renderThreads();
@@ -111,8 +111,9 @@ function renderThreads() {
   $('assistant-title').textContent = current.name;
   for (const action of ['thread-rename', 'thread-delete']) document.querySelector(`[data-action=${action}]`).hidden = current.id === 'main';
   const groups = { needs: [], working: [], idle: [] };
-  // ponytail: newest thread first, by when it was made. Order by last message once threads record one.
-  for (const t of [...all.slice(1).reverse(), all[0]]) {
+  // The thread that was active last comes first. One without a message yet keeps the order it was made in.
+  const last = desk().last || {};
+  for (const t of [...all.slice(1).reverse(), all[0]].sort((a, b) => (last[b.id] || 0) - (last[a.id] || 0))) {
     const [group, note] = threadState(t, waiting), parent = all.find(p => p.id === t.parent), runs = linkedRuns(t.id).length;
     const title = [t.name, parent && 'Branched from ' + parent.name, runs && plural(runs, 'linked run')].filter(Boolean).join(' · ');
     groups[group].push(`<button data-action="thread-open" data-id="${esc(t.id)}" title="${esc(title)}" ${shown && t.id === current.id ? 'aria-current="true"' : ''}>
@@ -241,7 +242,7 @@ async function openArtifact(el) {
 function updateGoalButton() {
   const text = chatInput.value.trim();
   const d = labState();
-  $('chat-goal').hidden = state.view === 'project' || !text || text.length > 1000 || chat.files.length > 0 || !!d.busy ||
+  $('chat-goal').hidden = state.view === 'project' || !text || text[0] === '/' || text.length > 1000 || chat.files.length > 0 || !!d.busy ||
     !!labPending() || !!chat.working || !labParents().length;
 }
 
@@ -285,6 +286,7 @@ function bindResearch() {
       }
       const entry = await api.createThread(owner.id,form.elements.title.value,parent);
       (owner.threads ??= []).push(entry);
+      (desks.get(owner.id).last ??= {})[entry.id] = Date.now();
       if (owner !== project) return;
       if (parent) remember(focusKey(owner.id,entry.id),researchFocus());
       $('thread-dialog').close();

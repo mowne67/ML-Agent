@@ -11,12 +11,21 @@
 - Show a reminder about a run in the threads linked to it. **Home** keeps the reminders that belong to no thread.
 - Let the assistant plan a run. It leaves a **Run plan** card in the thread, and **Review and start**
   opens **New run** with the table, target, split and metric filled in. Nothing trains until you start it.
+- Let the assistant propose more next steps as cards: **Try more models** on a finished run, a **Query**
+  whose result you can save as a dataset version, and **Register a model**. Each opens its page filled in.
+- Type **@** in the message box to name a run or dataset version, and **/** for commands and suggested questions.
+- Give the assistant the project's own code folder to work in, where it used to work in the MLAgent
+  folder. What it writes appears on the **Code** page, and the thread lists the files with their diffs.
+- Keep the run queue when you quit. Runs that were still waiting are there next time, and start when you
+  choose **Start the queue**.
 - Fold what the agent did between two replies into one **steps** row in the thread, and show a run's
   score or progress on its card.
 - Show lists, tables, headings, quotes and web links in the assistant's replies and in a notebook's text cells.
 - Rename a thread from **Thread options**. The agent and permission pickers are now under the message box.
 - Drag the left edge of the thread beside a page to resize it. The app remembers the width.
-- Press **Cmd/Ctrl+N** for a new thread and **Cmd/Ctrl+J** to show or hide the thread beside a page.
+- Press **Cmd/Ctrl+N** for a new thread, **Cmd/Ctrl+J** to show or hide the thread beside a page and
+  **Cmd/Ctrl+B** to fold the sidebar away.
+- Put the thread with the latest message first in each group of the sidebar.
 - Say why an action was refused in a notice inside the window, where a system box used to stop the app.
 - Rename **Data Studio** to **Data** and **Production** to **Models** in the sidebar.
 

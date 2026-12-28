@@ -48,28 +48,45 @@ test('each thread holds its own proposal, and an assistant\'s arrive through the
   assert.deepEqual(lab.read(id).pending,{});
 });
 
-test('a run plan from the assistant is kept only for a table the person already has',t=>{
+test('a card from the assistant is kept only when it names what the person already has',t=>{
   const {lab,id,runs}=fixture(t);
-  const inbox=path.join(runs,'.workspace',id+'.runplans'), version=path.join(runs,'.workspace','datasets',id,'a'.repeat(32),'churn.parquet');
-  const plan={thread:'main',data:'demo:wine',target:'target',task:'',positive:'',metric:'',use:'rows',column:'',holdout:20,reason:'A first look.'};
-  const leave=(n,change)=>fs.writeFileSync(path.join(inbox,n+'.json'),JSON.stringify({...plan,id:String(n).repeat(32),...change}));
+  const inbox=path.join(runs,'.workspace',id+'.cards'), datasets=path.join(runs,'.workspace','datasets',id), saved='a'.repeat(32);
+  const version=path.join(datasets,saved,'churn.parquet');
+  fs.mkdirSync(path.dirname(version),{recursive:true});
+  fs.writeFileSync(path.join(datasets,saved,'version.json'),'{}');
+  const plan={kind:'run',data:'demo:wine',target:'target',task:'',positive:'',metric:'',use:'rows',column:'',holdout:20};
+  let made=0;
+  const leave=(card)=>fs.writeFileSync(path.join(inbox,`${++made}.json`),JSON.stringify({id:made.toString(16).padStart(32,'0'),thread:'main',created:made,reason:'A first look.',...card}));
+  const kept=()=>{ const cards=lab.collectCards(id,['/tmp/attached.csv']); assert.deepEqual(fs.readdirSync(inbox),[]); return cards.map(c=>c.card); };
   fs.mkdirSync(inbox,{recursive:true});
-  leave(1,{});
-  leave(2,{data:version,task:'classification',metric:'f1_macro',use:'time',column:'signup'});
-  leave(3,{data:'/tmp/attached.csv'});
-  leave(4,{data:'/etc/passwd'});                                    // not a table the person gave
-  leave(5,{data:path.join(version,'..','..','..','other','x.parquet')});   // another project's version
-  leave(6,{metric:'r2'});                                           // a metric without its task
-  leave(7,{use:'groups'});                                          // groups without a column
-  leave(8,{holdout:90});
-  leave(9,{thread:'../main'});
+  leave(plan);
+  leave({...plan,data:version,task:'classification',metric:'f1_macro',use:'time',column:'signup'});
+  leave({...plan,data:'/tmp/attached.csv'});
+  leave({...plan,data:'/etc/passwd'});                                    // not a table the person gave
+  leave({...plan,data:path.join(version,'..','..','..','other','x.parquet')});   // another project's version
+  leave({...plan,metric:'r2'});                                           // a metric without its task
+  leave({...plan,use:'groups'});                                          // groups without a column
+  leave({...plan,holdout:90});
+  leave({...plan,thread:'../main'});
+  leave({...plan,kind:'constructor'});
   fs.writeFileSync(path.join(inbox,'broken.json'),'{');
-  const kept=lab.collectRuns(id,['/tmp/attached.csv']);
-  assert.deepEqual(kept.map(k=>k.plan.id[0]),['1','2','3']);
-  assert.deepEqual(kept[1],{thread:'main',plan:{id:'2'.repeat(32),data:version,target:'target',task:'classification',positive:'',
-    metric:'f1_macro',use:'time',column:'signup',holdout:20,reason:'A first look.'}});
-  assert.deepEqual(fs.readdirSync(inbox),[]);   // each plan is read once
-  assert.deepEqual(lab.collectRuns(id),[]);
+  const plans=kept();
+  assert.deepEqual(plans.map(p=>p.data),['demo:wine',version,'/tmp/attached.csv']);
+  assert.deepEqual(plans[1],{id:'2'.padStart(32,'0'),kind:'run',data:version,target:'target',task:'classification',positive:'',
+    metric:'f1_macro',use:'time',column:'signup',holdout:20,reason:'A first look.'});
+  // The other cards name a run or a dataset version of this project.
+  const more={kind:'extend',run:'base',experiments:10,budget:600}, query={kind:'query',dataset:saved,other:'',sql:'SELECT 1'}, register={kind:'register',run:'base',name:'churn',note:''};
+  for (const card of [more,query,register]) leave(card);
+  for (const run of ['../base','missing','.workspace','']) leave({...more,run});
+  leave({...more,experiments:1000});
+  leave({...more,budget:'600; rm'});
+  leave({...query,dataset:'b'.repeat(32)});
+  leave({...query,other:'..'});
+  leave({...register,name:'x'.repeat(81)});
+  leave({...register,reason:''});
+  assert.deepEqual(kept().map(c=>c.kind),['extend','query','register']);
+  lab.collect(id);
+  assert.deepEqual(lab.collectCards(id),[]);   // each card is read once
 });
 
 test('approval trains the queue as edited, once, and records which suggestions were kept',async t=>{

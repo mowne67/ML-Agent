@@ -18,7 +18,7 @@
 </head>
 <body>
   <aside class="side">
-    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent</span><button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button></div>
+    <div class="brand"><img src="icon.svg" alt=""><span>MLAgent</span><button id="theme-toggle" class="btn icon quiet" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button><button class="btn icon quiet" type="button" data-action="side-toggle" aria-label="Hide sidebar" title="Hide sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 4v16"/></svg></button></div>
     <button id="all-projects" data-action="projects" title="See every project and sort runs between them"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>All projects<span id="project-count"></span></button>
     <div class="project-switch">
       <select id="project-picker" aria-label="Switch project"></select>
@@ -48,6 +48,7 @@
     <button class="side-foot" data-action="settings" aria-keyshortcuts="Meta+, Control+,"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Settings <kbd data-key=",">⌘ ,</kbd></button>
     </div>
   </aside>
+  <button id="side-unfold" class="btn icon quiet" type="button" data-action="side-toggle" aria-label="Show sidebar" title="Show sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 4v16"/></svg></button>
   <header class="workspace-bar">
     <button class="btn icon quiet navigation-toggle" data-action="navigation-toggle" aria-label="Toggle navigation" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <nav id="tabs" aria-label="Open tabs"></nav>
@@ -70,6 +71,7 @@
       <div class="setting-group">
         <div class="setting"><span>Command palette</span><kbd data-key="K">⌘ K</kbd></div>
         <div class="setting"><span>New thread</span><kbd data-key="N">⌘ N</kbd></div>
+        <div class="setting"><span>Show or hide the sidebar</span><kbd data-key="B">⌘ B</kbd></div>
         <div class="setting"><span>Show or hide the thread beside a page</span><kbd data-key="J">⌘ J</kbd></div>
         <div class="setting"><span>Settings</span><kbd data-key=",">⌘ ,</kbd></div>
         <div class="setting"><span>Next open tab<small>Hold Shift for the one before.</small></span><kbd>Ctrl Tab</kbd></div>
@@ -181,7 +183,8 @@
     <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
     <form id="chat-form" class="composer">
       <ul id="chat-files" class="chips" aria-label="Attached files"></ul>
-      <textarea id="chat-input" rows="3" aria-label="Message"
+      <div id="offers" popover="manual" role="listbox" aria-label="Names and commands"></div>
+      <textarea id="chat-input" rows="3" aria-label="Message" role="combobox" aria-autocomplete="list" aria-controls="offers" aria-expanded="false"
                 placeholder="Ask about your data, this run or the app…"></textarea>
       <div class="composer-row">
         <button class="btn icon" type="button" data-action="chat-attach" aria-label="Attach files" title="Attach files">+</button>
@@ -266,6 +269,7 @@
   <script src="features.js"></script>
   <script src="studio.js"></script>
   <script src="research.js"></script>
+  <script src="composer.js"></script>
   <script src="settings.js"></script>
   <script src="workspace.js"></script>
   <script src="production.js"></script>

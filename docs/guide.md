@@ -152,7 +152,9 @@ While a run trains, its page shows the best score so far, how long is left and w
 comes next. When the search has gone flat it says so, and **Stop and keep best**
 packages what has been measured. **Start run** reads **Add to queue** while another run
 trains. Queued runs start in order and wait on the **Runs** page, where **×** removes one. The
-queue is kept in memory, so quitting the app drops it after asking. Select an experiment to compare it with the leader fold by fold.
+queue is saved: runs still waiting when you quit are there the next time you open MLAgent. They
+do not start by themselves. **Start the queue**, on the **Runs** page and on **Home**, starts them.
+Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button beside the app name to switch between dark and light mode. The app
@@ -162,6 +164,10 @@ windows, the thread starts closed so the dataset and experiment results have roo
 thread's left edge to make it wider or narrower, between 300 and 720 pixels, with at least 420
 left for the page. The app remembers the width. Double-click the edge to put it back. With the
 edge focused, the left and right arrow keys resize it.
+
+**Hide sidebar**, beside the sun/moon button, folds the sidebar away, and the same button at the top
+left brings it back. **Cmd/Ctrl+B** does both. The app remembers the choice, and **Settings** always
+shows the sidebar, because its sections are listed there.
 
 When the app refuses an action or an action fails, it says why in a notice under the title bar,
 for example "Finish the current action before switching threads." The notice stays until you
@@ -352,9 +358,9 @@ touched. A conversation belongs to a thread of the project, not to a run. The si
 threads in three groups. **Needs you** holds a thread that waits for you: the assistant asks for
 permission, a plan is ready to review, or one of its runs stopped, lost score on held-out rows or
 has a model to register. **Working** holds a thread whose assistant is busy or whose run is
-training or queued, with how far the run is. **Recent** holds the rest, newest first, each with
-the score of its latest run. The dot beside a thread is amber when it needs you and pulses while
-it works. **Main** is the project's first thread and comes last.
+training or queued, with how far the run is. **Recent** holds the rest, each with the score of its
+latest run. In every group the thread with the latest message comes first. The dot beside a thread is
+amber when it needs you and pulses while it works. **Main** is the project's first thread.
 
 Select a thread in the sidebar to open it in the centre of the window. Open a run or a Library
 page and the thread moves beside it. **Open this thread in the centre**, at the top of the thread,
@@ -409,6 +415,19 @@ With a completed reference run, type a short objective in the assistant and choo
 **Use as goal** to copy it to **Suggest candidates** in Experiments. The thread then links to the
 suggestions, where **Review in Experiments** opens them and **Dismiss** drops them.
 
+Type **@** in the message box to name a run or a dataset version of the project. Keep typing to narrow
+the list, and choose with Enter, Tab or a click. The message keeps the name, and the assistant is told
+exactly which run or version it stands for. Type **/** at the start of an empty message for the
+suggested questions and for commands: **/run** sets up a new run, **/data**, **/runs**, **/experiments**,
+**/models** and **/code** open a page, and **/new**, **/branch**, **/rename** and **/clear** act on the
+thread. Escape closes the list.
+
+The assistant works in the project's own code folder, `runs/.workspace/code/<project>/`. The scripts
+and notebooks it writes land there and appear on the **Code** page. If a file you have open there
+changes, the page shows the new version. If you have unsaved edits or a live notebook kernel, it tells
+you instead, and **Reload** opens the assistant's version. The assistant can also read this guide and
+the project's finished runs, and is told not to change them.
+
 **Edit in Python** opens a candidate as a pipeline script. **Queue plan** copies the
 structured plan into the run's queue in **Experiments** as a new candidate. Custom Python logic stays
 in the script. The editor keeps saved revisions in `runs/.workspace/code/<project>/.revisions/`.
@@ -417,7 +436,8 @@ Opening an older revision creates a separate working copy if the file has change
 Claude Code, Codex and OpenCode use your own CLI login. Assistant messages can
 include the project brief, summaries of up to eight recent runs, the thread's
 recent links, reference run, objective, setup and active tool context. Keep secrets
-out of project notes and scripts. Projects and threads share filesystem access.
+out of project notes and scripts. Each project has its own code folder, but this is no wall between
+projects: an agent's commands run with your account's permissions, as far as its own settings allow.
 
 - **Replies stream** as they are written. Messages sent while the agent works wait in a queue.
 - **Formatting:** a reply shows its lists, tables, headings, quotes and code as written. A web link
@@ -427,13 +447,15 @@ out of project notes and scripts. Projects and threads share filesystem access.
 - **Cards:** a run, dataset version, feature set, plan or script the thread touched shows as a card
   that opens it. A run's card adds the run's score, or how far it is while it trains.
 - **Permissions:** *Auto* lets Claude Code act on what it judges safe and keeps Codex sandboxed to the
-  folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
+  project's code folder without network access. *Ask first* asks before every edit and every command that does more than read. Either way, anything
   the agent wants beyond that appears as a card to allow or deny. OpenCode instead follows your own OpenCode
   permission settings, and *Ask first* switches it to its Plan agent, which cannot edit files but can still run commands.
+  It can ask before it reads this guide or a run, because they are outside the code folder.
 - **Agent and permissions** are the two pickers under the message box. **Model and effort** are chosen per agent in **Thread options**, or in **Settings** → **Assistant**. Codex lists its own models.
   **Assistant mode** and **Clear conversation** are there too.
-- **Changed files:** after a turn that edits the checkout, the chat lists the files; open one to see
-  its diff. This needs the checkout to be a git repository; your staging area is not touched.
+- **Changed files:** after a turn that changes files in the project's code folder, the chat lists them;
+  open one to see its diff. This needs git to be installed. If the MLAgent folder is a git checkout,
+  changes to it are listed too, and your staging area is not touched.
 - **Charts:** ask for one and the agent's reply is drawn as a bar or line chart.
 - **Datasets:** drop one CSV, Parquet or Excel (`.xlsx`) file in the dataset box or choose a sample.
   The split preview shows planned percentages until **Check the data** returns exact row counts.
@@ -455,10 +477,27 @@ conversation. It can list runs and dataset versions, profile and query a dataset
 with one read-only SELECT, compare two versions, inspect validation results, find
 weak groups, explain a row, fit a learning curve and run the project's promotion
 checks. A run, dataset or proposal a tool touched is linked in the thread.
-Two tools write, and neither trains anything. `propose_experiments` leaves up to five validated
-plans for you to edit and approve in **Experiments**. Each research thread can hold one open
-proposal. `propose_run` leaves a **Run plan** card in the thread, described below. Claude Code,
-Codex and OpenCode each start the server themselves, next to any servers you configured.
+Five tools propose the next step, and none of them trains, saves data or registers anything.
+`propose_experiments` leaves up to five validated plans for you to edit and approve in
+**Experiments**. Each research thread can hold one open proposal. `propose_run`,
+`propose_more_models`, `propose_query` and `propose_registration` each leave a card in the
+thread, described below. Claude Code, Codex and OpenCode each start the server themselves, next to
+any servers you configured.
+
+### Cards the assistant leaves
+
+A card names a step and gives the assistant's reason. Its button opens the page for that step with
+everything filled in, and nothing happens until you confirm it there.
+
+- **Run plan** opens **New run**. See [Run plans](#run-plans).
+- **Try more models** adds experiments to a finished run. **Review and start** opens the run with the
+  number of experiments and the time limit filled in.
+- **Query** holds one SELECT over a dataset version, or over two joined ones. **Open in Data** puts it in
+  the query box, where you preview the result and can save it as a new version.
+- **Register a model** suggests a run's winner. **Review and register** opens **Models** with the name and
+  notes filled in.
+
+A card can only name a run or a dataset version of the project. If it is deleted later, the button is off.
 
 ### Run plans
 

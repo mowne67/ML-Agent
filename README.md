@@ -10,7 +10,7 @@ is the one with the best cross-validated score, not the one the LLM liked best.
 
 This preview is silent. [Watch the 42-second video with sound](https://mlagent.mowne.co.in/#video).
 
-![A completed run: holdout score, winner and every experiment with its fold spread](docs/images/run.png)
+![A completed run: holdout score, winner and every experiment with its fold spread, beside the thread that checked it](docs/images/run.png)
 
 ## How a run works
 
@@ -89,7 +89,7 @@ You can also use the packaged app without this checkout. Its first launch offers
 fetch Python and the libraries into its own folder. On a Mac it installs new releases by
 itself; on Linux it links to them.
 
-![Project overview: predict, forecast or cluster, and follow a model from data to production](docs/images/overview.png)
+![Home: ask a question to start a thread, or predict, forecast or cluster. The sidebar puts the threads that need you first](docs/images/overview.png)
 
 The app drives the same CLI and adds a workspace around it:
 
@@ -104,7 +104,7 @@ The app drives the same CLI and adds a workspace around it:
 | **Experiments** | Branch from a finished run. Design candidates and neural networks, or give a goal and edit what the planner suggests. Set latency and size goals, package custom Python as a run |
 | **Code** | Open the winner as a Python pipeline, kernel-aware notebooks and console, project environments |
 | **Models** | Register, gate promotion on checks, serve over local FastAPI, score on a schedule, monitor drift, export Docker or ONNX |
-| **Threads** | Each piece of work with the assistant is a thread, with the runs and data it touched. The sidebar puts the threads that wait for you first. The assistant is Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP. Answers questions about the app from its guide, and can search Kaggle and Hugging Face when you switch them on |
+| **Threads** | Each piece of work with the assistant is a thread, with the runs and data it touched. The sidebar puts the threads that wait for you first. The assistant is Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP. It can plan a run, more models, a query or a registration as a card, and nothing happens until you confirm it. Answers questions about the app from its guide, and can search Kaggle and Hugging Face when you switch them on |
 
 Each tool is covered step by step in the **[guide](docs/guide.md)**.
 

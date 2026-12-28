@@ -8,6 +8,7 @@ import pandas as pd
 
 from mlagent.controller import RunConfig, run
 from mlagent.planner import FakePlanner
+from mlagent.studio import Studio
 
 
 def test_tools_stay_inside_the_project_and_only_leave_work_for_review(tmp_path):
@@ -29,15 +30,16 @@ def test_tools_stay_inside_the_project_and_only_leave_work_for_review(tmp_path):
         server.stdin.flush()
         return json.loads(server.stdout.readline())
 
-    def call(name, **arguments):
-        result = ask("tools/call", name=name, arguments=arguments)["result"]
+    def call(tool, /, **arguments):
+        result = ask("tools/call", name=tool, arguments=arguments)["result"]
         text = result["content"][0]["text"]
         return text if result.get("isError") else json.loads(text)
 
     try:
         assert ask("initialize", protocolVersion="2025-06-18")["result"]["capabilities"] == {"tools": {}}
         listed = ask("tools/list")["result"]["tools"]
-        assert [t["name"] for t in listed if not t["annotations"]["readOnlyHint"]] == ["propose_experiments", "propose_run"]
+        assert [t["name"] for t in listed if not t["annotations"]["readOnlyHint"]] == [
+            "propose_experiments", "propose_run", "propose_more_models", "propose_query", "propose_registration"]
         assert ask("resources/list")["error"]["code"] == -32601
         assert [r["run"] for r in call("list_runs")] == ["mine"]
         assert "this project" in call("worst_slices", run="theirs")
@@ -61,13 +63,38 @@ def test_tools_stay_inside_the_project_and_only_leave_work_for_review(tmp_path):
         assert "not the target" in call("propose_run", **table, target="target", split="groups", split_column="target")
         assert "needs predict_as" in call("propose_run", **table, target="target", metric="r2")
         assert "between 5 and 50" in call("propose_run", **table, target="target", holdout=80)
-        assert "Nothing has been trained" in call("propose_run", **table, target="target", predict_as="classification",
+        assert "Nothing has been done" in call("propose_run", **table, target="target", predict_as="classification",
                                                   metric="f1_macro", positive="yes", split="groups", split_column="z", holdout=25)["status"]
-        [left] = (runs / ".workspace/p1.runplans").glob("*.json")
-        made = json.loads(left.read_text())
+        inbox = runs / ".workspace/p1.cards"
+
+        def left():
+            [file] = inbox.glob("*.json")
+            card = json.loads(file.read_text())
+            file.unlink()
+            return card
+
+        made = left()
         assert {k: made[k] for k in ("thread", "data", "target", "task", "positive", "metric", "use", "column", "holdout")} == dict(
             thread="main", data=str(path), target="target", task="classification", positive="yes", metric="f1_macro",
             use="groups", column="z", holdout=25)
+        # The other cards name a finished run or a dataset version of this project.
+        assert "this project" in call("propose_more_models", run="theirs", reason="More.")
+        assert "1 to 200" in call("propose_more_models", run="mine", experiments=0, reason="More.")
+        assert "Try more models" in call("propose_more_models", run="mine", experiments=5, reason="Still climbing.")["status"]
+        made = left()
+        assert (made["kind"], made["run"], made["experiments"], made["budget"]) == ("extend", "mine", 5, 300)   # the run's own time limit
+        assert "80 characters" in call("propose_registration", run="mine", name="x" * 81, reason="Ready.")
+        call("propose_registration", run="mine", name="churn", note="First version.", reason="Ready.")
+        made = left()
+        assert (made["kind"], made["run"], made["name"], made["note"]) == ("register", "mine", "churn", "First version.")
+        version = Studio(runs / ".workspace/datasets/p1").request(dict(action="import", source=str(path)))["meta"]["id"]
+        assert "list_datasets" in call("propose_query", dataset="f" * 32, sql="SELECT * FROM data", reason="Clean.")
+        assert "read-only SELECT" in call("propose_query", dataset=version, sql="DROP TABLE data", reason="Clean.")
+        assert "no rows" in call("propose_query", dataset=version, sql="SELECT * FROM data WHERE x > 99", reason="Clean.")
+        done = call("propose_query", dataset=version, sql="SELECT x, target FROM data WHERE x > 0", reason="Clean.")
+        assert done["columns"] == ["x", "target"] and 0 < done["rows"] < 200
+        made = left()
+        assert (made["kind"], made["dataset"], made["other"], made["reason"]) == ("query", version, "", "Clean.")
         assert sorted(p.name for p in runs.iterdir()) == [".workspace", "mine", "theirs"]
     finally:
         server.stdin.close()

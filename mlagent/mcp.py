@@ -1,8 +1,8 @@
 """The app's own tools for a chat assistant, as a Model Context Protocol server on stdio.
 
-Every tool reads one project. The two that write leave something for the person to
-review: candidates in Experiments, or a plan that fills in New run. Nothing here trains,
-registers or promotes a model.
+Every tool reads one project. The propose_ tools leave something for the person to
+review: candidates in Experiments, or a card that opens a page of the app filled in.
+Nothing here trains, saves data, registers or promotes a model.
 """
 import argparse
 import json
@@ -28,7 +28,7 @@ TABLES = (".csv", ".tsv", ".parquet", ".pq", ".xlsx")
 # such as ROC AUC for two classes. Check the target's classes here when a plan needs to name those.
 RUN_METRICS = {"classification": ("accuracy", "balanced_accuracy", "f1_macro", "f1_weighted", "neg_log_loss"),
                "regression": ("neg_root_mean_squared_error", "neg_mean_absolute_error", "r2")}
-WRITES = ("propose_experiments", "propose_run")
+REASON = {"type": "string", "description": "One or two sentences for the person: why this is worth doing now."}
 TOOLS = {
     "list_runs": ("Finished and paused runs of this project, newest first, with their winning model and scores.", {}, []),
     "list_datasets": ("Saved dataset versions of this project in Data Studio.", {}, []),
@@ -76,6 +76,24 @@ TOOLS = {
                      "reason": {"type": "string", "description": "One or two sentences for the person: why this target, "
                                 "split and metric."}},
                     ["target", "reason"]),
+    "propose_more_models": ("Suggest that a finished run keeps searching. Leaves a card that opens the run's Try more models "
+                            "form filled in. The new experiments join the run on the same rows and folds.",
+                            {"run": RUN, "experiments": {"type": "integer", "description": "How many more, 1 to 200. Default 10."},
+                             "budget_s": {"type": "integer", "description": "Time limit in seconds. Leave out for the run's own."},
+                             "reason": REASON}, ["run", "reason"]),
+    "propose_query": ("Leave one read-only SELECT over a dataset version, which it calls `data`, as a card that opens it in "
+                      "Data. The person previews the result there and can save it as a new version. Use it to clean, filter, "
+                      "join or reshape a table. Never compute a feature from the whole table that a model should learn "
+                      "inside its folds, such as a mean per category.",
+                      {"dataset": DATASET, "sql": {"type": "string"},
+                       "other": {"type": "string", "description": "A second version id, which the query calls `other`."},
+                       "reason": REASON}, ["dataset", "sql", "reason"]),
+    "propose_registration": ("Suggest a completed run's winner for the model registry. Leaves a card that opens the "
+                             "registration form in Models filled in.",
+                             {"run": RUN, "name": {"type": "string", "description": "Model name, up to 80 characters. Reuse a "
+                                                   "registered name to add a version. Leave out for the target's name."},
+                              "note": {"type": "string", "description": "What changed in this version, up to 500 characters."},
+                              "reason": REASON}, ["run", "reason"]),
 }
 
 
@@ -204,6 +222,51 @@ class Desk:
         return dict(status="Waiting for the person's review in Experiments. Nothing has been trained.",
                     accepted=[p["model"] for p in result["plans"]], skipped=result["skipped"])
 
+    def leave(self, kind, a, where, **card):
+        """One card for the app to pick up, check again and show in this conversation."""
+        reason = str(a["reason"]).strip()
+        if not reason or len(reason) > 600:
+            raise ValueError("Give a reason of up to 600 characters.")
+        key = uuid4().hex
+        inbox = self.space / (self.project + ".cards")
+        inbox.mkdir(parents=True, exist_ok=True)
+        write_json(inbox / (key + ".json"), dict(
+            id=key, kind=kind, thread=self.thread, created=int(time.time() * 1000), reason=reason, **card))
+        return dict(status=f"Left as a card for the person to open in {where}. Nothing has been done yet.")
+
+    def finished(self, name):
+        folder, run = self.folder(name), self.record(name)
+        if run.get("status") != "completed" or not run.get("winner") or run.get("replay") or not (folder / "recipe.json").is_file():
+            raise ValueError("Choose a completed run with a winner and a saved recipe.")
+        return run
+
+    def propose_more_models(self, a):
+        run = self.finished(a["run"])
+        count = a.get("experiments", 10)
+        budget = a.get("budget_s", max(10, round(run["config"].get("budget_s") or 600)))
+        if type(count) is not int or not 1 <= count <= 200 or type(budget) is not int or not 10 <= budget <= 86400:
+            raise ValueError("Give 1 to 200 experiments and a time limit of 10 to 86,400 seconds.")
+        return self.leave("extend", a, "Try more models", run=a["run"], experiments=count, budget=budget)
+
+    def propose_query(self, a):
+        from .studio import select
+        studio, known = self.studio(), {m["id"] for m in self.studio().library()}
+        other = a.get("other") or ""
+        if a["dataset"] not in known or (other and other not in known):
+            raise ValueError("Choose dataset versions from list_datasets.")
+        result = select(studio.load(a["dataset"])[1], a["sql"], studio.load(other)[1] if other else None)
+        if not len(result):
+            raise ValueError("The query returns no rows.")
+        left = self.leave("query", a, "Data", dataset=a["dataset"], other=other, sql=a["sql"])
+        return {**left, "rows": len(result), "columns": list(result)[:80]}
+
+    def propose_registration(self, a):
+        self.finished(a["run"])
+        name, note = str(a.get("name") or "").strip(), str(a.get("note") or "").strip()
+        if len(name) > 80 or len(note) > 500:
+            raise ValueError("Use up to 80 characters for the name and 500 for the note.")
+        return self.leave("register", a, "Models", run=a["run"], name=name, note=note)
+
     def propose_run(self, a):
         if sum(bool(a.get(k)) for k in ("dataset", "file", "sample")) != 1:
             raise ValueError("Give exactly one of dataset, file or sample.")
@@ -225,7 +288,6 @@ class Desk:
             columns = [str(c) for c in load_frame(data).columns]
         target, split, column = str(a["target"]), a.get("split") or "rows", str(a.get("split_column") or "")
         task, metric, holdout = a.get("predict_as") or "", a.get("metric") or "", a.get("holdout", 20)
-        reason = str(a["reason"]).strip()
         if target not in columns:
             raise ValueError(f"No column named {target}. Columns: {', '.join(columns[:60])}")
         if split not in ("rows", "groups", "time") or (split != "rows" and (column not in columns or column == target)):
@@ -234,16 +296,8 @@ class Desk:
             raise ValueError("A metric needs predict_as. " + "; ".join(f"{k}: {', '.join(v)}" for k, v in RUN_METRICS.items()))
         if isinstance(holdout, bool) or not isinstance(holdout, (int, float)) or not 5 <= holdout <= 50:
             raise ValueError("Hold out between 5 and 50 percent of the rows.")
-        if not reason or len(reason) > 600:
-            raise ValueError("Give a reason of up to 600 characters.")
-        key = uuid4().hex
-        inbox = self.space / (self.project + ".runplans")
-        inbox.mkdir(parents=True, exist_ok=True)
-        write_json(inbox / (key + ".json"), dict(
-            id=key, thread=self.thread, created=int(time.time() * 1000), data=data, target=target, task=task,
-            positive=str(a.get("positive") or ""), metric=metric, use=split, column=column if split != "rows" else "",
-            holdout=holdout, reason=reason))
-        return dict(status="Left as a card for the person to open in New run. Nothing has been trained.")
+        return self.leave("run", a, "New run", data=data, target=target, task=task, positive=str(a.get("positive") or ""),
+                          metric=metric, use=split, column=column if split != "rows" else "", holdout=holdout)
 
 
 def answer(desk, message):
@@ -256,7 +310,7 @@ def answer(desk, message):
     if method == "tools/list":
         return {"tools": [{"name": name, "description": text,
                            "inputSchema": {"type": "object", "properties": fields, "required": required},
-                           "annotations": {"readOnlyHint": name not in WRITES}}
+                           "annotations": {"readOnlyHint": not name.startswith("propose_")}}
                           for name, (text, fields, required) in TOOLS.items()]}
     if method == "tools/call":
         name, given = params.get("name"), params.get("arguments") or {}

@@ -38,8 +38,10 @@ async function initWorkspace() {
   $('project-nav').innerHTML = Object.entries(projectTools).map(([view, tool]) =>
     `<button data-action="tool" data-view="${view}">${icon(tool.glyph)}${tool.name}${tool.badge ? `<span id="${tool.badge}"></span>` : ''}</button>`
   ).join('');
-  const [workspace, runs] = await Promise.all([api.workspace(), api.listRuns()]);
+  const [workspace, runs, queued] = await Promise.all([api.workspace(), api.listRuns(), api.queued()]);
   state.runs = runs;
+  state.queued = queued.map(({ thread, ...w }) => ({ profile: null, experiments: [], ...w,
+    threadOwner: { owner: w.project, id: thread || 'main' }, running: false, waiting: true }));
   projects = workspace.projects;
   sessionKey = 'mlagent.workspace.' + workspace.root;
   const saved = remembered(sessionKey, {});
@@ -242,6 +244,9 @@ function needs(p = project) {
     add(`${s.key} ${s.last.at}`, '', s.last.failed ? `Scheduled scoring of ${s.model} failed` : `The data for ${s.model} has shifted`,
       s.last.text, 'Open monitor', 'workflow', { step: 'monitor', version });
   }
+  const held = heldRuns(p.id);
+  if (held.length) add('queue ' + held.map(r => r.dir).join(' '), '', `${plural(held.length, 'run')} ${held.length === 1 ? 'was' : 'were'} waiting when MLAgent closed`,
+    'Nothing trains until you start the queue.', 'Start the queue', 'start-queue');
   const plan = labPending(desks.get(p.id));
   if (plan) add('plan ' + plan.id, 'Plan ready', 'An experiment plan is waiting for you', plan.objective, 'Review plan', 'lab-plan-open');
   for (const r of runs) groups.set(projectKey(r), [...(groups.get(projectKey(r)) || []), r]);
@@ -540,12 +545,12 @@ function renameRun() {
 }
 
 // The same question, more tries. Another table, target, metric or split is another run.
-async function tryMore() {
+async function tryMore({ maxExperiments = 10, budget } = {}) {
   const run = state.run, form = $('extend-form'), f = form.elements, { kind } = plannerParts(run.planner);
   const last = kind === 'openai' ? 'llm' : kind;
   f.planner.innerHTML = studioOptions(Object.entries(PLANNERS), Object.hasOwn(PLANNERS, last) ? last : 'fake');
-  f.maxExperiments.value = 10;
-  f.budget.value = Math.max(10, Math.ceil(run.config.budget_s));
+  f.maxExperiments.value = maxExperiments;
+  f.budget.value = budget ?? Math.max(10, Math.ceil(run.config.budget_s));
   form.querySelector('.error').textContent = '';
   form.querySelector('.btn.primary').disabled = true;
   $('extend').showModal();
@@ -585,6 +590,7 @@ function moveRun() {
 
 function bindWorkspace() {
   bindResearch();
+  bindComposer();
   new ResizeObserver(revealCurrentTab).observe($('tabs').parentElement);
   // A copy made on opening, so a run that reports progress does not take the focus out of the menu.
   $('tab-menu').onbeforetoggle = e => { if (e.newState === 'open') $('tab-menu').innerHTML = $('tabs').innerHTML; };
@@ -718,6 +724,7 @@ function showTourStep(i) {
   const [key, title, text] = tourSteps[tourStep = i], last = i === tourSteps.length - 1;
   document.documentElement.dataset.tour = key;
   document.body.classList.toggle('navigation-open', !['welcome', 'ask', 'start'].includes(key));   // a narrow window hides the rail
+  foldSide(false);   // so does folding it
   // In a short window, what this step points at can be below the fold.
   [...document.querySelectorAll('.side *, #chat-input, .task-choices')].find(el => getComputedStyle(el).anchorName.includes('--tour-from'))?.scrollIntoView();
   $('tour-title').textContent = title;
@@ -781,6 +788,7 @@ function searchCommands() {
   add('Home', actions.overview);
   add('All projects · Open, archive and sort runs', actions.projects);
   add('Show or hide the thread beside a page', actions['chat-toggle']);
+  add('Show or hide the sidebar', actions['side-toggle']);
   add('Switch between dark and light', () => $('theme-toggle').click());
   for (const [section, about] of Object.entries(settingsSections)) add('Settings · ' + about, () => openSettings(section));
   add('Take the tour', startTour, 'Help');
@@ -850,6 +858,7 @@ function bindPalette() {
     // On a Mac, Control with these letters moves the cursor in a message, so only Command counts there.
     if (navigator.platform.includes('Mac') ? e.metaKey : e.ctrlKey) {
       if (e.key.toLowerCase() === 'n' && !e.shiftKey) { e.preventDefault(); actions['thread-new'](); }
+      if (e.key.toLowerCase() === 'b' && state.view !== 'settings') { e.preventDefault(); actions['side-toggle'](); }
       if (e.key.toLowerCase() === 'j' && document.body.dataset.layout === 'page') { e.preventDefault(); actions['chat-toggle'](); }
     }
     if (e.ctrlKey && e.key === 'Tab') {

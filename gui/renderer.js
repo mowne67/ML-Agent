@@ -270,12 +270,18 @@ function fromRecord(r, dir) {
 function launched({ queued, separate, ...info }) {
   if (separate) info.status = `Training as a new run, because ${separate}`;
   const run = { profile: null, experiments: [], threadOwner: threadOwner(info.project), ...info, running: !queued, waiting: !!queued };
-  if (queued) state.queued.push(run);
-  else state.live = run;
+  if (queued) {
+    state.queued.push(run);
+    const { target, data, status, planner, metric, queue } = run;
+    if (!run.held) api.describeQueued(run.dir, { target, data, status, planner, metric, queue, thread: run.threadOwner.id }).catch(console.error);
+  } else state.live = run;
   renderRuns();
   return run;
 }
 const queuedRun = (dir) => state.queued.find((r) => r.dir === dir);
+// Runs kept from before a restart wait for the person. The others start by themselves, in order.
+const heldRuns = (id = project.id) => state.queued.filter((r) => r.held && r.project === id);
+const startsAt = (run) => state.queued.filter((r) => !r.held).indexOf(run);
 
 function leaderOf(run) {
   const ok = run.experiments.filter((e) => e.status === 'ok');
@@ -540,7 +546,8 @@ const rowOf = (run) => state.runs.find((r) => r.dir === run.dir);
 const editable = (run) => run.hasRecipe && run.config?.data;
 
 function runActions(run, interrupted, scheduledActive) {
-  if (run.waiting) return '<div class="actions"><button class="btn" data-action="cancel-queued">Remove from queue</button></div>';
+  if (run.waiting) return `<div class="actions">${run.held ? '<button class="btn primary" data-action="start-queue">Start the queue</button>' : ''}
+    <button class="btn" data-action="cancel-queued">Remove from queue</button></div>`;
   if (run.running) {
     const canPause = run.planner === 'manual' && run.profile && !run.finalizing &&
       run.experiments.length - (run.from || 0) + run.queue.workers < run.queue.candidates.length;
@@ -613,8 +620,9 @@ function renderRun(run) {
   </header>`;
 
   if (run.waiting) {
-    const ahead = state.queued.indexOf(run);
-    return `<div class="page">${head}<p class="status">Starts when the current run${ahead ? ` and ${plural(ahead, 'waiting run')} before it finish` : ' finishes'}. Quitting MLAgent clears the queue.</p></div>`;
+    const ahead = startsAt(run);
+    return `<div class="page">${head}<p class="status">${run.held ? 'This run was waiting when MLAgent closed. It trains after you start the queue.'
+      : `Starts when the current run${ahead ? ` and ${plural(ahead, 'waiting run')} before it finish` : ' finishes'}. If you quit MLAgent, it stays in the queue.`}</p></div>`;
   }
   if (!prof) {
     return `<div class="page">${head}<p class="status busy">${esc(run.status)}</p>${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}</div>`;
@@ -990,7 +998,8 @@ function renderRuns() {
   const linked = (dir) => threadList().filter((t) => desk().links?.[t.id]?.includes(dir)).map((t) => t.name).join(', ');
   $('run-count').textContent = plural(matches.length, 'run');
 
-  list.innerHTML = [...groups.values()].map((runs) => {
+  const held = heldRuns().length;
+  list.innerHTML = (held ? `<li class="held">${plural(held, 'run')} ${held === 1 ? 'was' : 'were'} waiting when MLAgent closed. <button class="btn" data-action="start-queue">Start the queue</button></li>` : '') + ([...groups.values()].map((runs) => {
     const items = [...runs].sort((a, b) => (b === state.live) - (a === state.live) || !!b.waiting - !!a.waiting || !!b.star - !!a.star).map((r) => {
       const planner = PLANNER_SHORT[String(r.planner ?? '').split(':')[0]] ?? '';
       if (r === state.live) {
@@ -1001,7 +1010,7 @@ function renderRuns() {
       }
       if (r.waiting) {
         return `<li class="waiting"><button data-action="open-run" data-dir="${esc(r.dir)}">
-          <span class="t">Waiting</span><span class="s">${state.queued[0] === r ? 'Starts next' : `Number ${state.queued.indexOf(r) + 1} in the queue`}</span><span class="k">${esc(linked(r.dir))}</span></button>
+          <span class="t">Waiting</span><span class="s">${r.held ? 'Not started yet' : startsAt(r) ? `Number ${startsAt(r) + 1} in the queue` : 'Starts next'}</span><span class="k">${esc(linked(r.dir))}</span></button>
           <button data-action="cancel-queued" data-dir="${esc(r.dir)}" aria-label="Remove from queue" title="Remove from queue">×</button></li>`;
       }
       const score = r.winner ? headline(r) : null;
@@ -1021,7 +1030,7 @@ function renderRuns() {
     const tags = s ? `<span class="sched${s.last?.moved ? ' moved' : ''}" title="${esc(s.last?.text ?? `Re-runs ${s.every}; next ${when(s.next)}`)}">${s.last?.moved ? 'score moved' : s.every}</span>` : '';
     return `<li><h3 class="project" title="${esc(`${p.data ?? 'These runs did not record their data file'}. Predicting ${p.target ?? '?'}`)}">${icon('table')}<span>${esc(tableName(p))}</span><i>${esc(p.target ?? '?')}</i>${tags}</h3>
       <ul class="runs">${items.join('')}</ul></li>`;
-  }).join('') || `<li class="runs-empty">${query ? 'No matching runs. Try a table, target or model.' : 'Finished runs appear here.'}</li>`;
+  }).join('') || `<li class="runs-empty">${query ? 'No matching runs. Try a table, target or model.' : 'Finished runs appear here.'}</li>`);
 }
 
 // ------------------------------------------------------------------ render + events
@@ -1246,6 +1255,13 @@ const actions = {
     const open = document.body.classList.toggle('navigation-open');
     document.querySelector('.navigation-toggle').setAttribute('aria-expanded', String(open));
   },
+  'side-toggle'() {
+    if (matchMedia('(max-width: 700px)').matches) return actions['navigation-toggle']();
+    const folded = !document.body.classList.contains('side-folded');
+    foldSide(folded);
+    remember('mlagent.sideFolded', folded);
+    document.querySelector(folded ? '#side-unfold' : '.side [data-action=side-toggle]').focus();
+  },
   'choose-task': el => chooseTask(el.dataset.task),
   sample(el) {
     const fromHome = state.view === 'project';
@@ -1318,19 +1334,36 @@ const actions = {
       await openTab(runKey(dir), false);
     } catch (err) { fail(err); }
   },
-  // A plan from the assistant fills in New run, as a fork does. The data check and Start stay with the person.
-  async 'plan-open'(el) {
-    const p = chat.items.find((i) => i.kind === 'runplan' && i.id === el.dataset.id)?.plan;
-    if (!p || state.form.busy) return;
+  // A card from the assistant fills in the page where that step is taken. Start, Save and Register stay with the person.
+  async 'card-open'(el) {
+    const c = chat.items.find((i) => i.kind === 'card' && i.id === el.dataset.id)?.card;
+    if (!c) return;
+    if (c.kind === 'extend') {
+      await openTab(runKey(c.run));
+      if (state.run?.dir === c.run) await tryMore({ maxExperiments: c.experiments, budget: c.budget });
+      return;
+    }
+    if (c.kind === 'query') {
+      await openStudioVersion(c.dataset);
+      const d = studioState();
+      if (d.meta?.id !== c.dataset) return;
+      Object.assign(d, { section: 'SQL', sql: c.sql, other: c.other, preview: null });
+      return render();
+    }
+    if (c.kind === 'register') {
+      Object.assign(prodState(), { add: true, dir: c.run, name: c.name, note: c.note, error: '', notice: '', decision: null });
+      return openTab('production');
+    }
+    if (state.form.busy) return;
     if (state.form.data && !confirm('Replace the current setup with this plan?')) return;
     await openTab('new');
-    if (!await setData(p.data, { fresh: true })) return;
-    const f = state.form, has = (c) => f.columns.includes(c);
-    if (!has(p.target) || (p.column && !has(p.column))) f.error = `This table has no column named ${has(p.target) ? p.column : p.target}. Choose the settings yourself.`;
+    if (!await setData(c.data, { fresh: true })) return;
+    const f = state.form, has = (name) => f.columns.includes(name);
+    if (!has(c.target) || (c.column && !has(c.column))) f.error = `This table has no column named ${has(c.target) ? c.column : c.target}. Choose the settings yourself.`;
     else {
-      const other = f.columns.find((c) => c !== p.target) ?? '';
-      Object.assign(f, { target: p.target, targetTask: p.task, positive: p.positive, holdout: p.holdout, use: p.use, metric: p.metric || null,
-        groupCol: p.use === 'groups' ? p.column : other, timeCol: p.use === 'time' ? p.column : other });
+      const other = f.columns.find((name) => name !== c.target) ?? '';
+      Object.assign(f, { target: c.target, targetTask: c.task, positive: c.positive, holdout: c.holdout, use: c.use, metric: c.metric || null,
+        groupCol: c.use === 'groups' ? c.column : other, timeCol: c.use === 'time' ? c.column : other });
     }
     render();
   },
@@ -1358,6 +1391,14 @@ const actions = {
       if (state.run === run) state.run = next;
       render();
     } catch (err) { fail(err); }
+  },
+  async 'start-queue'() {
+    const held = heldRuns();
+    for (const r of held) r.held = false;
+    await api.startQueue(project.id);
+    render();
+    renderRuns();
+    updateLimits();
   },
   async 'cancel-queued'(el) {
     const dir = el.dataset.dir || state.run.dir;
@@ -1735,6 +1776,34 @@ function diffHtml(text) {
 }
 
 const STATUS = { A: 'added', M: 'changed', D: 'deleted', T: 'changed' };
+// A step the assistant proposes. Its button opens the page filled in, and the person decides there.
+function proposalCard(m) {
+  const c = m.card, table = (id) => studioState().library.find((v) => v.id === id), row = c.run && projectRuns().find((r) => r.dir === c.run);
+  const runLine = () => `<dt>Run</dt><dd>${row ? esc(`${runName(row)} on ${tableName(row)}`) : 'No longer in this project'}</dd>`;
+  const used = { rows: 'New rows like these', groups: 'New groups of ' + c.column, time: 'Future data, by ' + c.column }[c.use];
+  const [title, glyph, facts, label, then, ready] = {
+    run: () => {
+      const version = studioState().library.find((v) => v.path === c.data);
+      return ['Run plan', 'run', `<dt>Table</dt><dd>${esc(version ? studioName(version) : basename(c.data))}</dd>
+        <dt>Predict</dt><dd><code>${esc(c.target)}</code>${c.task ? ` as ${c.task === 'regression' ? 'a number' : 'categories'}` : ''}${c.positive ? `, to catch “${esc(c.positive)}”` : ''}</dd>
+        <dt>Used on</dt><dd>${esc(used)} · ${Number(c.holdout)}% held out for the final check</dd>
+        ${c.metric ? `<dt>Metric</dt><dd>${esc(metricName(c.metric))}</dd>` : ''}`, 'Review and start', 'Opens New run. Nothing trains until you start it.', true];
+    },
+    extend: () => ['Try more models', 'run', `${runLine()}<dt>Add</dt><dd>${plural(c.experiments, 'experiment')} · up to ${duration(c.budget)}</dd>`,
+      'Review and start', 'Opens the run. Nothing trains until you start it.', !!row],
+    query: () => ['Query', 'table', `<dt>Table</dt><dd>${esc(table(c.dataset) ? studioName(table(c.dataset)) : 'No longer in this project')}</dd>
+        ${c.other ? `<dt>Joined with</dt><dd>${esc(table(c.other) ? studioName(table(c.other)) : 'a deleted version')}</dd>` : ''}`,
+      'Open in Data', 'Preview it there. Nothing is saved until you save a version.', !!table(c.dataset) && (!c.other || !!table(c.other))],
+    register: () => ['Register a model', 'cube', `${runLine()}${c.name ? `<dt>Name</dt><dd>${esc(c.name)}</dd>` : ''}${c.note ? `<dt>Notes</dt><dd>${esc(c.note)}</dd>` : ''}`,
+      'Review and register', 'Opens Models. Nothing is registered until you confirm.', !!row],
+  }[c.kind]();
+  return `<li class="msg plan"><h3>${icon(glyph)}${title}<small>${esc(when(m.at))}</small></h3>
+    <dl>${facts}</dl>${c.sql ? `<pre><code>${esc(c.sql)}</code></pre>` : ''}
+    <p>${esc(c.reason)}</p>
+    <p class="plan-row"><button class="btn primary" data-action="card-open" data-id="${esc(m.id)}" ${ready ? '' : 'disabled'}>${label}</button>
+      <span class="dim">${then}</span></p></li>`;
+}
+
 function renderItem(m) {
   if (m.kind === 'artifact') return artifactCard(m);
   if (m.kind === 'user') {
@@ -1742,18 +1811,7 @@ function renderItem(m) {
     return `<li class="msg user">${esc(m.text)}${files ? `<span class="chips">${files}</span>` : ''}</li>`;
   }
   if (m.kind === 'tool') return `<li class="msg tool" title="${esc(m.text)}">${esc(m.text)}</li>`;
-  if (m.kind === 'runplan') {
-    const p = m.plan, version = studioState().library.find((v) => v.path === p.data);
-    const used = { rows: 'New rows like these', groups: 'New groups of ' + p.column, time: 'Future data, by ' + p.column }[p.use];
-    return `<li class="msg plan"><h3>${icon('run')}Run plan<small>${esc(when(m.at))}</small></h3>
-      <dl><dt>Table</dt><dd>${esc(version ? studioName(version) : basename(p.data))}</dd>
-        <dt>Predict</dt><dd><code>${esc(p.target)}</code>${p.task ? ` as ${p.task === 'regression' ? 'a number' : 'categories'}` : ''}${p.positive ? `, to catch “${esc(p.positive)}”` : ''}</dd>
-        <dt>Used on</dt><dd>${esc(used)} · ${Number(p.holdout)}% held out for the final check</dd>
-        ${p.metric ? `<dt>Metric</dt><dd>${esc(metricName(p.metric))}</dd>` : ''}</dl>
-      <p>${esc(p.reason)}</p>
-      <p class="plan-row"><button class="btn primary" data-action="plan-open" data-id="${esc(m.id)}">Review and start</button>
-        <span class="dim">Opens New run. Nothing trains until you start it.</span></p></li>`;
-  }
+  if (m.kind === 'card') return proposalCard(m);
   if (m.kind === 'error') return `<li class="msg error" role="alert">${esc(m.text)}</li>`;
   if (m.kind === 'note') return `<li class="msg note">${esc(m.text)}</li>`;
   if (m.kind === 'ask') {
@@ -1768,7 +1826,7 @@ function renderItem(m) {
   if (m.kind === 'changes') {
     return `<li class="msg changes"><p>${m.files.length === 1 ? 'Changed 1 file' : `Changed ${m.files.length} files`}</p><ul>${m.files.map((f) => {
       const d = diffs.get(`${m.base} ${m.head} ${f.path}`);
-      return `<li><details data-base="${esc(m.base)}" data-head="${esc(m.head)}" data-path="${esc(f.path)}" ${d?.open ? 'open' : ''}>
+      return `<li><details data-base="${esc(m.base)}" data-head="${esc(m.head)}" data-path="${esc(f.path)}" data-repo="${esc(m.repo ?? '')}" ${d?.open ? 'open' : ''}>
         <summary><span class="st">${STATUS[f.status[0]] ?? esc(f.status)}</span><code>${esc(f.path)}</code></summary>
         <pre class="diff">${d?.html ?? '<span class="dim">Loading</span>'}</pre></details></li>`;
     }).join('')}</ul></li>`;
@@ -1800,6 +1858,24 @@ function renderItems(list) {
   return out;
 }
 
+// Questions to start from, for the page that is open.
+function starterPrompts() {
+  return {
+    studio: ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'],
+    features: ['Review my feature set', 'Which features could leak the target?', 'Explain fold-local fitting'],
+    lab: ['Refine the experiment goal', 'Review the proposed changes', 'What should I test next?'],
+    production: ['Review this model version', 'How should I check for drift?', 'Plan a rollout'],
+    replay: ['Explain the replay checks', 'What can change a fold score?', 'Review the environment differences'],
+    code: ['Help me edit a pipeline', 'How can I compare custom models?', 'Explain the project environment'],
+    run: ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'],
+    new: {
+      supervised: ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'],
+      forecast: ['Choose a forecast horizon', 'Explain expanding backtests', 'How do I check seasonality?'],
+      cluster: ['Which inputs should I use?', 'Compare clustering algorithms', 'Explain silhouette scores'],
+    }[state.form.task],
+  }[state.run?.page === 'replay' ? 'replay' : state.view] || (projectRuns().length ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : ['What can MLAgent do?', 'How do I start my first run?', 'Which planner should I use?']);
+}
+
 function renderChat() {
   const here = chat.working === chat.thread;
   const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
@@ -1817,20 +1893,7 @@ function renderChat() {
   const home = state.view === 'project';   // its composer starts a thread, and the one behind it is out of sight
   chat.shown = state.view;
   renderThreads();
-  const prompts = {
-    studio: ['Review data quality', 'Suggest a DuckDB query', 'Which columns need attention?'],
-    features: ['Review my feature set', 'Which features could leak the target?', 'Explain fold-local fitting'],
-    lab: ['Refine the experiment goal', 'Review the proposed changes', 'What should I test next?'],
-    production: ['Review this model version', 'How should I check for drift?', 'Plan a rollout'],
-    replay: ['Explain the replay checks', 'What can change a fold score?', 'Review the environment differences'],
-    code: ['Help me edit a pipeline', 'How can I compare custom models?', 'Explain the project environment'],
-    run: ['Why did this model win?', 'Compare the fold scores', 'Check for data leakage'],
-    new: {
-      supervised: ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'],
-      forecast: ['Choose a forecast horizon', 'Explain expanding backtests', 'How do I check seasonality?'],
-      cluster: ['Which inputs should I use?', 'Compare clustering algorithms', 'Explain silhouette scores'],
-    }[state.form.task],
-  }[state.run?.page === 'replay' ? 'replay' : state.view] || (projectRuns().length ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : ['What can MLAgent do?', 'How do I start my first run?', 'Which planner should I use?']);
+  const prompts = starterPrompts();
   chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'Set up your run'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Talk through your data and settings with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">Saved across tools in this thread.</p></li>`;
   if (stick) chatLog.scrollTop = chatLog.scrollHeight;
   updateGoalButton();
@@ -1839,7 +1902,8 @@ function renderChat() {
   $('chat-send').textContent = home ? 'Start thread' : chat.working === null ? 'Send' : 'Queue';
   $('chat-note').textContent = AGENT_NOTES[`${chat.agent} ${prefs.access}`];
   $('chat-scope').textContent = chatScope();
-  chatInput.placeholder = home ? 'Ask about your data or your results, or drop a table to look at together…' : inProject ? 'Ask about the project or the app…' : 'Ask about your data, this run or the app…';
+  chatInput.placeholder = (home ? 'Ask about your data or your results, or drop a table to look at together.' : inProject ? 'Ask about the project or the app.' : 'Ask about your data, this run or the app.')
+    + ' @ names a run or dataset, / lists commands.';
   $('chat-files').innerHTML = chat.files.map((f, i) => `<li class="chip" title="${esc(f)}">${esc(basename(f))}
     <button class="link" data-action="chat-unattach" data-i="${i}" aria-label="Remove ${esc(basename(f))}">&#x2715;</button></li>`).join('');
 }
@@ -2002,8 +2066,9 @@ async function syncChat() {
 
 // Messages wait in the queue until the agent is free; the settings are the ones in force when each was written.
 function enqueue(text, agent = chat.agent) {
-  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + researchContext() + '\n' + threadContext(), access: prefs.access, connections: prefs.connections, ...prefs[agent] });
+  chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + mentions(text) + researchContext() + '\n' + threadContext(), access: prefs.access, connections: prefs.connections, ...prefs[agent] });
   chat.files = [];
+  if (chat.thread === researchKey()) (desk().last ??= {})[researchId()] = Date.now();   // the sidebar puts it first
   pump();
   renderChat();
 }
@@ -2126,7 +2191,7 @@ chatLog.addEventListener('toggle', async (e) => {
   diffs.set(key, entry);
   if (!d.open || entry.html) return;
   try {
-    entry.html = diffHtml(await api.chatDiff(d.dataset.base, d.dataset.head, d.dataset.path));
+    entry.html = diffHtml(await api.chatDiff(d.dataset.base, d.dataset.head, d.dataset.path, d.dataset.repo));
   } catch (err) {
     entry.html = `<span class="dim">${esc(errText(err))}</span>`;
   }
@@ -2178,6 +2243,7 @@ api.onChatEvent((ev) => {
     return;
   }
   if (item.kind === 'artifact' && item.type === 'run') loadLinks();
+  if (item.kind === 'changes' && item.repo) desks.get(item.repo)?.code?.wrote(item.files.map((f) => f.path));
   if (item.kind === 'ask') { chat.asking = thread; renderThreads(); }   // the sidebar says so, whichever thread is open
   if (item.kind === 'done') {
     chat.working = chat.asking = null;
@@ -2271,6 +2337,8 @@ function showChat(visible) {
   document.body.classList.toggle('chat-hidden', !visible);
   document.querySelector('.assistant-toggle').setAttribute('aria-expanded', String(visible));
 }
+const foldSide = (folded) => document.body.classList.toggle('side-folded', folded);
+foldSide(remembered('mlagent.sideFolded', false));
 const narrowWindow = matchMedia('(max-width: 1100px)');
 showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', true));
 
