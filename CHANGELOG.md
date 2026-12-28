@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
 
 - List a project's threads in the sidebar, above its runs, and mark the one the assistant is
   working in. You can switch threads while it works.
