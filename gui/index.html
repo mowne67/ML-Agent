@@ -33,6 +33,11 @@
       <button data-action="settings" data-section="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0Zm6 9v4"/></svg>Connections</button>
       <button data-action="settings" data-section="keys"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3"/></svg>API keys</button>
     </nav>
+    <section class="thread-drawer" aria-labelledby="threads-title">
+      <div class="run-head"><h2 id="threads-title" class="side-label side-title">Threads<span id="thread-count" class="run-count">1</span></h2>
+        <button class="btn" data-action="thread-create" title="New thread" aria-label="New thread">+ New</button></div>
+      <nav id="thread-list" aria-label="Threads"></nav>
+    </section>
     <div class="run-drawer">
       <div class="run-head"><h2 class="side-label side-title">Runs<span id="run-count" class="run-count">0</span></h2>
         <button id="new-run" class="btn" data-action="new" title="New run" aria-label="New run">+ New</button></div>
@@ -144,14 +149,7 @@
     </section>
   </main>
   <aside id="assistant-panel" class="chat" aria-label="Chat with a coding agent">
-    <div class="assistant-title"><span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span><h2><button class="thread-switch" popovertarget="thread-picker" title="Switch thread"><span id="assistant-title">Main</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2>
-    <div id="thread-picker" class="thread-picker" popover>
-      <h3 class="side-title">Threads</h3>
-      <button data-action="thread-create" title="New thread" aria-label="New thread">+</button>
-      <button data-action="thread-branch" title="Branch this thread" aria-label="Branch this thread"></button>
-      <button data-action="thread-delete" title="Delete this thread" aria-label="Delete this thread" hidden></button>
-      <nav id="thread-list" aria-label="Research threads"></nav>
-    </div><button class="btn icon quiet" data-action="thread-history" aria-label="Earlier chats" title="Earlier chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg></button><button class="btn icon quiet" data-action="chat-toggle" aria-label="Hide chat" title="Hide assistant">&#x2715;</button></div>
+    <div class="assistant-title"><span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span><h2 id="assistant-title">Main</h2><button class="btn icon quiet" data-action="thread-history" aria-label="Earlier chats" title="Earlier chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg></button><button class="btn icon quiet" data-action="chat-toggle" aria-label="Hide chat" title="Hide assistant">&#x2715;</button></div>
     <header class="chat-head">
       <select id="chat-agent" aria-label="Agent">
         <option value="claude">Claude Code</option>
@@ -172,9 +170,12 @@
       <label><span>Assistant mode</span><select id="chat-mode"></select></label>
       </div>
       <button class="btn quiet" data-action="settings" data-section="connections">Connections…</button>
+      <button class="btn quiet" data-action="thread-branch">Branch this thread</button>
       <button class="btn quiet" data-action="chat-new">Clear conversation</button>
+      <button class="btn quiet" data-action="thread-delete" hidden>Delete this thread</button>
     </div>
     <p class="chat-scope" id="chat-scope"></p>
+    <nav id="thread-runs" aria-label="Runs linked to this thread"></nav>
     <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
     <form id="chat-form" class="composer">
       <ul id="chat-files" class="chips" aria-label="Attached files"></ul>

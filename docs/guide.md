@@ -152,8 +152,9 @@ queue is kept in memory, so quitting the app drops it after asking. Select an ex
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button beside the app name to switch between dark and light mode. The app
-starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. In narrow windows,
-the assistant starts closed so the dataset and experiment results have room.
+starts in dark mode and remembers your choice. **Assistant** opens or closes the chat panel. It
+starts open, and the app remembers if you close it. In narrow windows, the assistant starts closed so
+the dataset and experiment results have room.
 
 ### Settings
 
@@ -307,14 +308,23 @@ Returning to an open run during the session restores your work in its **Diagnose
 
 ### Threads
 
-The sidebar lists the project's runs; search them there. Threads are conversations, so
-you switch them from the thread name at the top of the assistant. **Main** continues the
-original project conversation. Select a thread to reopen its last tab during the session.
-Use **+** for a fresh thread or **Branch this thread**
-to copy the discussion, linked work, current setup and reference run. Each thread
+A conversation belongs to a thread of the project, not to a run. **Threads**, in the sidebar
+above **Runs**, lists them. **Main** continues the
+original project conversation. Select a thread to open its conversation and its last tab during the session.
+Use **+ New** beside **Threads** for a fresh thread, or **Assistant options** → **Branch this thread**
+to copy the discussion, linked work, current setup and reference run. You can read or start another
+thread while the assistant works; the sidebar marks the one it is working in. Each thread
 has its own setup draft during the session. **New run** returns to that draft.
 Saved datasets, feature sets, code files, runs, project memory and the single pending
 Agent Lab proposal are shared within the project.
+
+Runs belong to the project, so any thread can open any run, and a run can be linked to several
+threads. A run is linked to the thread that started it and to a thread whose assistant looked at
+it. To link one yourself, open the run and choose **Link to a thread…** under its title. The
+threads it is linked to are listed there: select one to open it beside the run, or **×** to unlink it.
+Unlinking removes the run's cards from that conversation and leaves the run alone. A number in the sidebar says how many runs
+a thread is linked to, and the top of the assistant lists them.
+
 **Delete this thread**, beside **Branch this thread**, moves the open thread's conversation to
 the Trash and drops its open Agent Lab proposal. What was saved from it stays in the project, and its branches stay in the list. **Main** cannot
 be deleted. Empty it with **Clear conversation** in **Assistant options**.
