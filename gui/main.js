@@ -254,6 +254,8 @@ async function separate(dir) {
   if (!run.partitions) return 'the earlier run did not record its validation rows';
   libraries ??= collectJson(['environment']).catch((error) => { libraries = null; throw error; });
   const now = await libraries, moved = Object.keys(now).filter((name) => then[name] && then[name] !== now[name]);
+  const torch = engine.state().version;
+  if (torch && run.experiments.some((e) => e.engine && e.engine.torch !== torch)) moved.push('PyTorch');
   return moved.length ? `scores can move with ${moved.join(', ')}, updated since the earlier run` : null;
 }
 function finishedRun(project, dir) {
@@ -1166,6 +1168,8 @@ function open(root) {
   const uv = path.join(process.resourcesPath, 'engine', 'uv');   // the packaged app carries it; a checkout has its own
   developer = require('./developer.cjs').developer({root:ROOT,projects,python:PYTHON,runs:RUNS,dialog,shell,uv:fs.existsSync(uv)?uv:'uv',
     send: event => { if (win && !win.isDestroyed()) win.webContents.send('developer-event',event); }});
+  engine = require('./engines.cjs').engines({root:ROOT,python:PYTHON,uv:fs.existsSync(uv)?uv:'uv',
+    onChange: state => { if (win && !win.isDestroyed()) win.webContents.send('engine-event',state); }});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',event=>event.preventDefault());
   win.webContents.on('will-prevent-unload',event=>{
@@ -1218,6 +1222,12 @@ function training() {
 ipcMain.handle('update-state', () => updates?.state());
 ipcMain.handle('version', () => ({ version: app.getVersion(), updates: !!updates }));
 ipcMain.handle('update-check', async () => ({ problem: await updates?.check(), state: updates?.state() }));
+let engine;
+ipcMain.handle('engine', (_e, action) => {
+  if (!['state', 'install', 'cancel', 'remove'].includes(action)) throw new Error('Unknown action.');
+  if (action === 'remove' && training()) throw new Error('A run is still training. Remove PyTorch when it finishes.');
+  return engine[action]();
+});
 const keys = require('./keys.cjs');
 ipcMain.handle('keys', () => keys.status(ROOT));
 ipcMain.handle('save-key', (_e, name, value) => keys.save(ROOT, name, value));
@@ -1254,7 +1264,7 @@ app.on('before-quit', (event) => {
   if (turn) turn.proc.kill('SIGTERM');
 });
 app.on('will-quit',()=>{
-  production?.close();replays?.close();
+  production?.close();replays?.close();engine?.cancel();
   if (updates?.state()?.ready && !training()) updates.install();
   if (restarting) app.relaunch();
 });

@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from . import ensemble, policy, tools, report, reproduce, features
+from .engines import torch_version
 from .persistence import dataset_id, environment, libraries, run_lease, write_json
 from .experiments import Component, ManualPlanner
 from .search import OptunaPlanner, Pruned
@@ -159,6 +160,9 @@ def extend(df: pd.DataFrame, planner, out_dir: Path, on_event=None, *, max_exper
         if dataset_id(df) != done["dataset_id"]:
             raise ValueError("The data changed since this run, so new scores could not be compared with it. Start a new run.")
         then, now = libraries(recipe["environment"]), libraries(environment())
+        if now_torch := torch_version():   # only counts for a run that trained with it; without it, other models can still join
+            then |= next((e["engine"] for e in done["experiments"] if e.get("engine", {}).get("torch", now_torch) != now_torch), {})
+            now["torch"] = now_torch
         moved = [f"{name} {then[name]} is now {now[name]}" for name in then if then[name] != now[name]]
         if moved:
             raise ValueError(f"New scores could not be compared with this run: {', '.join(moved)}. Start a new run.")
@@ -453,6 +457,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                                      groups=groups, ordered=ordered,
                                      prune=planner.check if sweep and record["stage"] == "iterate" else None,
                                      predictions=out_dir / f"oof-{record['id']}.parquet")
+            if ExperimentPlan(**record["plan"]).uses_torch():
+                record["engine"] = {"torch": torch_version()}
             if goals:
                 record["meets_goals"] = goals.meets(record)
             record["status"] = "ok"

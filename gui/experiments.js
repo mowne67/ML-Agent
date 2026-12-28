@@ -385,6 +385,12 @@ function bindExperiments() {
         render(); main.scrollTop=0; return;
       }
     }
+    const waits = torch.version ? -1 : d.queue.candidates.findIndex(c=>usesTorch(c.plan));
+    if (waits>=0) {
+      update(waits);
+      d.error='Candidate #'+(waits+1)+' needs PyTorch. Install it in Settings, under Engines, or switch its engine to Built-in.';
+      render(); main.scrollTop=0; return;
+    }
     d.error='';
     // A queue that holds suggestions is their approval, so the decision is saved with the run.
     if (p?.dir===run.dir && suggestionsLeft(p,run)) return sendLab('approve',{id:p.id,reason:labState().reason,queue:d.queue,budget:d.budget});

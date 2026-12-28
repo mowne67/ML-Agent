@@ -9,6 +9,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mlagent-workspace-'));
 app.setPath('userData', path.join(root, 'profile'));
 fs.symlinkSync(path.resolve('mlagent'), path.join(root, 'mlagent'), 'dir');
 fs.symlinkSync(path.resolve('.venv'), path.join(root, '.venv'), 'dir');
+if (fs.existsSync('engines')) fs.symlinkSync(path.resolve('engines'), path.join(root, 'engines'), 'dir');
 fs.cpSync('gui', path.join(root, 'gui'), { recursive: true, filter: f => path.basename(f) !== 'node_modules' });
 // Stub the provider boundary so this test never invokes a user's agent or login.
 const child = require('node:child_process');
@@ -460,6 +461,41 @@ app.whenReady().then(async () => {
   await exec("(el => { el.value = 'tanh'; el.dispatchEvent(new Event('change',{bubbles:true})); })(document.querySelector('[data-set=activation]'))");
   assert.match(await exec("document.querySelector('.xp-entry[aria-pressed=true]').textContent"), /Neural network\s*64-32 tanh/);
   assert.match(await exec("document.querySelector('network-editor output').textContent"), /≈ [\d,.]+ weights/);
+
+  // PyTorch adds settings to each layer. Without it the queue waits and says where to get it; going back drops them.
+  const change = (what, value) => exec(`(el => { el.${typeof value === 'boolean' ? 'checked' : 'value'} = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change',{bubbles:true})); })(document.querySelector('network-editor [data-${what}]'))`);
+  const layers = [{ units:64, dropout:.1, batch_norm:true }, { units:32, activation:'gelu' }];
+  const torch = await exec("api.engine('state')");
+  async function deepen() {
+    await change('set=engine', 'pytorch');
+    await change('layer=dropout', '10');
+    await change('layer=batch_norm', true);
+    await press('=select][data-i="1"');
+    await change('layer=activation', 'gelu');
+  }
+  assert.ok(await exec("!document.querySelector('[data-layer]')"), 'the built-in engine has one setting per layer');
+  await exec("showEngine({ version:'', busy:false, line:'', error:'' })");
+  await deepen();
+  assert.deepEqual(await net(), { layers, activation:'tanh', early_stopping:false, engine:'pytorch' });
+  assert.match(await exec("document.querySelector('.xp-entry[aria-pressed=true]').textContent"), /64-32 tanh\/gelu dropout batch norm PyTorch/);
+  assert.match(await exec("document.querySelector('network-editor .note').textContent"), /not installed/);
+  await exec("$('xp-form').requestSubmit()");
+  assert.match(await exec("document.querySelector('.xp .error').textContent"), /needs PyTorch/);
+  assert.ok(!(await exec("state.live")));
+  await exec("document.querySelector('network-editor .note button').click()");
+  await until("state.view === 'settings' && $('torch-button').checkVisibility()");
+  assert.equal(await exec("$('torch-button').textContent"), 'Install');
+  await exec("showEngine({ version:'2.16.0', busy:false, line:'', error:'' })");
+  assert.match(await exec("$('torch-name').textContent + $('torch-button').textContent"), /2\.16\.0Remove/);
+  if (process.env.MLAGENT_TEST_SHOTS) fs.writeFileSync(path.join(process.env.MLAGENT_TEST_SHOTS, 'engines.png'), (await win.webContents.capturePage()).toPNG());
+  await exec("document.querySelector('[data-action=settings-back]').click()");
+  await until("document.querySelector('network-editor')");
+  assert.ok(await exec("!document.querySelector('network-editor .note')"));
+  await change('set=engine', 'sklearn');
+  assert.deepEqual(await net(), { layers:[{ units:64 }, { units:32 }], activation:'tanh', early_stopping:false });
+  // Where PyTorch is installed, the run below trains with it.
+  await exec(`showEngine(${JSON.stringify(torch)})`);
+  if (torch.version) { await press('=select][data-i="0"'); await deepen(); }
   if (process.env.MLAGENT_TEST_SHOTS) {
     await exec("document.querySelector('network-editor').scrollIntoView({block:'center'})");
     for (const theme of ['dark','light']) {
@@ -487,7 +523,8 @@ app.whenReady().then(async () => {
   assert.equal(await exec("state.run.experiments.length"),5);
   assert.deepEqual(await exec("state.run.rounds.map(r => [r.planner, r.from])"), [['fake', 0], ['manual', 2]]);
   assert.equal(await exec("rowOf(state.run).round"), false);
-  assert.deepEqual(await exec("(e => [e.status, e.plan.network.activation, e.plan.network.layers.length])(state.run.experiments[4])"), ['ok','tanh',2]);
+  assert.deepEqual(await exec("(e => [e.status, e.plan.network.activation, e.plan.network.layers, e.engine?.torch || ''])(state.run.experiments[4])"),
+    ['ok', 'tanh', torch.version ? layers : [{ units:64 }, { units:32 }], torch.version]);
   assert.equal(await exec('state.run.config.features.steps[0].name'), 'interaction');
   assert.match(await exec("state.run.selection"),/No candidate/);
   assert.equal(await exec('state.run.experiments[2].tags'),'candidate');

@@ -29,6 +29,7 @@
       <button data-action="settings" data-section="general"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>General</button>
       <button data-action="settings" data-section="appearance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.7 0 2.3-1.2 1.7-2.5-.7-1.6.2-3 2-3H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z"/><path d="M7.5 12h.01M9.5 8h.01M14.5 8h.01"/></svg>Appearance</button>
       <button data-action="settings" data-section="runs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>New runs</button>
+      <button data-action="settings" data-section="engines"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="7" r="2"/><circle cx="5" cy="17" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><path d="m6.7 8 3.6 3M6.7 16l3.6-3M14 12h3"/></svg>Engines</button>
       <button data-action="settings" data-section="assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg>Assistant</button>
       <button data-action="settings" data-section="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0Zm6 9v4"/></svg>Connections</button>
       <button data-action="settings" data-section="keys"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3"/></svg>API keys</button>
@@ -104,6 +105,15 @@
         <label class="setting"><span>Start from earlier runs<small>Tries the best settings found so far on the same table and target first.</small></span><input type="checkbox" name="reuse"></label>
       </form>
       <button class="btn" data-action="runs-reset">Restore defaults</button>
+    </section>
+    <section data-section="engines" aria-labelledby="engines-title">
+      <h1 id="engines-title">Engines</h1>
+      <p class="dim">Optional libraries that train neural networks. The built-in engine works without them.</p>
+      <div class="setting-group">
+        <div class="setting"><span><b id="torch-name">PyTorch</b><small>Adds dropout, batch normalization, more activations and a separate activation for each layer. It has its own folder, so app updates keep it and your other models are not affected. <span id="torch-size"></span></small>
+          <small id="torch-line" role="status"></small><small id="torch-error" class="error" role="alert"></small></span>
+          <button class="btn" id="torch-button" data-action="engine"></button></div>
+      </div>
     </section>
     <section data-section="assistant" aria-labelledby="assistant-settings-title">
       <h1 id="assistant-settings-title">Assistant</h1>

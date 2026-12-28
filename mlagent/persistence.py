@@ -13,6 +13,8 @@ from uuid import uuid4
 
 import pandas as pd
 
+from .engines import torch_version
+
 
 def write_json(path: Path, value: dict) -> None:
     from .tools import _jsonable
@@ -73,6 +75,8 @@ def earlier_runs(folder: Path, cfg, metric: str, dataset: str) -> dict | None:
                 continue
             if split and old.get('folds') == cfg.folds:
                 tried.add(e['plan_hash'])
+            if e.get('engine') and not torch_version():   # the gate would turn it away
+                continue
             # Only what the plan dropped by choice. Today's profile decides the rest.
             drop = sorted(set(e['plan']['drop_columns']) - set(record['profile']['excluded']))
             rows.append({'run': path.parent.name, 'score': e['score'], 'clean': split,
