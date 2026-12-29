@@ -72,11 +72,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mlagent", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    analysis = sub.add_parser("analyze", help="forecast or cluster a dataset")
-    analysis.add_argument("task", choices=["forecast", "cluster"])
+    analysis = sub.add_parser("analyze", help="forecast, cluster or read the texts of a dataset")
+    analysis.add_argument("task", choices=["forecast", "cluster", "text"])
     analysis.add_argument("data")
     analysis.add_argument("--options", type=json.loads, required=True)
     analysis.add_argument("--out", required=True)
+    sub.add_parser("embeddings", help="download the model behind text embeddings, about 90 MB")
     sub.add_parser("experiment-options", help="describe available hyperparameters")
     r = sub.add_parser("run", help="profile, search and package a predictor")
     r.add_argument("data", nargs="?", help="path to CSV, Parquet or XLSX, kaggle:owner/dataset[/file], or demo:<sklearn dataset>")
@@ -214,6 +215,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "environment":
         from .persistence import environment, libraries
         print(json.dumps(libraries(environment())))
+        return 0
+    if args.command == "embeddings":
+        from .engines import ENCODER, fetch_encoder
+        fetch_encoder()
+        print(ENCODER)
         return 0
     if args.command == "experiment-options":
         print(json.dumps(HYPERPARAM_BOUNDS))
@@ -422,7 +428,8 @@ def _report(events, out_dir, target, train) -> int:
 def _profile(args) -> int:
     df = load_frame(args.data)
     if args.target is None:
-        out = {"columns": [str(c) for c in df.columns], "n_rows": len(df)}
+        out = {"columns": [str(c) for c in df.columns], "n_rows": len(df),
+               "text": [str(c) for c in df.columns if df[c].dtype.kind not in "biufc" and tools._kind(df[c]) == "text"]}
     else:
         cfg = RunConfig(target=args.target, task=_task(args), holdout=args.holdout, folds=args.folds, seed=args.seed,
                         group_col=args.group_col or None, time_col=args.time_col or None,

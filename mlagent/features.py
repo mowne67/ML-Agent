@@ -10,7 +10,8 @@ from sklearn.feature_selection import SelectKBest, f_classif, f_regression
 BINARY = {"product": operator.mul, "ratio": operator.truediv, "difference": operator.sub, "sum": operator.add}
 DATES = {"year", "month", "day", "dayofweek", "hour"}
 HISTORY = {"lag", "rolling"}
-OPS = set(BINARY) | DATES | HISTORY | {"length", "words", "missing", "log", "bins", "frequency", "formula"}
+PAIRS = set(BINARY) | {"similarity"}
+OPS = PAIRS | DATES | HISTORY | {"length", "words", "missing", "log", "bins", "frequency", "formula"}
 ARITHMETIC = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 
 
@@ -66,6 +67,8 @@ def validate(recipe, profile, time_col):
                 raise ValueError(f"{col} is unavailable or excluded. Review the input columns.")
             if op in set(BINARY) | HISTORY | {"log", "bins", "formula"} and cols[col]["dtype"] != "numeric":
                 raise ValueError(f"{name} requires numeric inputs.")
+            if op == "similarity" and cols[col]["dtype"] == "numeric":
+                raise ValueError(f"{name} compares two texts.")
         if op in HISTORY and not time_col:
             raise ValueError("Choose future data and a time column to use history features.")
         if op in HISTORY | {"bins"}:
@@ -91,7 +94,7 @@ def derived_only(steps):
 
 
 def sources(step):
-    return [step.get("column"), step.get("other")] if step.get("op") in BINARY else [step.get("column")]
+    return [step.get("column"), step.get("other")] if step.get("op") in PAIRS else [step.get("column")]
 
 
 def clock(series):
@@ -113,6 +116,9 @@ class Engineer(TransformerMixin, BaseEstimator):
             s = X[step["column"]]
             if op == "bins":
                 self.learned_[key] = np.unique(s.quantile(np.arange(1, step["value"]) / step["value"]).dropna())
+            elif op == "similarity":
+                from .text import strings, vectorizer
+                self.learned_[key] = vectorizer(strings(s) + strings(X[step["other"]]), ngram_range=(1, 1))
             elif op == "frequency":
                 self.learned_[key] = s.value_counts(normalize=True).to_dict()
             elif op in HISTORY:
@@ -138,6 +144,12 @@ class Engineer(TransformerMixin, BaseEstimator):
                 v = s.astype("string").str.len()
             elif op == "words":
                 v = s.astype("string").str.count(r"\S+")
+            elif op == "similarity":
+                from .text import strings
+                terms, (a, b) = self.learned_[key], (strings(s), strings(X[step["other"]]))
+                # Both sides have length one, so this is the cosine of the angle between them.
+                v = pd.Series(0.0 if terms is None else np.asarray(
+                    terms.transform(a).multiply(terms.transform(b)).sum(axis=1)).ravel(), index=X.index)
             elif op == "log":
                 v = np.log1p(s.where(s >= 0))
             elif op == "bins":

@@ -83,6 +83,9 @@ app.whenReady().then(async () => {
       assert.ok(fits(at), 'frames its part, with the card in view beside it: ' + JSON.stringify({ size, ...at }));
     }
   }
+  await exec("showTourStep(1); $('tour-next').focus(); $('tour-next').click()");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await exec("document.activeElement.id"), 'tour-next', 'the keyboard stays on Next from step to step');
   await exec("showTourStep(tourSteps.length - 1); $('tour-next').click()");
   await until("!$('tour').open && remembered('mlagent.tour') === 'done' && !document.documentElement.dataset.tour");
   await exec("openPalette(); $('command').value = 'take the tour'; searchCommands(); $('results').querySelector('button').click()");
@@ -237,6 +240,37 @@ app.whenReady().then(async () => {
   assert.ok(await exec("!state.form.data && main.querySelector('[data-action=restore-setup]')"));
   await exec("main.querySelector('[data-action=restore-setup]').click()");
   assert.ok(await exec("main.querySelector('.analysis-result svg')"));
+  await exec("actions['reset-setup']()");
+  // A column of texts is found by itself. A job that needs an engine says so, and the others run without one.
+  const textPath=path.join(root, 'reviews.csv');
+  const said=['the parcel came late and the box was crushed','lovely soup and very friendly people at the door','my invoice was wrong and nobody answers the phone'];
+  fs.writeFileSync(textPath, 'id,review,stars\n'+Array.from({length:60},(_,i)=>`${i},${said[i%3]} on day ${i},${1+i%5}`).join('\n'));
+  await exec(`setData(${JSON.stringify(textPath)})`);
+  await exec(`(() => {const select=document.querySelector('[data-field=task]');select.value='text';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  assert.equal(await exec("$('analysis-form').elements.column.value"), 'review');
+  const models = await exec("api.engine('state','text')");
+  await exec("showEngine('text', { version:'', busy:false, line:'', error:'' })");
+  await input('[name=job]', 'labels');
+  assert.match(await exec("$('analysis-form').textContent"), /Text models are not installed yet/);
+  assert.ok(await exec("$('analysis-form').querySelector('[type=submit]').disabled"));
+  await exec("showEngine('text', { version:'5', busy:false, line:'', error:'' })");
+  assert.match(await exec("main.querySelector('.analysis-feedback').textContent"), /at least two labels/);
+  await input('[name=labels]', 'delivery, billing');
+  assert.ok(await exec("!$('analysis-form').querySelector('[type=submit]').disabled && !$('analysis-form').querySelector('[data-engine-note]')"));
+  await exec(`showEngine('text', ${JSON.stringify(models)})`);
+  await input('[name=job]', 'keywords');
+  assert.equal(await exec("$('analysis-form').requestSubmit(); main.querySelector('[data-action=analysis-cancel]').disabled"), false);
+  await until("!state.form.busy");
+  assert.equal(await exec("state.form.error"), null);
+  assert.match(await exec("main.querySelector('.analysis-result').textContent"), /Pick out keywords[\s\S]*Read review in 60 rows/);
+  assert.ok(await exec("[...main.querySelectorAll('.text-result .ev-scroll')].every(t => t.scrollWidth <= t.clientWidth)"), 'the answers are in view beside the texts');
+  if (process.env.MLAGENT_TEST_SHOTS) fs.writeFileSync(path.join(process.env.MLAGENT_TEST_SHOTS, 'text.png'), (await win.webContents.capturePage()).toPNG());
+  await exec("main.querySelector('[data-action=analysis-open]').click()");
+  await until("state.view === 'studio' && !studioState().busy && studioState().meta");
+  assert.ok(await exec("studioState().meta.columns.some(c => (c.name || c) === 'keywords')"));
+  await exec("window.confirm = () => true; actions['studio-delete']({ dataset: {} })");
+  await until("!studioState().busy && !studioState().library.length");
+  await exec("actions.library(), openTab('new')");
   await exec("actions['reset-setup']()");
   // A rating is taken as categories until someone says that it is a number.
   const ratingPath=path.join(root, 'rating.csv');
@@ -494,7 +528,7 @@ app.whenReady().then(async () => {
   // PyTorch adds settings to each layer. Without it the queue waits and says where to get it; going back drops them.
   const change = (what, value) => exec(`(el => { el.${typeof value === 'boolean' ? 'checked' : 'value'} = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change',{bubbles:true})); })(document.querySelector('network-editor [data-${what}]'))`);
   const layers = [{ units:64, dropout:.1, batch_norm:true }, { units:32, activation:'gelu' }];
-  const torch = await exec("api.engine('state')");
+  const torch = await exec("api.engine('state','pytorch')");
   async function deepen() {
     await change('set=engine', 'pytorch');
     await change('layer=dropout', '10');
@@ -503,7 +537,7 @@ app.whenReady().then(async () => {
     await change('layer=activation', 'gelu');
   }
   assert.ok(await exec("!document.querySelector('[data-layer]')"), 'the built-in engine has one setting per layer');
-  await exec("showEngine({ version:'', busy:false, line:'', error:'' })");
+  await exec("showEngine('pytorch', { version:'', busy:false, line:'', error:'' })");
   await deepen();
   assert.deepEqual(await net(), { layers, activation:'tanh', early_stopping:false, engine:'pytorch' });
   assert.match(await exec("document.querySelector('.xp-entry[aria-pressed=true]').textContent"), /64-32 tanh\/gelu dropout batch norm PyTorch/);
@@ -512,10 +546,10 @@ app.whenReady().then(async () => {
   assert.match(await exec("document.querySelector('.xp .error').textContent"), /needs PyTorch/);
   assert.ok(!(await exec("state.live")));
   await exec("document.querySelector('network-editor .note button').click()");
-  await until("state.view === 'settings' && $('torch-button').checkVisibility()");
-  assert.equal(await exec("$('torch-button').textContent"), 'Install');
-  await exec("showEngine({ version:'2.16.0', busy:false, line:'', error:'' })");
-  assert.match(await exec("$('torch-name').textContent + $('torch-button').textContent"), /2\.16\.0Remove/);
+  await until("state.view === 'settings' && document.querySelector('[data-kind=pytorch] button').checkVisibility()");
+  assert.equal(await exec("document.querySelector('[data-kind=pytorch] button').textContent"), 'Install');
+  await exec("showEngine('pytorch', { version:'2.16.0', busy:false, line:'', error:'' })");
+  assert.match(await exec("document.querySelector('[data-kind=pytorch]').textContent"), /PyTorch 2\.16\.0[\s\S]*Remove/);
   if (process.env.MLAGENT_TEST_SHOTS) fs.writeFileSync(path.join(process.env.MLAGENT_TEST_SHOTS, 'engines.png'), (await win.webContents.capturePage()).toPNG());
   await exec("document.querySelector('[data-action=settings-back]').click()");
   await until("document.querySelector('network-editor')");
@@ -523,7 +557,7 @@ app.whenReady().then(async () => {
   await change('set=engine', 'sklearn');
   assert.deepEqual(await net(), { layers:[{ units:64 }, { units:32 }], activation:'tanh', early_stopping:false });
   // Where PyTorch is installed, the run below trains with it.
-  await exec(`showEngine(${JSON.stringify(torch)})`);
+  await exec(`showEngine('pytorch', ${JSON.stringify(torch)})`);
   if (torch.version) { await press('=select][data-i="0"'); await deepen(); }
   if (process.env.MLAGENT_TEST_SHOTS) {
     await exec("document.querySelector('network-editor').scrollIntoView({block:'center'})");

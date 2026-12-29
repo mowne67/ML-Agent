@@ -44,7 +44,8 @@ from sklearn.svm import LinearSVC, LinearSVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.utils.metaestimators import available_if
 
-from .planner import MAX_ONEHOT_CARDINALITY, ExperimentPlan
+from .planner import MAX_ONEHOT_CARDINALITY, ExperimentPlan, text_inputs
+from .text import Encoder, ReadRow, TextVectors, strings, unspaced, vectorizer
 
 LEAKAGE_THRESHOLD = 0.999
 LEAKAGE_SCAN_ROWS = 20_000
@@ -385,8 +386,9 @@ def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: 
         if kind:
             info |= {"kind": kind, "offer": _parts(X[c], kind)}
 
-    identifiers = [c for c in X.columns if _is_identifier(X[c], columns[c], len(df))]
     constants = [c for c, i in columns.items() if i["n_unique"] <= 1]
+    texts = [c for c, i in columns.items() if i.get("kind") == "text" and c not in constants]
+    identifiers = [c for c in X.columns if c not in texts and _is_identifier(X[c], columns[c], len(df))]
     # A shallow regression tree can underfit even a verbatim copy of the target.
     # Compare all rows before the statistical scan takes a sample.
     copies = {c for c in X if X[c].equals(y) or (
@@ -407,8 +409,9 @@ def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: 
         "constants": constants,
         "leakage_candidates": leakage,
         "excluded": sorted(set(identifiers) | set(constants) | set(leakage)),
+        **({"text": [c for c in texts if c not in leakage]} if set(texts) - set(leakage) else {}),
         # What each flagged column does to the target, so a person can judge it. Never sent to a planner.
-        "evidence": {c: _evidence(X[c], y, task) for c in leakage},
+        "evidence": {c: _evidence(X[c], y, task, columns[c].get("kind") == "text" and c not in copies) for c in leakage},
     }
     if task == "classification":
         counts = y.value_counts(dropna=False)
@@ -441,7 +444,8 @@ def _kind(series: pd.Series) -> str | None:
             and pd.to_datetime(sample, errors="coerce", format="mixed", utc=True).notna().mean() >= .95):
         return "date"
     # Sentences rarely repeat. Names and addresses of a few words that do are categories.
-    if sample.str.count(r"\S+").median() >= 4 and values.nunique() >= len(values) / 2:
+    if ((sample.str.count(r"\S+").median() >= 4 or unspaced(sample.tolist()) and sample.str.len().median() >= 8)
+            and values.nunique() >= len(values) / 2):
         return "text"
     return None
 
@@ -463,10 +467,18 @@ def why_excluded(prof: dict, column: str) -> str:
     return "constant"
 
 
-def _evidence(x: pd.Series, y: pd.Series, task: str) -> dict:
+def _evidence(x: pd.Series, y: pd.Series, task: str, text: bool = False) -> dict:
     """The target inside each value of one column: [value, answer, share or None, rows]."""
     missing = x.isna()
-    if is_numeric_dtype(x) and not is_bool_dtype(x) and x.nunique() > 6:
+    if text:
+        # No two texts are alike, so compare the rows with and without the word that gives the answer away.
+        terms = vectorizer(strings(x), ngram_range=(1, 1), max_features=2000, binary=True)
+        tree = (DecisionTreeRegressor if task == "regression" else DecisionTreeClassifier)(max_depth=1, random_state=0)
+        at = max(0, tree.fit(terms.transform(strings(x)), y).tree_.feature[0])
+        word = terms.get_feature_names_out()[at]
+        group = pd.Series((terms.transform(strings(x))[:, [at]].toarray()[:, 0] > 0).astype(int), index=x.index)
+        order, label = [1, 0], {1: f"contains “{word}”", 0: "does not"}
+    elif is_numeric_dtype(x) and not is_bool_dtype(x) and x.nunique() > 6:
         # Cut where a small tree would, so the groups show the pattern that raised the flag.
         tree = (DecisionTreeRegressor if task == "regression" else DecisionTreeClassifier)(max_leaf_nodes=5, random_state=0)
         tree.fit(x[~missing].to_frame().to_numpy(float), y[~missing])
@@ -536,18 +548,20 @@ def _leakage_scan(X, y, task, columns, skip, seed, groups=None, ordered=False) -
     for c in X.columns:
         if c in skip:
             continue
+        text = columns[c].get("kind") == "text"
         est = (
             DecisionTreeRegressor(max_depth=3, random_state=seed)
             if task == "regression"
             else DecisionTreeClassifier(max_depth=3, random_state=seed)
         )
-        steps = [("impute", SimpleImputer(strategy="median"))] if columns[c]["dtype"] == "numeric" else [
+        # A text can hold the answer too, such as a note that starts with "Cancelled:".
+        steps = [("words", TextVectors())] if text else [("impute", SimpleImputer(strategy="median"))] if columns[c]["dtype"] == "numeric" else [
             ("impute", SimpleImputer(strategy="most_frequent")),
             ("encode", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1)),
         ]
         pipe = Pipeline(steps + [("model", est)])
         try:
-            score = float(np.mean(cross_val_score(pipe, X[[c]], y, cv=cv, scoring=scoring)))
+            score = float(np.mean(cross_val_score(pipe, X[c] if text else X[[c]], y, cv=cv, scoring=scoring)))
         except Exception:
             continue  # a column the detector cannot handle is not evidence of a leak
         if np.isfinite(score) and score >= LEAKAGE_THRESHOLD:
@@ -589,8 +603,9 @@ def build(plan: ExperimentPlan, prof: dict, seed: int = 0) -> Pipeline:
         return Pipeline([("model", VotingClassifier(parts, voting="soft", weights=weights)
                           if prof["task"] == "classification" else VotingRegressor(parts, weights=weights))])
     drop = set(plan.drop_columns)
+    texts = text_inputs(prof, plan) if plan.encode_text != "category" or plan.model == "transformer" else []
     numeric = [c for c, i in prof["columns"].items() if i["dtype"] == "numeric" and c not in drop]
-    categorical = [c for c, i in prof["columns"].items() if i["dtype"] == "categorical" and c not in drop]
+    categorical = [c for c, i in prof["columns"].items() if i["dtype"] == "categorical" and c not in drop and c not in texts]
 
     from .features import Engineer, SelectBest, derived_only, sources
     recipe = prof.get("features") or {}
@@ -605,6 +620,13 @@ def build(plan: ExperimentPlan, prof: dict, seed: int = 0) -> Pipeline:
         numeric = [c for c in numeric if c not in hidden]
         categorical = [c for c in categorical if c not in hidden]
         numeric.extend(step["name"] for step in steps)
+    if plan.model == "transformer":
+        pipeline.append(("pre", ReadRow([*texts, *numeric, *categorical])))
+        model = _estimator(plan, prof["task"], seed)
+        if plan.balance != "none":
+            from .models import ManagedClassifier
+            model = ManagedClassifier(model, plan.balance, seed)
+        return Pipeline([*pipeline, ("model", model)])
     num_steps = [("impute", SimpleImputer(strategy=plan.impute_numeric, keep_empty_features=bool(steps)))]
     if plan.scale == "standard":
         num_steps.append(("scale", StandardScaler()))
@@ -617,7 +639,8 @@ def build(plan: ExperimentPlan, prof: dict, seed: int = 0) -> Pipeline:
     cat_steps = [("impute", SimpleImputer(strategy="most_frequent")), ("encode", encoder)]
 
     pre = ColumnTransformer(
-        [("num", Pipeline(num_steps), numeric), ("cat", Pipeline(cat_steps), categorical)],
+        [("num", Pipeline(num_steps), numeric), ("cat", Pipeline(cat_steps), categorical),
+         *((f"text{i}", TextVectors(plan.encode_text, plan.model not in SPARSE, seed), c) for i, c in enumerate(texts))],
         remainder="drop",
     )
     pipeline.append(("pre", pre))
@@ -631,9 +654,16 @@ def build(plan: ExperimentPlan, prof: dict, seed: int = 0) -> Pipeline:
     return Pipeline(pipeline)
 
 
+SPARSE = ("logreg", "ridge", "linear_svc")   # take a column for every word as it is
+
+
 def _estimator(plan: ExperimentPlan, task: str, seed: int):
     hp = dict(plan.hyperparams)
     classify = task == "classification"
+
+    if plan.model == "transformer":
+        from .text import FineTunedClassifier, FineTunedRegressor
+        return (FineTunedClassifier if classify else FineTunedRegressor)(seed=seed, **_ints(hp, "max_iter", "batch_size"))
 
     if plan.model == "hist_gbdt":
         cls = HistGradientBoostingClassifier if classify else HistGradientBoostingRegressor
@@ -708,7 +738,8 @@ def evaluate(pipe, X, y, task, metric, seed=0, folds=5, groups=None, ordered=Fal
     sample = X.iloc[: min(1000, len(X))]
 
     start = time.perf_counter()
-    fold_model.predict(sample)
+    with Encoder.fresh():
+        fold_model.predict(sample)
     elapsed_ms = (time.perf_counter() - start) * 1000
 
     # Measure a fitted fold pipeline, without fitting on the holdout.
@@ -782,6 +813,31 @@ def explain(pipe, X, y, task, metric, seed=0, top=15, groups=None, ordered=False
         key=lambda r: -r["importance"],
     )
     return ranked[:top]
+
+
+def telling_words(X, y, prof: dict, columns, top: int = 10) -> dict:
+    """The words that lean most towards each class, or towards a high and a low number. They come from a
+    linear model of its own on each text column, so they describe the data rather than the winner."""
+    found = {}
+    for column in columns:
+        texts = strings(X[column])
+        terms = vectorizer(texts, max_features=20_000)
+        if terms is None:
+            continue
+        table, words = terms.transform(texts), terms.get_feature_names_out()
+        if prof["task"] == "regression":
+            weights, names = Ridge(random_state=0).fit(table, y).coef_.reshape(1, -1), ["higher"]
+        else:
+            model = LogisticRegression(max_iter=500, random_state=0).fit(table, y)
+            weights, names = model.coef_, [str(c) for c in model.classes_]
+        if len(weights) == 1:   # one direction: its two ends are the two answers
+            weights = np.vstack((-weights[0], weights[0]))
+            names = ["lower", "higher"] if prof["task"] == "regression" else names
+        size = prof.get("class_balance", {})
+        rows = sorted(range(len(names)), key=lambda i: -size.get(names[i], 0))[:8]   # the largest classes
+        found[column] = [[names[i], [str(words[j]) for j in np.argsort(-weights[i], kind="stable")[:top] if weights[i][j] > 0]]
+                         for i in rows]
+    return found
 
 
 # ------------------------------------------------------------------------ package

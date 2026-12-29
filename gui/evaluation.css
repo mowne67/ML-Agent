@@ -45,7 +45,7 @@
 .what-input { margin-top: 14px; }
 .what-input label { display: grid; grid-template-columns: minmax(0,1fr) minmax(90px,38%); gap: 12px; align-items: center; overflow-wrap: anywhere; }
 .what-input label.wide { grid-template-columns: minmax(0,1fr); gap: 6px; }
-.what-input :is(input:not([type=range]),select) { width: 100%; min-width: 0; min-height: 32px; padding: 5px 9px; font: 13px var(--sans); color: var(--fg); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+.what-input :is(input:not([type=range]),select,textarea) { width: 100%; min-width: 0; min-height: 32px; padding: 5px 9px; font: 13px var(--sans); color: var(--fg); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
 .what-input input[type=range] { display: block; width: 100%; margin: 6px 0 0; accent-color: var(--signal); }
 .whatif details { margin-top: 18px; }
 .whatif summary { cursor: pointer; color: var(--dim); }

@@ -1,4 +1,4 @@
-// Installing PyTorch into its own folder, with stand-ins for uv and Python.
+// Installing PyTorch and the other engines, each into its own folder, with stand-ins for uv and Python.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
@@ -39,5 +39,17 @@ test('installs, reports failures, cancels and removes', { skip: process.platform
     setTimeout(() => engine.cancel(), 100);
     assert.deepEqual(await done, { version: '', busy: false, line: '', error: '' }, 'stopping it yourself is no error');
     assert.ok(!fs.existsSync(folder));
+
+    // Text embeddings are one file that the engine's own Python fetches, so uv has no part in it.
+    script('exit 1');
+    const python = path.join(root, 'python'), own = path.join(root, 'engines', 'embeddings');
+    fs.writeFileSync(python, `#!/bin/sh\necho "$*" >> "${log}"; mkdir -p "${own}"; echo model > "${own}/model.onnx"; echo MiniLM\n`, { mode: 0o755 });
+    let ready;
+    const model = engines({ root, python, uv, kind: 'embeddings', onChange: (s) => { if (!s.busy) ready?.(s); } });
+    const fetched = new Promise((resolve) => { ready = resolve; });
+    model.install();
+    assert.deepEqual(await fetched, { version: 'MiniLM', busy: false, line: '', error: '' });
+    assert.match(fs.readFileSync(log, 'utf8'), /-m mlagent\.cli embeddings\n$/);
+    assert.ok(fs.existsSync(path.join(own, 'model.onnx')) && engine.state().version === '');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

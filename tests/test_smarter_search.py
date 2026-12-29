@@ -40,10 +40,11 @@ class Fixed:
 
 def test_planner_features_run_inside_the_folds_and_reach_the_packaged_model(orders, tmp_path):
     proposal = PlanProposal(stop=False, rationale="", model="ridge", hyperparams=[], impute_numeric="median",
-                            encode_categorical="onehot", scale="standard", drop_columns=["comment", "created"],
+                            encode_categorical="onehot", encode_text="words", scale="standard", drop_columns=["comment", "created"],
                             new_features=[FeatureProposal(name="fee_per_month", op="ratio", column="fee", other="tenure", value=None),
                                           FeatureProposal(name="fee_bin", op="bins", column="fee", other="", value="4")])
-    plan = proposal.to_plan()
+    plan = proposal.to_plan(tools.profile(orders, "price"))
+    assert plan.encode_text == "category"      # it drops the only text, so how to read one means nothing
     plain = plan.model_copy(update={"features": []})
     assert "features" not in plain.model_dump() and plan.hash() != plain.hash()
     assert ExperimentPlan.model_validate(plan.model_dump()).hash() == plan.hash()
@@ -60,7 +61,8 @@ def test_planner_features_run_inside_the_folds_and_reach_the_packaged_model(orde
 
 @pytest.mark.parametrize("step, reason", [
     ({"op": "ratio", "column": "fee", "other": "area"}, "requires numeric"),
-    ({"op": "log", "column": "comment"}, "excluded"),
+    ({"op": "log", "column": "comment"}, "requires numeric"),
+    ({"op": "log", "column": "created"}, "excluded"),
     ({"op": "log", "column": "nope"}, "unavailable"),
     ({"op": "lag", "column": "fee", "value": 1}, "history"),
     ({"op": "formula", "column": "fee", "value": "__import__('os')"}, "Use x"),
@@ -77,7 +79,7 @@ def test_the_gate_checks_planner_features(orders, step, reason):
 def test_dates_and_text_are_recognised_and_their_parts_can_be_used(orders, tmp_path):
     prof = tools.profile(orders, "price")
     assert {c: i["kind"] for c, i in prof["columns"].items() if "kind" in i} == {"created": "date", "comment": "text"}
-    assert prof["excluded"] == ["comment", "created"]
+    assert prof["excluded"] == ["created"] and prof["text"] == ["comment"]
     recipe = {"name": "parts", "steps": [
         {"op": "month", "column": "created", "name": "month", "derived_only": True},
         {"op": "words", "column": "comment", "name": "words", "derived_only": True}]}
@@ -155,7 +157,7 @@ def test_later_runs_start_from_the_best_plans_of_earlier_ones(orders, tmp_path):
 
 
 def test_opening_leaves_out_what_is_known(orders):
-    prof = prepare(orders, RunConfig(target="price"))[3]
+    prof = prepare(orders.drop(columns="comment"), RunConfig(target="price"))[3]
     plans = _sequence(prof)
     best = plans[1].model_dump() | {"drop_columns": ["gone"]}    # dropped by choice, and not in today's table
     prof["earlier"] = {"plans": [{"run": "a", "score": 1.0, "clean": True, "plan": best}],

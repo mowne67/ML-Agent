@@ -19,7 +19,7 @@ METRICS = {"roc_auc": "ROC AUC", "root_mean_squared_error": "RMSE", "mean_absolu
 SHOWN = 12
 # The words the app uses for each family.
 MODELS = {"ensemble": "Ensemble", "xgboost": "XGBoost", "lightgbm": "LightGBM", "catboost": "CatBoost",
-          "extra_trees": "Extra trees", "knn": "Nearest neighbors", "mlp": "Neural network", "voting": "Voting", "stacking": "Stacking",
+          "extra_trees": "Extra trees", "knn": "Nearest neighbors", "mlp": "Neural network", "transformer": "Fine-tuned text model", "voting": "Voting", "stacking": "Stacking",
           "blending": "Blending", "hist_gbdt": "Gradient boosting", "rf": "Random forest",
           "logreg": "Logistic regression", "ridge": "Ridge", "linear_svc": "Linear SVM"}
 
@@ -62,6 +62,8 @@ def _title(experiment: dict) -> str:
         return "Ensemble of " + ", ".join(MODELS[m["plan"]["model"]] for m in plan["members"])
     net = plan.get("network")
     details = [network_label(net)] if net else []
+    if plan.get("encode_text") and plan["model"] != "transformer":
+        details.append(f"text as {plan['encode_text']}")
     details += [f"{k.replace('_', ' ')} {v:g}" for k, v in sorted(plan["hyperparams"].items())]
     details += [f["name"] for f in plan.get("features", [])]
     return MODELS.get(plan["model"], plan["model"]) + (f" ({', '.join(details)})" if details else "")
@@ -208,6 +210,10 @@ def html(record: dict, folder) -> str:
     if important:
         out.append("<h2>What it relies on</h2><p>How much the score drops when one input is shuffled. "
                    "Related inputs share the credit.</p><figure>" + _bars(important) + "</figure>")
+    for column, sides in record.get("words", {}).items():
+        out.append(f"<h2>Words in {escape(column)}</h2><p>The words that lean most towards each answer. They come from a simple "
+                   "model of their own, so they describe the texts rather than the winner.</p><ul>" + "".join(
+                       f"<li><strong>{escape(side)}</strong>: {escape(', '.join(words))}</li>" for side, words in sides) + "</ul>")
     out.append(_mistakes(record, folder))
     steps = [*((cfg.get("features") or {}).get("steps", [])), *plan.get("features", [])]
     if steps:

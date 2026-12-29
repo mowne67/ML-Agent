@@ -222,6 +222,12 @@ const runTasks = {
       [[-15,3],[-11,-7],[-7,7],[-3,-3],[0,12],[4,4],[6,-10],[12,-3],[15,7]]
         .map(([cx,cy])=>`<circle cx="${cx}" cy="${cy}" r="3"/>`).join('') + '</g>').join(''),
   },
+  text: {
+    title: 'Text', detail: 'Topics, sentiment, labels and more',
+    hint: 'Choose a table with a column of texts. No target is required. To predict something from texts, use Predict.',
+    plot: '<path d="M8 12H62M8 24H98M8 36H46M66 36H102M8 48H80" stroke-width="3" opacity=".35"/>' +
+      '<path d="M68 12H90M50 36H60" stroke-width="7" stroke-linecap="round"/><path d="M86 48H100" stroke-width="7" stroke-linecap="round" opacity=".6"/>',
+  },
 };
 
 function taskChoices(selected) {
@@ -729,7 +735,10 @@ function showTourStep(i) {
   document.body.classList.toggle('navigation-open', !['welcome', 'ask', 'start'].includes(key));   // a narrow window hides the rail
   foldSide(false);   // so does folding it
   // In a short window, what this step points at can be below the fold.
+  // The card is out of the page while it scrolls, or the browser can keep it where the unscrolled page had it.
+  $('tour').style.display = 'none';
   [...document.querySelectorAll('.side *, #chat-input, .task-choices')].find(el => getComputedStyle(el).anchorName.includes('--tour-from'))?.scrollIntoView();
+  $('tour').style.display = '';
   $('tour-title').textContent = title;
   $('tour-text').textContent = text;
   $('tour-count').textContent = i ? `${i} of ${tourSteps.length - 1}` : '';

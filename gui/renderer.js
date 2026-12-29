@@ -232,6 +232,7 @@ function planDiff(lead, plan) {
     scale: { standard: 'scales numeric features', none: 'leaves numeric features unscaled' },
     encode_categorical: { onehot: 'one-hot encodes categories', ordinal: 'encodes categories as integers' },
     impute_numeric: { median: 'fills missing numbers with the median', mean: 'fills missing numbers with the mean' },
+    encode_text: { words: 'reads text as words', characters: 'reads text as pieces of words', embeddings: 'reads text by meaning', undefined: 'reads text its own way' },
   };
   for (const [f, w] of Object.entries(words)) {
     if (lead[f] !== plan[f]) out.push(`This ${w[plan[f]]}; the leader ${w[lead[f]]}`);
@@ -261,7 +262,7 @@ function fromRecord(r, dir) {
     limits: { ...(r.limits || { budget_s: r.config.budget_s, max_experiments: r.config.max_experiments }), max_tokens: r.planner_tokens ? (r.limits || r.config).max_tokens : 0 },
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected' && e.stage !== 'ensemble').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: ['searching','finalizing'].includes(r.status) ? null : r.winner?.id ?? null, stopReason: r.stop_reason,
-    selectedFeatures:r.selected_features, ensemble: r.ensemble, holdout: r.holdout ?? null, importances: r.importances || [], status: null, error: null,
+    selectedFeatures:r.selected_features, ensemble: r.ensemble, holdout: r.holdout ?? null, importances: r.importances || [], words: r.words, status: null, error: null,
     split: r.split, rows: r.rows, features: r.features, config: r.config, range: r.range,
   };
 }
@@ -362,11 +363,11 @@ function renderData(f) {
       <button class="btn primary" data-action="pick">Browse files</button>
     </div>
     <details class="dataset-search" ${f.kaggle.query || f.kaggle.results || f.kaggle.tables || f.busy === 'kaggle' ? 'open' : ''}><summary><b aria-hidden="true">k</b> Search Kaggle datasets</summary>${renderKaggle(f)}</details>
-    ${f.task === 'forecast' ? '' : `<div class="section-heading samples-heading"><h3>Sample datasets</h3></div>${sampleChoices(f.busy)}`}
+    ${['forecast','text'].includes(f.task) ? '' : `<div class="section-heading samples-heading"><h3>Sample datasets</h3></div>${sampleChoices(f.busy)}`}
   </section>`;
 }
 
-const setupTitle = (f) => f.sourceRun ? 'Fork this experiment' : {supervised:'New run', forecast:'New forecast', cluster:'New clustering'}[f.task];
+const setupTitle = (f) => f.sourceRun ? 'Fork this experiment' : {supervised:'New run', forecast:'New forecast', cluster:'New clustering', text:'New text analysis'}[f.task];
 const setupLabels = (f) => f.task === 'supervised' ? ['Data', 'Target', 'Start'] : ['Data', 'Settings', 'Results'];
 
 function setupProgress(f) {
@@ -463,6 +464,7 @@ function renderNew() {
       ${outcomeField(f)}
       ${leaks.map((c) => leakCard(p, c, f)).join('')}
       ${kinds.length ? `<h3>Dates and text</h3><ul class="flags">${kinds.map((c) => partsOffer(p, c, f)).join('')}</ul>` : ''}
+      ${p.text?.length && !engines.embeddings.version ? '<p class="note">With Text embeddings, runs also compare texts by meaning. That helps most on few rows. <button type="button" class="link" data-action="settings" data-section="engines">Open Settings</button></p>' : ''}
       ${flagged.length ? `<h3>${flagged.length === 1 ? 'One column' : `${flagged.length} columns`} will be kept out of training</h3>
         <ul class="flags">${flagged.map((c) => {
           const r = flagReason(p, c);
@@ -527,8 +529,8 @@ function partsOffer(prof, c, f) {
   const { kind, offer = [] } = prof.columns[c];
   const names = offer.map((op) => PART_NAMES[op]);
   const parts = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-  return `<li><code>${esc(c)}</code><span class="dim">${kind === 'date' ? 'Dates' : 'Free text'}${prof.excluded.includes(c)
-    ? ' that hardly repeat. Left out as they stand.' : '. Used as categories as they stand.'}</span>
+  const note = kind === 'text' ? '. Models learn from its words.' : prof.excluded.includes(c) ? ' that hardly repeat. Left out as they stand.' : '. Used as categories as they stand.';
+  return `<li><code>${esc(c)}</code><span class="dim">${kind === 'date' ? 'Dates' : 'Free text'}${note}</span>
     ${parts ? `<label><input type="checkbox" data-parts="${esc(c)}" ${usesParts(f, c) ? 'checked' : ''}> Use the ${parts} instead</label>` : ''}</li>`;
 }
 
@@ -649,7 +651,7 @@ function renderRun(run) {
     ${won ? renderMix(run) : ''}
     ${featureSummary(run)}
     ${renderParent(run)}
-    <div class="lower">${renderKeptOut(prof)}${run.running ? '' : renderImportances(run)}</div>
+    <div class="lower">${renderKeptOut(prof)}${run.running ? '' : renderImportances(run)}${renderWords(run)}</div>
     <p class="foot">Deployment is a human decision. Review the model before using it in production.</p>
   </div>`;
 }
@@ -935,6 +937,12 @@ function renderImportances(run) {
     </ul><p class="note">Permutation importance on one 25% split. Unstable when columns are correlated.</p></section>`;
 }
 
+function renderWords(run) {
+  return Object.entries(run.words || {}).map(([column, sides]) => `<section class="out"><h2>Words in ${esc(column)}</h2>
+    <ul>${sides.map(([side, words]) => `<li><b>${esc(side)}</b><small>${esc(words.join(', ') || 'No word leans this way')}</small></li>`).join('')}</ul>
+    <p class="note">The words that lean most towards each answer, from a simple model of their own. They describe the texts, not the winner.</p></section>`).join('');
+}
+
 // ------------------------------------------------------------------ sidebar
 
 // A project is one prediction problem: a data file and the column to predict. Nothing stores it;
@@ -943,7 +951,7 @@ function renderImportances(run) {
 // Runs from before the data file was recorded are told apart by the table's size instead.
 const projectKey = (r) => `${r.data ?? `${r.rows}x${r.features}`}\n${r.target ?? ''}`;
 const PLANNER_SHORT = { optuna:'Optuna', manual: 'Manual', fake: 'Offline', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', openai: 'OpenAI' };
-const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', mlp:'Neural network', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge', linear_svc: 'Linear SVM' };
+const MODEL_NAMES = { ensemble:'Ensemble', xgboost:'XGBoost', lightgbm:'LightGBM', catboost:'CatBoost', extra_trees:'Extra trees', knn:'Nearest neighbors', mlp:'Neural network', transformer:'Fine-tuned text model', voting:'Voting', stacking:'Stacking', blending:'Blending', hist_gbdt: 'Gradient boosting', rf: 'Random forest', logreg: 'Logistic regression', ridge: 'Ridge', linear_svc: 'Linear SVM' };
 // A run is titled by what it found: the winning model, in words. 'rf(n_estimators=200)' -> 'Random forest'.
 const modelName = (label) => MODEL_NAMES[String(label).split('(')[0].split(' · ')[0].split(' + ')[0]] ?? label;
 const candidateName = (e) => (e.component ? e.label : modelName(e.plan.model));
@@ -1127,7 +1135,7 @@ function render() {
   $('project-picker').disabled = !!state.form.busy;
   document.querySelector('[data-action="create-project"]').disabled = !!state.form.busy;
   if (state.form.busy) {
-    main.querySelectorAll('.setup-page input, .setup-page select, .setup-page button').forEach(el => { el.disabled = true; });
+    main.querySelectorAll('.setup-page input, .setup-page select, .setup-page button:not([data-action="analysis-cancel"])').forEach(el => { el.disabled = true; });
   }
   const canvas = main.querySelector('.data-intake canvas');
   if (canvas) drawField(canvas);
@@ -1205,10 +1213,10 @@ async function setData(data, { fresh = false } = {}) {
     main.querySelector('.setup-page [role=alert]')?.scrollIntoView({block:'nearest'});
     return false;
   }
-  const { columns, n_rows } = profile;
+  const { columns, n_rows, text } = profile;
   const target = columns.includes('target') ? 'target' : columns.at(-1);
   const other = columns.find(c => c !== target) ?? '';
-  const next = { ...newForm(), data, columns, nRows: n_rows, target, groupCol: other, timeCol: other, step: 1 };
+  const next = { ...newForm(), data, columns, text, nRows: n_rows, target, groupCol: other, timeCol: other, step: 1 };
   if (!fresh) {
     for (const field of ['task','pendingSet','planner','model','budget','maxExperiments','ensemble','reuse','sourceRun','seed','folds']) {
       next[field] = f[field];
@@ -1879,6 +1887,7 @@ function starterPrompts() {
       supervised: ['Help me choose a target', 'How should I split my data?', 'Explain how a run works'],
       forecast: ['Choose a forecast horizon', 'Explain expanding backtests', 'How do I check seasonality?'],
       cluster: ['Which inputs should I use?', 'Compare clustering algorithms', 'Explain silhouette scores'],
+      text: ['What can I find in my texts?', 'Which job answers my question?', 'Which models does this use?'],
     }[state.form.task],
   }[state.run?.page === 'replay' ? 'replay' : state.view] || (projectRuns().length ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : ['What can MLAgent do?', 'How do I start my first run?', 'Which planner should I use?']);
 }

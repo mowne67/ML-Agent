@@ -35,8 +35,14 @@
 .fe #fe-step > label { display:flex; align-items:center; margin:0 0 14px; line-height:1.45; }
 .analysis fieldset { border:0; padding:0; min-width:0; }
 .analysis .xp-columns { margin:12px 0 20px; }
+.analysis-wide { display:grid; gap:6px; margin:14px 0; max-width:640px; }
 .analysis .btn.primary { margin-top:14px; }
 .analysis-result { margin-top:24px; border-top:1px solid var(--rule); padding-top:12px; }
+/* Texts are to be read, so they wrap and the answer beside them stays in view. */
+.text-result .ev-scroll { max-height:60vh; }
+.text-result table { font:13px/1.5 var(--sans, inherit); white-space:normal; }
+.text-result :is(th,td) { text-align:left; vertical-align:top; }
+.text-result td:not(:first-child) { min-width:12ch; overflow-wrap:anywhere; }
 .analysis-result figure { margin:14px 0; color:var(--fg); }
 .analysis-result figcaption,.analysis .dim,.analysis-result .dim { font-size:13px; color:var(--dim); line-height:1.5; }
 .analysis-result .ev-scroll { max-height:320px; overflow:auto; }

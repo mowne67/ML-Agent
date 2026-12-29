@@ -194,11 +194,11 @@ def test_pytorch_runs_replays_and_ships(tmp_path, task, monkeypatch):
         registry.request(dict(action="onnx", id=key, output=str(tmp_path / "model.onnx")))
     # Other models can join without PyTorch, but not beside scores from another version of it.
     tree = {"plan": {"model": "rf", "hyperparams": {"n_estimators": 60}}}
-    monkeypatch.setattr("mlagent.controller.torch_version", lambda: "9.9")
+    monkeypatch.setitem(engines.INSTALLED, "torch", lambda: "9.9")
     with pytest.raises(ValueError, match="torch .* is now 9.9"):
         extend(df, ManualPlanner(candidates=[tree]), tmp_path / "run")
-    for module in ("controller", "persistence", "policy", "reproduce"):
-        monkeypatch.setattr(f"mlagent.{module}.torch_version", lambda: None)
+    monkeypatch.setitem(engines.INSTALLED, "torch", lambda: None)
+    monkeypatch.setattr(policy, "torch_version", lambda: None)
     assert len(extend(df, ManualPlanner(candidates=[tree]), tmp_path / "run")["experiments"]) == 4
     known = earlier_runs(tmp_path, RunConfig(target="y", folds=3, data=str(table)), record["config"]["metric"], record["dataset_id"])
     assert {p["plan"]["model"] for p in known["plans"]} == {"lightgbm", "rf"}
