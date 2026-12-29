@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.34.0
 
 - Predict from free text. Reviews, tickets and notes used to be left out of a run unless you took their length and
   word count. Now models read them beside your other columns, by their words, by pieces of words or by meaning.
