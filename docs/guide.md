@@ -2,8 +2,10 @@
 
 The full reference. For a quick start, see the [README](../README.md).
 
-MLAgent works on tables: CSV, Parquet and Excel files, and query results. It does not
-train models on images, audio or documents.
+MLAgent works on tables: CSV, Parquet and Excel files, and query results. Columns of free text,
+such as reviews, tickets or notes, are inputs like any other, and you can also
+[find topics, sentiment and more in them](#text). MLAgent does not open images, audio, PDF or Word files.
+Put their text in a column of a table first.
 
 - [Command line](#command-line)
 - [Kaggle datasets](#kaggle-datasets)
@@ -13,6 +15,7 @@ train models on images, audio or documents.
 - [Data Studio](#data-studio)
 - [Feature Engineering Studio](#feature-engineering-studio)
 - [Models, forecasting and clustering](#models-forecasting-and-clustering)
+- [Text](#text)
 - [The run page](#the-run-page)
 - [Diagnose and Try it](#diagnose-and-try-it)
 - [Experiments](#experiments)
@@ -144,8 +147,9 @@ cd gui && npm ci && npm start
 
 The app runs the same CLI. Before any training it shows which columns the gate will
 drop, with the evidence for each suspected leak, and asks whether you will know the
-value at prediction time. Dates and text that hardly repeat are listed too. Tick the
-offer to use their parts, such as month and weekday or the number of words. This adds
+value at prediction time. Dates and free text are listed too. Models read
+[free text](#text-as-an-input) as it is, and dates that hardly repeat are left out. Tick the
+offer to use their parts instead, such as month and weekday or the number of words. This adds
 ordinary steps to the run's feature set, so you can edit them in the **Features** step.
 
 While a run trains, its page shows the best score so far, how long is left and what
@@ -189,7 +193,8 @@ the list. Choices are saved as you make them.
   experiment limit, ensemble, and starting from earlier runs. A setup that already has a table keeps
   its values. **Restore defaults** goes back to MLAgent's own. **Queue** says whether runs left in the
   queue start when the app opens. That is off at first.
-- **Engines** installs or removes [PyTorch](#pytorch) for neural networks.
+- **Engines** installs or removes [PyTorch](#pytorch) for neural networks, and
+  [Text embeddings and Text models](#text-engines) for free text.
 - **Assistant** has the agent, permissions, model, reasoning and mode. They are the same choices as
   under a thread's message box and in **Thread options**, so a change in one place shows in the other.
   **Training** lets the assistant [start training without your click](#let-the-assistant-start-training).
@@ -278,7 +283,8 @@ first line, and the thread opens in the centre. Attach a table and say what you 
 and the assistant can leave a [run plan](#run-plans) for you to review.
 
 Under **Start a run**, choose **Predict** for classification or regression, **Forecast** for a
-time series or **Cluster** to group similar rows. These choices also appear in **New run** and
+time series, **Cluster** to group similar rows or **Text** to
+[read a column of texts](#read-texts-without-a-target). These choices also appear in **New run** and
 the command palette. A project without runs lists the sample datasets there too. Once a run has
 finished, select it in **Model workflow** to inspect its data, evaluate the winner, reproduce it
 or open its registered model. Below are saved analyses and the project brief.
@@ -664,7 +670,8 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
    data. Open the **Features** step. The target, split keys and excluded inputs cannot
    be used as ordinary feature sources. Review flagged inputs in setup first.
 2. Name your set and add up to 32 transformations. Choose numeric interactions,
-   quantile bins, value frequency, missing indicators, dates, text counts,
+   quantile bins, value frequency, missing indicators, dates, text counts, the
+   similarity of two text columns,
    lag or rolling mean. Each step reads original columns. To avoid encoding
    raw text or dates, tick the option to use the first input only for
    calculations. Prediction still requires that input.
@@ -700,7 +707,7 @@ a JSON argument such as
 
 In **New run**, choose a task and load a table. To reuse a saved Data Studio
 version, select it under **Project dataset** and choose **Use dataset**.
-The task menu lets you switch between **Predict**, **Forecast** and **Cluster**
+The task menu lets you switch between **Predict**, **Forecast**, **Cluster** and **Text**
 without loading the data again. Select a completed step to revisit its settings.
 
 **Classification and regression** use the original split and holdout workflow.
@@ -834,14 +841,15 @@ naive and additive Holt-Winters forecasts by mean absolute error. The best
 model is refitted on the complete history. Backtests are used for selection
 and do not provide an independent test score.
 
-**Clustering** accepts selected numeric and categorical inputs. Exclude labels
+**Clustering** accepts numeric, categorical and free text inputs. Exclude labels
 and identifiers. Numeric columns use median imputation and standardization.
-Categories use mode imputation and one-hot encoding. Choose K-means or a
+Categories use mode imputation and one-hot encoding. Free text is compared by its words, or by its
+meaning once Text embeddings are installed. Choose K-means or a
 diagonal Gaussian mixture. Set a count of 2–30 or use 0 to search 2–8 by
 silhouette on up to 3,000 fitted rows. Cluster numbers are arbitrary. Profiles
 show original numeric means and categorical modes. Assignment rows start at 1.
 
-**Home** keeps these analyses separately from supervised runs.
+**Home** keeps these analyses and the [text analyses](#read-texts-without-a-target) separately from supervised runs.
 **Show files** opens the result folder. Forecasts include future
 values, individual backtests and optional seasonal means. Clustering includes
 row assignments, profiles and a fitted predictor for new inputs. Both save
@@ -854,6 +862,104 @@ uv run mlagent analyze forecast shops.csv --options '{"time":"date","target":"sa
 uv run mlagent analyze cluster demo:wine --options '{"columns":["alcohol","ash"],"algorithm":"kmeans","k":0}' --out results/groups
 uv run mlagent predict results/groups demo:wine
 ```
+
+## Text
+
+MLAgent works with free text in two ways. A run can predict a target from it, and **Text** answers
+questions about a column when there is nothing to predict. Everything runs on this computer. MLAgent
+downloads models from Hugging Face but never sends your texts there.
+
+A column counts as free text when most values have at least four words and at least half of the values
+are different. In Chinese, Japanese and Thai, which do not put spaces between words, eight characters are enough.
+
+### Text as an input
+
+Choose **Predict** as usual. **Check the data** lists the text columns under **Dates and text**, and the
+models read them beside your other columns. Tick **Use the length and word count instead** to give the
+models only those two numbers. Each candidate reads text in one of these ways:
+
+- **Words** weighs words and word pairs by how rare they are. It needs no installation and works in most languages.
+  Logistic regression, ridge and linear SVM use up to 50,000 of them. Other models get them
+  summarized in 100 columns, which loses detail.
+- **Pieces of words** uses runs of letters. It copes with typos, codes and languages with many word endings.
+- **Meaning** turns each text into 384 numbers that are close when two texts say the same thing in other
+  words. It helps most when you have few rows. It needs [Text embeddings](#text-engines), understands English
+  and reads the first 200 words or so of each text.
+
+A run on text starts with a linear model on words. The offline sequence then tries the other ways, and
+**Meaning** only if it is installed. AI planners choose between them too. They see that a column holds text,
+never the text itself. Optuna reads words only. To choose yourself, open **Experiments** and set **Read text as**.
+
+The run page lists the **Words** that lean most towards each answer. They come from a small model of their
+own, so they describe your texts rather than the winner. The leak check reads text too. A note that starts with
+"Cancelled:" gives a cancellation away, and the check names the word.
+
+To compare two text columns, such as a question and an answer, add **Text similarity** in the
+[Feature Engineering Studio](#feature-engineering-studio).
+
+Models that read text register, serve, reproduce and export as a FastAPI bundle like any other, and the bundle
+needs neither text engine. ONNX export is not available for them.
+
+#### Fine-tune a language model
+
+In **Experiments**, choose **Fine-tuned text model** as the model of a candidate. It trains a small English
+language model further on your texts. Other columns are written out beside the text, so it reads them too.
+It needs [Text models](#text-engines).
+
+Expect about 25 seconds for each 1,000 short texts, multiplied by the epochs and by the folds. The defaults are
+3 epochs (`max_iter`), a learning rate of 0.00005 and a batch size of 16. It trains on the processor, because a
+graphics card would give a slightly different model each time. No planner proposes it, because it can take hours
+on a large table. On a few hundred rows, **Meaning** with logistic regression is often as good and takes seconds.
+
+### Read texts without a target
+
+Choose **Text** on **Home** or in the task menu of **New run**, load a table, and pick the column and what to do:
+
+| Job | What it adds to each row | Needs |
+|---|---|---|
+| **Find topics** | A topic number and the words that name it. Set 2 to 50 topics, or 0 to choose by the number of texts | Nothing |
+| **Pick out keywords** | The five words that say most about the text | Nothing |
+| **Find near copies** | The closest other row and how close it is, from 0 to 1. Up to 50,000 texts | Nothing |
+| **Search** | How close the text is to what you look for | Nothing |
+| **Sentiment** | Very negative to very positive, with a confidence. English and about 20 other languages | Text models, 520 MB |
+| **Names** | People, organizations, places and other names. English | Text models, 250 MB |
+| **Sort into labels** | The best of 2 to 30 labels that you name, without examples. English | Text models, 150 MB |
+| **Summarize** | One or two sentences | Text models, 1.6 GB |
+| **Translate** | The text in the language you name | Text models, 1.6 GB |
+| **Ask a question** | A short answer to one question, or "not stated" | Text models, 1.6 GB |
+
+The sizes are what a job downloads the first time. The last three share one model. Topics, near copies and search compare
+the words that texts share, or their meaning once Text embeddings are installed.
+
+The page shows the counts and the first 100 rows. **Open in Data** opens the whole table with the new
+columns, and you can train on it from there. **Show files** opens its folder. **Stop** ends a job, and
+nothing of it is kept.
+
+These models make mistakes, so check a sample before you rely on them. **Summarize**, **Translate** and
+**Ask a question** use a small language model that writes its answers and can make things up. They take up to
+2,000 different texts, at a few each second. If you have a few hundred labelled rows, a **Predict** run on
+your own labels is usually better than **Sort into labels**, and it tells you how often it is right.
+
+```bash
+uv run mlagent analyze text reviews.csv --options '{"column":"review","job":"topics","topics":0}' --out results/topics
+uv run mlagent analyze text reviews.csv --options '{"column":"review","job":"labels","labels":["delivery","billing"]}' --out results/labels
+```
+
+The jobs are `topics`, `keywords`, `similar`, `search` (with `query`), `sentiment`, `entities`, `labels` (with
+`labels`), `summary`, `translation` (with `language`) and `answer` (with `question`). In a plan, `"encode_text"` is
+`"words"`, `"characters"` or `"embeddings"`, and a fine-tuned model is `"model": "transformer"`.
+
+### Text engines
+
+Install these in **Settings** → **Engines**. App updates keep them, and **Remove** deletes them with
+the models they downloaded.
+
+- **Text embeddings** is one 90 MB model for **Meaning**. From the command line, `uv run mlagent embeddings` installs it.
+- **Text models** is PyTorch and Transformers, about 800 MB on disk on a Mac, plus the model of each job you use.
+  It needs Python 3.11 or newer, which the downloaded app has.
+
+Not supported yet: several labels for one row, training your own name finder, and fine-tuning the model that
+writes summaries and answers.
 
 ## The run page
 
@@ -888,7 +994,8 @@ They omit feature values, holdout rows and the training-only window of time spli
   alarm costs, and the cheapest cut-off is chosen for you. The chart shows the cost at
   every other cut-off, and the slider tries one. It is chosen on validation rows, so
   expect a little less in practice. Costs are remembered for the run on this device.
-- **Break down by** shows up to 12 groups. Continuous columns use quantile bins.
+- **Break down by** shows up to 12 groups. Continuous columns use quantile bins, and free text
+  is grouped by its number of words.
   Select a row number to load its features from the original, fingerprint-checked
   source. Keep that file or Studio snapshot available for input inspection.
 - **Try it** starts from a typical row and updates the prediction as you change the
@@ -896,7 +1003,8 @@ They omit feature values, holdout rows and the training-only window of time spli
   chance of the outcome to catch. For numbers it gives a range that
   holds about 90% of the time, taken from validation rows with a similar prediction.
   Beside it, each input shows how far it moves the result when it alone takes the values
-  of 100 other rows. Inputs are varied one at a time, so the effects do not add up and
+  of 100 other rows. For free text, **Words that move it** takes each word out in turn and shows
+  what the prediction loses. Inputs are varied one at a time, so the effects do not add up and
   interactions are missed. The packaged winner has been
   refitted on all available rows. Use **Predict file and export** to score CSV, Parquet or
   Excel inputs and save predictions in input order. Only use trusted local model
@@ -931,7 +1039,7 @@ Only completed runs with a saved recipe are listed.
 
 The queue starts with the winner as the pinned baseline. Duplicate it, start a new candidate, or queue a
 previous model from **Candidate history**. Edit its model, hyperparameters,
-imputation, scaling, categorical encoding and dropped columns. Required exclusions
+imputation, scaling, categorical encoding, how it [reads free text](#text-as-an-input) and dropped columns. Required exclusions
 carry over from the parent. Add a hypothesis, notes and tags to explain each change.
 Every run and thread keeps its own draft in the local desktop profile. When a queue finishes, the next one
 starts from the run's winner and keeps any candidate that did not train. Run settings, such as a size

@@ -6,8 +6,8 @@ get to be lazy. A plan that fails any rule here never reaches the worker.
 
 from __future__ import annotations
 
-from .engines import torch_version
-from .planner import HYPERPARAM_BOUNDS, MAX_ONEHOT_CARDINALITY, ExperimentPlan
+from .engines import encoder_version, text_version, torch_version
+from .planner import HYPERPARAM_BOUNDS, MAX_ONEHOT_CARDINALITY, ExperimentPlan, text_inputs
 
 # Classifiers that only return a label. `ridge` is RidgeClassifier on a classification task.
 NO_PROBABILITIES = ("linear_svc", "ridge")
@@ -58,6 +58,21 @@ def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list
     if kept_ids:
         reasons.append(f"identifier-like columns kept as features (one value per row): {kept_ids}")
 
+    texts = text_inputs(prof, plan)
+    if plan.model == "transformer":
+        if not texts:
+            reasons.append("a transformer reads text, and this plan keeps no text column")
+        if not text_version():
+            reasons.append("Text models are not installed. Add them in Settings, under Engines.")
+    elif plan.encode_text == "category":
+        # A text that hardly repeats is no category. Runs from before text could be read allowed some by name.
+        raw = sorted(c for c in texts if c not in allowed and (
+            cols[c]["n_unique"] * 2 >= prof["n_rows"] or cols[c]["n_unique"] > MAX_ONEHOT_CARDINALITY))
+        if raw:
+            reasons.append(f"free text kept as categories: {raw} (set encode_text to words, characters or embeddings, or drop them)")
+    elif plan.encode_text == "embeddings" and texts and not encoder_version():
+        reasons.append("Text embeddings are not installed. Add them in Settings, under Engines.")
+
     if not set(cols) - dropped:
         reasons.append("plan drops every feature column")
 
@@ -87,12 +102,12 @@ def check(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...] = ()) -> list
         reasons.append("Early stopping sets aside random rows, which a time or group split does not allow.")
     reasons += _check_hyperparams(plan)
 
-    if plan.encode_categorical == "onehot":
+    if plan.encode_categorical == "onehot" and plan.model != "transformer":
         hidden = derived_only(steps)
         wide = sorted(
             c for c, info in cols.items()
             if info["dtype"] == "categorical"
-            and c not in dropped and c not in hidden
+            and c not in dropped and c not in hidden and (plan.encode_text == "category" or c not in texts)
             and info["n_unique"] > MAX_ONEHOT_CARDINALITY
         )
         if wide:
@@ -111,7 +126,7 @@ def _check_ensemble(plan: ExperimentPlan, prof: dict, allow: tuple[str, ...]) ->
         reasons.append("an ensemble needs at least two members")
     if abs(sum(m.weight for m in plan.members) - 1) > 1e-6:
         reasons.append("ensemble weights must sum to 1")
-    if plan.hyperparams or plan.features or plan.network or plan.balance != "none":
+    if plan.hyperparams or plan.features or plan.network or plan.balance != "none" or plan.encode_text != "category":
         reasons.append("an ensemble takes its settings from its members")
     for i, member in enumerate(plan.members, 1):
         if member.plan.model == "ensemble":

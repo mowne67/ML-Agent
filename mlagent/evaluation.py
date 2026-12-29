@@ -39,7 +39,15 @@ def stats(df, classify):
 
 
 def bucket(values):
-    """Quartiles for wide numeric columns, the eight most common values otherwise."""
+    """Quartiles for wide numeric columns, the length of free text, the eight most common values otherwise."""
+    if not pd.api.types.is_numeric_dtype(values) and tools._kind(values) == "text":
+        # No text comes twice, but a model is often worse on short or on long ones.
+        words = values.astype("string").str.count(r"\S+")
+        edges = np.unique(words.dropna().quantile([0, .25, .5, .75, 1]).round().astype(int))
+        if len(edges) < 3:
+            return words.map(lambda n: f"{n} words", na_action="ignore").fillna("(missing)").to_numpy()
+        names = [f"{a if i == 0 else a + 1} to {b} words" for i, (a, b) in enumerate(zip(edges, edges[1:]))]
+        return pd.cut(words.astype("Float64").astype(float), edges, labels=names, include_lowest=True).astype("string").fillna("(missing)").to_numpy()
     if pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values) and values.nunique() > 10:
         out = pd.qcut(values, 4, duplicates="drop").astype("string")
     else:
@@ -199,10 +207,24 @@ class Evaluation:
         output = float(score(row)[0])
         effects = output - score(pd.concat(parts, ignore_index=True)).reshape(len(cols), len(back)).mean(axis=1)
         shown = json.loads(row.to_json(orient="records", double_precision=15))[0]
+        # Inside a text, each word is taken out in turn. What the output loses is what the word brought.
+        from .text import unspaced
+        read = set(self.run.get("words", {}))
+        words = []
+        for name in read & set(names):
+            text = row[name].iloc[0]
+            if not isinstance(text, str) or unspaced([text]):
+                continue
+            tokens = text.split()
+            unique = list(dict.fromkeys(tokens))[:80]
+            trial = pd.concat([row] * len(unique), ignore_index=True)
+            trial[name] = [" ".join(t for t in tokens if t != w) for w in unique]
+            words += [{"name": name, "word": w, "effect": float(e)} for w, e in zip(unique, output - score(trial))]
+        words = sorted((w for w in words if abs(w["effect"]) > 1e-9 * max(1, abs(output))), key=lambda w: -abs(w["effect"]))[:12]
         return {"prediction": prediction, "of": of, "output": output, "typical": float(score(back).mean()),
                 "effects": [{"name": cols[i], "value": shown[cols[i]], "effect": float(effects[i])}
                             for i in np.argsort(-np.abs(effects))[:12] if abs(effects[i]) > 1e-9 * max(1, abs(output))],
-                "skipped": len(names) - len(cols)}
+                "skipped": len(names) - len(cols), **({"words": words} if read else {})}
 
     def slices(self, opts):
         """Groups of validation rows where the candidate is most wrong."""

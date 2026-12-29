@@ -77,13 +77,19 @@ function experimentProgress(run) {
     }).join('')}</details>`;
 }
 
+const textRead = {words:'Words',characters:'Pieces of words',embeddings:'Meaning'};
+// Free text a plan can read, which older runs left out altogether.
+const textInputs = profile => profile.text || [];
+
 const xpSettings = plan => plan.members ? plan.members.map(m=>Math.round(100*m.weight)+'% '+xpModel(m.plan.model)).join(' + ')
   : ([...(plan.network ? [networkText(plan.network)] : []), ...Object.entries(plan.hyperparams).map(([k,v])=>k+'='+(Number.isInteger(v) ? v : +Number(v).toPrecision(3)))].join(', ') || 'Defaults')
+    + (plan.encode_text && plan.model!=='transformer' ? ' · text as '+textRead[plan.encode_text].toLowerCase() : '')
     + (plan.features?.length ? ' · with '+plan.features.map(f=>f.name).join(', ') : '');
 
 const xpBlank = (profile, plan) => ({source:'',notes:'',tags:'',plan:{hyperparams:{},scale:'none',encode_categorical:'onehot',
-  impute_numeric:'median',rationale:'',drop_columns:[...profile.excluded],...plan}});
+  impute_numeric:'median',rationale:'',drop_columns:[...profile.excluded],...(textInputs(profile).length?{encode_text:'words'}:{}),...plan}});
 
+const xpEngine = plan => plan.model==='transformer' ? engineNote('text') : plan.encode_text==='embeddings' ? engineNote('embeddings') : '';
 function xpEditor(run,d) {
   const item = d.queue.candidates[d.index], p = item.plan;
   if (p.members) return `<section class="xp-editor">
@@ -92,7 +98,7 @@ function xpEditor(run,d) {
     <p class="dim">${item.source ? xpOrigin(item.source) : 'Manual configuration'}</p>
     <p>An ensemble runs as it was measured: ${esc(xpSettings(p))}. To change one of its models, queue that model from Candidate history and edit it there.</p></section>`;
   const models = Object.keys(experimentBounds).filter(k=> (k !== 'logreg' || run.profile.task === 'classification') &&
-    (!run.profile.structured_split || !['stacking','blending'].includes(k)));
+    (k !== 'transformer' || textInputs(run.profile).length) && (!run.profile.structured_split || !['stacking','blending'].includes(k)));
   const balancing = ['stacking','blending'].includes(p.model)?['none']:p.model==='knn'?
     ['none','oversample','undersample']:['none','weighted','oversample','undersample'];
   const opts = list => list.map(v=>[v,v]);
@@ -104,7 +110,10 @@ function xpEditor(run,d) {
       ${run.profile.task==='classification'? xpSelect('Class balance','balance',p.balance||'none',opts(balancing)):''}
       ${p.network ? '' : xpSelect('Scale','scale',p.scale,opts(['none','standard']))}
       ${xpSelect('Numeric imputation','impute_numeric',p.impute_numeric,opts(['median','mean']))}
-      ${xpSelect('Categorical encoding','encode_categorical',p.encode_categorical,opts(['onehot','ordinal']))}</div>
+      ${xpSelect('Categorical encoding','encode_categorical',p.encode_categorical,opts(['onehot','ordinal']))}
+      ${p.encode_text && p.model!=='transformer' ? xpSelect('Read text as','encode_text',p.encode_text,Object.entries(textRead)):''}</div>
+    ${p.model==='transformer' ? `<p class="dim">Trains a small English language model further on ${esc(textInputs(run.profile).filter(c=>!p.drop_columns.includes(c)).join(', '))}. Other inputs are written out beside the text. Expect about 25 seconds for each 1,000 short texts, times the epochs in max_iter, times the folds.</p>` : ''}
+    <div id="xp-engine">${xpEngine(p)}</div>
     ${p.network ? `<h3>Network</h3>${networkEditor(p,run.profile)}<p class="dim">The network scales its own inputs${run.profile.task==='regression'?' and target':''}.</p>` : ''}
     <h3>Hyperparameters</h3><div class="xp-fields">${Object.entries(experimentBounds[p.model]).map(([key,[lo,hi,integer]])=>
       xpNumber(key,'hp.'+key,p.hyperparams[key],lo,hi,integer ? 1:'any', 'Default · '+lo+'–'+hi)).join('')}</div>
@@ -350,6 +359,8 @@ function bindExperiments() {
     if (key==='model') {
       p.hyperparams={};
       delete p.network;
+      delete p.encode_text;
+      if (v!=='transformer' && textInputs(xpRun().profile).length) p.encode_text='words';
       if (v==='mlp') Object.assign(p,{network:newNetwork(xpRun().profile.n_rows,xpRun().profile.structured_split),scale:'none'});
       if (['stacking','blending'].includes(v) || (v==='knn' && p.balance==='weighted')) p.balance='none';
       const original = d.history.find(h=>h.dir+' #'+h.id===item.source);
@@ -359,6 +370,7 @@ function bindExperiments() {
     }
     persist();
     label(item);
+    if (key==='encode_text') $('xp-engine').innerHTML = xpEngine(p);
     const net = p.network && main.querySelector('network-editor');
     if (net) { net.setAttribute('inputs', networkInputs(xpRun().profile,p)); net.draw(); }
   });
@@ -385,10 +397,10 @@ function bindExperiments() {
         render(); main.scrollTop=0; return;
       }
     }
-    const waits = torch.version ? -1 : d.queue.candidates.findIndex(c=>usesTorch(c.plan));
+    const waits = d.queue.candidates.findIndex(c=>missingEngine(c.plan));
     if (waits>=0) {
       update(waits);
-      d.error='Candidate #'+(waits+1)+' needs PyTorch. Install it in Settings, under Engines, or switch its engine to Built-in.';
+      d.error='Candidate #'+(waits+1)+' needs '+ENGINES[missingEngine(d.queue.candidates[waits].plan)].name+'. Install it in Settings, under Engines, or change the candidate.';
       render(); main.scrollTop=0; return;
     }
     d.error='';

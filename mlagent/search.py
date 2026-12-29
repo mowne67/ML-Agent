@@ -1,5 +1,5 @@
 """Sequential, resumable TPE search over the managed parameter bounds."""
-from .planner import ExperimentPlan, _known
+from .planner import ExperimentPlan, _known, reading
 
 MODELS = ["hist_gbdt", "xgboost", "lightgbm", "catboost", "extra_trees"]
 
@@ -45,9 +45,9 @@ class OptunaPlanner:
         if model != "extra_trees":
             hp["learning_rate"] = trial.suggest_float("learning_rate", .015, .3, log=True)
         balance = trial.suggest_categorical("balance", ["none", "weighted"]) if prof["task"] == "classification" else "none"
-        return ExperimentPlan(model=model, hyperparams=hp, encode_categorical="ordinal",
-                              balance=balance, drop_columns=sorted(prof["excluded"]),
-                              rationale=f"Optuna TPE trial {trial.number + 1}")
+        return reading(ExperimentPlan(model=model, hyperparams=hp, encode_categorical="ordinal",
+                                      balance=balance, drop_columns=sorted(prof["excluded"]),
+                                      rationale=f"Optuna TPE trial {trial.number + 1}"), prof)
 
     def finish(self, row, replay=False):
         from optuna.trial import TrialState

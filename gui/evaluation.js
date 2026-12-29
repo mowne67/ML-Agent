@@ -87,6 +87,9 @@ function whatIf(run,d) {
     `<h3>Compared with other rows</h3>
     <ul class="ev-why">${w.effects.map(({name,value,effect}) => `<li><span title="${esc(name)} = ${value == null ? 'missing' : esc(value)}">${esc(name)}</span>
       <i class="${effect < 0 ? 'down' : ''}" style="--w:${(50*Math.abs(effect)/max).toFixed(1)}%"></i><b>${effect > 0 ? '+' : ''}${moved(effect)}</b></li>`).join('') || '<li>No single input moves this prediction.</li>'}</ul>
+    ${w.words?.length ? `<h3>Words that move it</h3><ul class="ev-why">${(most => w.words.map(({name,word,effect}) => `<li><span title="${esc(word)} in ${esc(name)}">${esc(word)}</span>
+      <i class="${effect < 0 ? 'down' : ''}" style="--w:${(50*Math.abs(effect)/most).toFixed(1)}%"></i><b>${effect > 0 ? '+' : ''}${moved(effect)}</b></li>`).join(''))(Math.max(...w.words.map(e => Math.abs(e.effect))))}</ul>
+    <p class="dim">What the prediction loses when the word is taken out of the text.</p>` : ''}
     <p class="dim">Added or removed by each input on its own, against the values of 100 other rows. Inputs are changed one at a time, so the bars do not add up to the prediction.${w.skipped ? ' '+w.skipped+' inputs past the first 60 were not tested.' : ''}</p>`];
 }
 
@@ -97,6 +100,7 @@ function whatInput(c,i,value) {
     return `<label>${esc(c.name)}<input type="number" step="any" ${id} value="${esc(v)}" placeholder="Missing"></label>
       ${span > 0 ? `<input type="range" min="${c.min}" max="${c.max}" step="${step}" data-slide="${i}" value="${v === '' ? (c.min+c.max)/2 : esc(v)}" aria-label="${esc(c.name)}">` : ''}`;
   }
+  if (c.kind === 'text') return `<label class="wide">${esc(c.name)}<textarea rows="3" ${id} placeholder="Missing">${esc(v)}</textarea></label>`;
   if (!c.categories) return `<label class="wide">${esc(c.name)}<input type="text" ${id} value="${esc(v)}" placeholder="Missing"></label>`;
   const options = c.categories.map(String);
   if (v !== '' && !options.includes(String(v))) options.unshift(String(v));

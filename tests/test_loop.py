@@ -260,7 +260,7 @@ def stub_client(*proposals):
 
 def proposal(**overrides):
     base = dict(stop=False, rationale="because", model="rf", hyperparams=[],
-                impute_numeric="median", encode_categorical="onehot",
+                impute_numeric="median", encode_categorical="onehot", encode_text="words",
                 scale="none", drop_columns=[], new_features=[])
     return PlanProposal(**{**base, **overrides})
 
@@ -269,7 +269,7 @@ def test_wire_proposal_becomes_a_typed_plan():
     p = proposal(model="hist_gbdt",
                  hyperparams=[Hyperparam(name="learning_rate", value=0.05),
                               Hyperparam(name="max_iter", value=300)],
-                 drop_columns=["row_id"]).to_plan()
+                 drop_columns=["row_id"]).to_plan({"columns": {}})
     # The name/value list exists only because strict mode forbids open-ended objects.
     assert p.hyperparams == {"learning_rate": 0.05, "max_iter": 300.0}
     assert p.model == "hist_gbdt" and p.drop_columns == ["row_id"]

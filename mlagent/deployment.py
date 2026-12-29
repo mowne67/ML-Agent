@@ -10,9 +10,10 @@ from . import serving
 
 def bundle(folder, card, dest):
     packages = ["fastapi", "uvicorn", "scikit-learn", "numpy", "scipy", "pandas", "joblib", "threadpoolctl"]
-    family = json.loads((folder / "schema.json").read_text()).get("model")
-    if family in ("xgboost", "lightgbm", "catboost"):
-        packages.append(family)
+    schema = json.loads((folder / "schema.json").read_text())
+    family = schema.get("model")
+    # Versions registered before the schema listed them name only their own family.
+    packages += schema.get("packages") or [family] * (family in ("xgboost", "lightgbm", "catboost"))
     requirements = "".join(f"{name}=={version(name)}\n" for name in packages)
     if family == "custom":
         requirements += f"cloudpickle=={version('cloudpickle')}\n# Add the packages your own component imports.\n"
@@ -59,6 +60,7 @@ standalone service does not report traffic back to the desktop application.
         archive.writestr("mlagent/__init__.py", "")
         archive.write(Path(__file__).with_name("models.py"), "mlagent/models.py")
         archive.write(Path(__file__).with_name("features.py"), "mlagent/features.py")
+        archive.write(Path(__file__).with_name("text.py"), "mlagent/text.py")
         archive.writestr(".dockerignore", "*\n!mlagent/\n!mlagent/**\n!Dockerfile\n!requirements.txt\n!serving.py\n!manifest.json\n"
                          "!schema.json\n!baseline.json\n!predictor.joblib\n!requirements.lock\n")
         archive.writestr("requirements.txt", requirements)
