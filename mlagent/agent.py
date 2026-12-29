@@ -6,7 +6,7 @@ import sys
 
 from . import policy, tools
 from .cli import load_env, make_planner
-from .planner import ExperimentPlan, _sequence, refine
+from .planner import ExperimentPlan, _sequence, reading, refine
 
 
 def compatible(parent, record):
@@ -34,7 +34,7 @@ def offline(profile, winner, focus):
         alternatives.sort(key=lambda p: p.model not in ("ridge", "logreg", "linear_svc"))
     elif focus == "refine":
         alternatives = refine(winner) + alternatives
-    return iter(alternatives)
+    return iter([reading(plan, profile) for plan in alternatives])
 
 
 def propose(records, spec, planner=None):

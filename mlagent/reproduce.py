@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import tools
 from .experiments import Candidate, ManualPlanner
-from .engines import torch_version
+from .engines import INSTALLED, NAMES
 from .persistence import dataset_id, environment, write_json
 from .planner import ExperimentPlan
 
@@ -181,7 +181,7 @@ def _export(dest, spec, frame):
         tmp = Path(temp)
         with zipfile.ZipFile(tmp / "replay.zip", "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("replay.json", spec.model_dump_json(indent=2, exclude=spec.absent()))
-            packages = ["mlagent", "numpy", "pandas", "scikit-learn", "scipy", "joblib", "pyarrow", "torch"]
+            packages = ["mlagent", "numpy", "pandas", "scikit-learn", "scipy", "joblib", "pyarrow", "torch", "transformers"]
             archive.writestr("requirements.txt", "".join(f"{k}=={spec.environment[k]}\n" for k in packages if k in spec.environment))
             command = "uv run mlagent reproduce replay.zip" + (" --data original.csv" if frame is None else "")
             archive.writestr("README.md", "# Rebuild the winning model\n\nUse the MLAgent checkout and Python "
@@ -254,8 +254,7 @@ def reproduce(path, *, data=None, out=None, export=None, include_data=False, exp
                 frame = pd.read_parquet(stream)
     identity = "missing" if frame is None else "matched" if dataset_id(frame) == spec.dataset else "changed"
     env = environment()
-    if spec.plan.uses_torch():
-        env["torch"] = torch_version() or "not installed"
+    env |= {name: INSTALLED[name]() or "not installed" for name in spec.plan.engines()}
     drift = {k: [spec.environment.get(k), env.get(k)] for k in sorted(env.keys() | spec.environment.keys())
              if spec.environment.get(k) != env.get(k)}
     ready = identity == "matched" and not any(v in ("changed", "missing") for v in files.values())
@@ -264,8 +263,9 @@ def reproduce(path, *, data=None, out=None, export=None, include_data=False, exp
     if export or out:
         if not ready:
             raise ValueError("Restore the exact input table and unchanged run artifacts before continuing.")
-        if out and env.get("torch") == "not installed":
-            raise ValueError("This model was trained with PyTorch. Add it in Settings, under Engines, then rebuild.")
+        missing = [NAMES[name] for name in INSTALLED if env.get(name) == "not installed"]
+        if out and missing:
+            raise ValueError(f"This model was trained with {' and '.join(missing)}. Add it in Settings, under Engines, then rebuild.")
         if export:
             if not local or out:
                 raise ValueError("Export one local run at a time.")

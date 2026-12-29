@@ -22,7 +22,7 @@ function useOpenMP(root) {
 // proves the engine starts and keeps that wait out of the user's first click.
 const WARM = `import contextlib, mlagent.cli, mlagent.persistence
 mlagent.persistence.environment()
-for name in ("lightgbm", "xgboost", "catboost", "optuna", "duckdb", "onnxruntime", "skl2onnx", "statsmodels.api", "matplotlib.pyplot", "fastapi"):
+for name in ("lightgbm", "xgboost", "catboost", "optuna", "duckdb", "onnxruntime", "tokenizers", "skl2onnx", "statsmodels.api", "matplotlib.pyplot", "fastapi"):
     with contextlib.suppress(Exception): __import__(name)`;
 
 // Runs one command. `onLine` hears the last line of its progress, which uv writes to stderr.

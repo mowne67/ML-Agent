@@ -76,7 +76,7 @@ function savedAnalyses(id) {
   return fs.readdirSync(root).filter(key=>/^[a-f0-9-]{36}$/.test(key)).flatMap(key=>{
     const file=path.join(root,key,'analysis.json');
     try {
-      return [{...JSON.parse(fs.readFileSync(file,'utf8')), id:key, created:fs.statSync(file).mtimeMs}];
+      return [{...JSON.parse(fs.readFileSync(file,'utf8')), id:key, created:fs.statSync(file).mtimeMs, folder:path.join(root,key)}];
     } catch { return []; }
   }).sort((a,b)=>b.created-a.created);
 }
@@ -85,10 +85,25 @@ ipcMain.handle('analysis-files',(_e,project,id)=>{
   shell.showItemInFolder(path.join(analysisRoot(project),id,'analysis.json'));
 });
 ipcMain.handle('analyze',async (_e,project,data,task,options)=>{
-  if (!['forecast','cluster'].includes(task)) throw new Error('Unknown task');
+  if (!['forecast','cluster','text'].includes(task)) throw new Error('Unknown task');
   const id=randomUUID(), out=path.join(analysisRoot(project),id);
-  const result=await collectJson(['analyze',task,'--options='+JSON.stringify(options),'--out='+out,'--',str(data,'data')]);
-  return {...result,id,created:Date.now()};
+  const result=await collectJson(['analyze',task,'--options='+JSON.stringify(options),'--out='+out,'--',str(data,'data')],proc=>{
+    analyses.set(data,proc);
+    proc.on('close',()=>analyses.delete(data));
+    proc.stderr.on('data',text=>{   // language models say how far they are
+      const at=String(text).match(/^\d+ of \d+$/gm)?.at(-1);
+      if (at && win && !win.isDestroyed()) win.webContents.send('analysis-progress',data,at);
+    });
+  });
+  return {...result,id,created:Date.now(),folder:out};
+});
+const analyses=new Map();   // by table; a setup is busy while its own runs
+ipcMain.handle('analysis-cancel',(_e,data)=>{
+  const proc=analyses.get(data);
+  if (!proc) return;
+  proc.kill();
+  proc.stderr.destroy();   // the language model's process holds it too, and would keep this one from closing
+  proc.stdout.destroy();
 });
 ipcMain.handle('workspace', () => {
   const list = projects.read().projects;
@@ -279,8 +294,10 @@ async function separate(dir) {
   if (!run.partitions) return 'the earlier run did not record its validation rows';
   libraries ??= collectJson(['environment']).catch((error) => { libraries = null; throw error; });
   const now = await libraries, moved = Object.keys(now).filter((name) => then[name] && then[name] !== now[name]);
-  const torch = engine.state().version;
-  if (torch && run.experiments.some((e) => e.engine && e.engine.torch !== torch)) moved.push('PyTorch');
+  for (const [name, kind, title] of [['torch', 'pytorch', 'PyTorch'], ['transformers', 'text', 'Text models']]) {
+    const here = engine[kind].state().version;
+    if (here && run.experiments.some((e) => e.engine?.[name] && e.engine[name] !== here)) moved.push(title);
+  }
   return moved.length ? `scores can move with ${moved.join(', ')}, updated since the earlier run` : null;
 }
 function finishedRun(project, dir) {
@@ -346,9 +363,10 @@ function mlagent(args, limited = false) {
 // Python prints SystemExit messages and tracebacks to stderr; the last line is the one a person needs.
 const lastLine = (text) => text.trim().split('\n').pop() || 'mlagent exited without a message';
 
-function collectJson(args) {
+function collectJson(args, started) {
   return new Promise((resolve, reject) => {
     const proc = mlagent(args);
+    started?.(proc);
     let out = '';
     let err = '';
     proc.stdout.on('data', (d) => { out += d; });
@@ -1321,8 +1339,9 @@ function open(root) {
   const uv = path.join(process.resourcesPath, 'engine', 'uv');   // the packaged app carries it; a checkout has its own
   developer = require('./developer.cjs').developer({root:ROOT,projects,python:PYTHON,runs:RUNS,dialog,shell,uv:fs.existsSync(uv)?uv:'uv',
     send: event => { if (win && !win.isDestroyed()) win.webContents.send('developer-event',event); }});
-  engine = require('./engines.cjs').engines({root:ROOT,python:PYTHON,uv:fs.existsSync(uv)?uv:'uv',
-    onChange: state => { if (win && !win.isDestroyed()) win.webContents.send('engine-event',state); }});
+  const { engines, KINDS } = require('./engines.cjs');
+  engine = Object.fromEntries(Object.keys(KINDS).map(kind => [kind, engines({root:ROOT,python:PYTHON,uv:fs.existsSync(uv)?uv:'uv',kind,
+    onChange: state => { if (win && !win.isDestroyed()) win.webContents.send('engine-event',kind,state); }})]));
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',event=>event.preventDefault());
   win.webContents.on('will-prevent-unload',event=>{
@@ -1374,11 +1393,11 @@ function training() {
 ipcMain.handle('update-state', () => updates?.state());
 ipcMain.handle('version', () => ({ version: app.getVersion(), updates: !!updates }));
 ipcMain.handle('update-check', async () => ({ problem: await updates?.check(), state: updates?.state() }));
-let engine;
-ipcMain.handle('engine', (_e, action) => {
-  if (!['state', 'install', 'cancel', 'remove'].includes(action)) throw new Error('Unknown action.');
-  if (action === 'remove' && training()) throw new Error('A run is still training. Remove PyTorch when it finishes.');
-  return engine[action]();
+let engine;   // one for each kind in engines.cjs
+ipcMain.handle('engine', (_e, action, kind) => {
+  if (!['state', 'install', 'cancel', 'remove'].includes(action) || !Object.hasOwn(engine, kind)) throw new Error('Unknown action.');
+  if (action === 'remove' && training()) throw new Error('A run is still training. Remove this when it finishes.');
+  return engine[kind][action]();
 });
 const keys = require('./keys.cjs');
 ipcMain.handle('keys', () => keys.status(ROOT));
@@ -1404,7 +1423,7 @@ app.on('before-quit', () => {
   for (const run of turns.values()) run.proc.kill('SIGTERM');
 });
 app.on('will-quit',()=>{
-  production?.close();replays?.close();engine?.cancel();
+  production?.close();replays?.close();for (const one of Object.values(engine || {})) one.cancel();
   if (updates?.state()?.ready && !training()) updates.install();
   if (restarting) app.relaunch();
 });

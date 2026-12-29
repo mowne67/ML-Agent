@@ -2,11 +2,12 @@
 const featureOps = {
   product:'Multiply', ratio:'Divide', sum:'Add', difference:'Subtract', log:'Log (1 + x)',
   bins:'Quantile bins', formula:'Python expression', missing:'Missing indicator', frequency:'Value frequency',
-  length:'Text length', words:'Word count', year:'Year', month:'Month', day:'Day of month',
+  length:'Text length', words:'Word count', similarity:'Text similarity', year:'Year', month:'Month', day:'Day of month',
   dayofweek:'Weekday (Monday = 0)', hour:'Hour', lag:'Lag', rolling:'Rolling mean',
 };
-const pairedOps = ['product','ratio','sum','difference'];
-const numericOps = [...pairedOps,'log','bins','formula','lag','rolling'];
+const arithmetic = ['product','ratio','sum','difference'];
+const pairedOps = [...arithmetic,'similarity'];
+const numericOps = [...arithmetic,'log','bins','formula','lag','rolling'];
 const featureSets = () => project.featureSets || [];
 const newFeatureDraft = (recipe, parent = null) => ({
   recipe: structuredClone(recipe || { name:'My features', steps:[], keep:0 }),
@@ -48,7 +49,7 @@ function renderFeatures() {
   // A date or text column that hardly repeats is left out, but its parts can be used.
   const partsOnly=c=>p.identifiers.includes(c)&&p.columns[c].kind&&!f.allow.has(c);
   const choices=Object.entries(p.columns).filter(([c,v])=>(!p.excluded.includes(c)||f.allow.has(c)||partsOnly(c)) &&
-    (!numericOps.includes(op)||v.dtype==='numeric')).map(([c])=>[c,c]);
+    (!numericOps.includes(op)||v.dtype==='numeric') && (op!=='similarity'||v.dtype!=='numeric')).map(([c])=>[c,c]);
   const pair=pairedOps.includes(op), history=['lag','rolling'].includes(op);
   const fields = `<label>Operation<select name="op">${studioOptions(Object.entries(featureOps),op)}</select></label>
     <label>Input<select name="column" required>${studioOptions(choices,input.column)}</select></label>

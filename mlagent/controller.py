@@ -18,11 +18,11 @@ import numpy as np
 import pandas as pd
 
 from . import ensemble, policy, tools, report, reproduce, features
-from .engines import torch_version
+from .engines import INSTALLED
 from .persistence import dataset_id, environment, libraries, run_lease, write_json
 from .experiments import Component, ManualPlanner
 from .search import OptunaPlanner, Pruned
-from .planner import ExperimentPlan, baseline_plan
+from .planner import ExperimentPlan, baseline_plan, text_inputs
 
 MAX_CONSECUTIVE_REJECTIONS = 3
 ROUND = "round.json"    # a finished run that is trying more models; run.json keeps the finished result until they are done
@@ -160,9 +160,10 @@ def extend(df: pd.DataFrame, planner, out_dir: Path, on_event=None, *, max_exper
         if dataset_id(df) != done["dataset_id"]:
             raise ValueError("The data changed since this run, so new scores could not be compared with it. Start a new run.")
         then, now = libraries(recipe["environment"]), libraries(environment())
-        if now_torch := torch_version():   # only counts for a run that trained with it; without it, other models can still join
-            then |= next((e["engine"] for e in done["experiments"] if e.get("engine", {}).get("torch", now_torch) != now_torch), {})
-            now["torch"] = now_torch
+        for name, current in INSTALLED.items():   # only counts for a run that trained with it; without it, other models can still join
+            if here := current():
+                now[name] = here
+                then |= next(({name: e["engine"][name]} for e in done["experiments"] if e.get("engine", {}).get(name, here) != here), {})
         moved = [f"{name} {then[name]} is now {now[name]}" for name in then if then[name] != now[name]]
         if moved:
             raise ValueError(f"New scores could not be compared with this run: {', '.join(moved)}. Start a new run.")
@@ -457,8 +458,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                                      groups=groups, ordered=ordered,
                                      prune=planner.check if sweep and record["stage"] == "iterate" else None,
                                      predictions=out_dir / f"oof-{record['id']}.parquet")
-            if ExperimentPlan(**record["plan"]).uses_torch():
-                record["engine"] = {"torch": torch_version()}
+            if used := ExperimentPlan(**record["plan"]).engines():
+                record["engine"] = {name: INSTALLED[name]() for name in used}
             if goals:
                 record["meets_goals"] = goals.meets(record)
             record["status"] = "ok"
@@ -646,6 +647,9 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
                                               groups=groups, ordered=ordered)
     run_record["importances"] = [r for r in run_record["importances"] if r["column"] in used]
 
+    if texts := text_inputs(prof, winning_plan):
+        run_record["words"] = tools.telling_words(X, y, prof, texts)
+
     run_record["partitions"] = partitions
     if replay:
         run_record["replay"] = reproduce.compare(replay, run_record, recipe["environment"])
@@ -665,6 +669,8 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     fitted = tools.train(pipe, full.drop(columns=[cfg.target]), full[cfg.target])
     schema = tools.make_schema(full, prof, metric)
     schema["model"] = "custom" if custom else winning_plan.model
+    if winning_plan.packages():
+        schema["packages"] = winning_plan.packages()
     if spread:
         schema["range"] = run_record["range"] = spread
     # What the winner computes itself, whether the run or its own plan asked for it.
@@ -895,6 +901,10 @@ def _report(run_record: dict, leaderboard: list[dict]) -> str:
     lines += ["", "## Top feature importances", ""]
     lines += [f"- `{r['column']}` — {r['importance']:.6g} (±{r['std']:.3g})"
               for r in run_record.get("importances", [])]
+    for column, sides in run_record.get("words", {}).items():
+        lines += ["", f"## Words in `{column}`", "",
+                  "From a linear model of its own, so they describe the data rather than the winner.", ""]
+        lines += [f"- {side}: {', '.join(words)}" for side, words in sides]
 
     lines += ["", "## Limitations", "",
               "- Leaderboard scores are cross-validated on the development rows. "

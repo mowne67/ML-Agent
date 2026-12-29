@@ -26,6 +26,8 @@ dependencies = [
     "ipython>=8.25",
     "matplotlib>=3.8",
     "matplotlib-inline>=0.1.7",
+    "tokenizers>=0.21,<1",
+    "requests>=2.31",
 ]
 
 [dependency-groups]

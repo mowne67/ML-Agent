@@ -1,7 +1,7 @@
 // The Settings page. Its markup is in index.html and stays there, so what is typed survives a redraw.
 // theme.js owns Appearance; renderer.js owns the pickers and connections the assistant uses.
 const settingsSections = {
-  general: 'General, notifications and updates', appearance: 'Appearance and VS Code themes', runs: 'Defaults for new runs', engines: 'Engines and PyTorch',
+  general: 'General, notifications and updates', appearance: 'Appearance and VS Code themes', runs: 'Defaults for new runs', engines: 'Engines · PyTorch and text models',
   assistant: 'Assistant agent, model and permissions', connections: 'Connections and MCP servers', keys: 'API keys',
 };
 let settingsSection = 'general';
@@ -57,21 +57,38 @@ async function saveKey(form, value) {
   } catch (err) { error.textContent = errText(err); }
 }
 
-// What engines.cjs reports. The layer editor reads it too, to say what still has to be installed.
-let torch = { version: '', busy: false, line: '', error: '' };
-function showEngine(now) {
-  torch = now;
-  $('torch-name').textContent = ('PyTorch ' + now.version).trim();
-  $('torch-size').textContent = now.version ? '' : `Downloads ${navigator.platform.startsWith('Mac') ? 'about 125 MB and takes 600 MB' : 'up to 250 MB and takes up to 1 GB'} on disk.`;
-  $('torch-line').textContent = now.line;
-  $('torch-error').textContent = now.error;
-  $('torch-button').textContent = now.busy ? 'Cancel' : now.version ? 'Remove' : 'Install';
+// Each kind in engines.cjs, with what it reports. Other pages read this to say what still has to be installed.
+const onMac = navigator.platform.startsWith('Mac');
+const ENGINES = {
+  embeddings: { name: 'Text embeddings', about: 'Compares English texts by meaning instead of by the words they share, in runs, topics and search.',
+    size: 'Downloads 90 MB.' },
+  text: { name: 'Text models', about: 'Finds sentiment, names and labels, summarizes, translates and answers questions, and trains a language model on your own texts. Everything runs on this computer. Each job downloads its model from Hugging Face the first time, 90 MB to 1.6 GB.',
+    size: `Downloads ${onMac ? 'about 160 MB and takes 800 MB' : 'up to 300 MB and takes up to 1.2 GB'} on disk, before any model.` },
+  pytorch: { name: 'PyTorch', about: 'Adds dropout, batch normalization, more activations and a separate activation for each layer of a neural network.',
+    size: `Downloads ${onMac ? 'about 125 MB and takes 600 MB' : 'up to 250 MB and takes up to 1 GB'} on disk.` },
+};
+const engines = Object.fromEntries(Object.keys(ENGINES).map((kind) => [kind, { version: '', busy: false, line: '', error: '' }]));
+// The first engine a plan needs and this computer lacks.
+const missingEngine = (plan) => [plan, ...(plan.members || []).map((m) => m.plan)].flatMap((p) => [p.network?.engine === 'pytorch' && 'pytorch',
+  p.model === 'transformer' ? 'text' : p.encode_text === 'embeddings' && 'embeddings']).find((kind) => kind && !engines[kind].version);
+const engineNote = (kind) => (engines[kind].version ? '' : `<p class="note" role="status" data-engine-note="${kind}">${ENGINES[kind].name} ${kind === 'pytorch' ? 'is' : 'are'} ${engines[kind].busy ? 'being installed.' : 'not installed yet.'}
+  <button type="button" class="link" data-action="settings" data-section="engines">Open Settings</button></p>`);
+function showEngine(kind, now) {
+  const { name, about, size } = ENGINES[kind], row = $('engines').querySelector(`[data-kind=${kind}]`);
+  engines[kind] = now;
+  row.querySelector('span').innerHTML = `<b>${name} ${kind === 'embeddings' ? '' : esc(now.version)}</b><small>${about} ${now.version ? '' : size}</small>
+    <small role="status">${esc(now.line)}</small><small class="error" role="alert">${esc(now.error)}</small>`;
+  row.querySelector('button').textContent = now.busy ? 'Cancel' : now.version ? 'Remove' : 'Install';
+  row.querySelector('button').setAttribute('aria-label', `${row.querySelector('button').textContent} ${name}`);
   for (const el of document.querySelectorAll('network-editor')) el.draw();
+  for (const el of document.querySelectorAll(`[data-engine-note=${kind}]`)) el.outerHTML = engineNote(kind);
+  if ($('analysis-form')) validateAnalysis($('analysis-form'));
 }
 
 function bindSettings() {
+  $('engines').innerHTML = Object.keys(ENGINES).map((kind) => `<div class="setting" data-kind="${kind}"><span></span><button class="btn" data-action="engine"></button></div>`).join('');
   api.onEngine(showEngine);
-  api.engine('state').then(showEngine);
+  for (const kind of Object.keys(ENGINES)) api.engine('state', kind).then((now) => showEngine(kind, now));
   const runs = $('run-defaults');
   runs.elements.planner.innerHTML = studioOptions(Object.entries(PLANNERS));
   fillRunDefaults();
@@ -101,9 +118,10 @@ function bindSettings() {
   Object.assign(actions, {
     settings: (el) => openSettings(el?.dataset.section), 'settings-back': () => resumeTab(desk().active), tour: startTour,
     'runs-reset'() { saveRunDefaults({}); fillRunDefaults(); },
-    async engine() {
-      try { showEngine(await api.engine(torch.busy ? 'cancel' : torch.version ? 'remove' : 'install')); }
-      catch (err) { showEngine({ ...torch, error: errText(err) }); }
+    async engine(el) {
+      const { kind } = el.closest('[data-kind]').dataset, now = engines[kind];
+      try { showEngine(kind, await api.engine(now.busy ? 'cancel' : now.version ? 'remove' : 'install', kind)); }
+      catch (err) { showEngine(kind, { ...now, error: errText(err) }); }
     },
     'key-remove': (el) => saveKey(el.form, ''),
     async 'update-check'(el) {

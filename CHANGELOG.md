@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Predict from free text. Reviews, tickets and notes used to be left out of a run unless you took their length and
+  word count. Now models read them beside your other columns, by their words, by pieces of words or by meaning.
+- See which words matter. The run page lists the words that lean towards each answer, **Try it** shows what
+  each word adds to a prediction, and **Diagnose** groups rows by the length of their text.
+- Read a column of texts without a target. **Text** joins Predict, Forecast and Cluster on **Home**. It finds
+  topics, keywords, near copies, sentiment and names, searches, sorts into labels you name, summarizes,
+  translates and answers a question about each text. **Open in Data** continues with the new columns.
+- Fine-tune a small English language model on your own texts. Choose **Fine-tuned text model** in
+  **Experiments**. The finished model runs without PyTorch.
+- Install **Text embeddings** and **Text models** in **Settings** → **Engines**. Both are optional, and your
+  texts stay on your computer.
+- Cluster rows by free text too, and add the **Text similarity** of two columns as a feature.
+- Find leaks inside text, such as a note that starts with "Cancelled:".
+
 ## 0.33.0
 
 - Rebuild the window around threads. The sidebar lists the project's threads by state, **Needs you**,

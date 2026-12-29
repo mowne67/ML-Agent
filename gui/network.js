@@ -9,7 +9,6 @@ const NET_BUILT_IN = NET_ACTIVATIONS.slice(0, 3);   // what scikit-learn has; th
 // Early stopping holds back a tenth of the rows. That is too few to judge by on a small table,
 // and a random tenth is not allowed when rows are split by time or group.
 const newNetwork = (rows = 0, structured = false) => ({ layers: NET_PRESETS.Balanced.map(units => ({ units })), activation: 'relu', early_stopping: !structured && rows >= 300 });
-const usesTorch = plan => plan.network?.engine === 'pytorch' || !!plan.members?.some(m => usesTorch(m.plan));
 // The same words as network_label in planner.py.
 function networkText(n) {
   const own = n.layers.map(l => l.activation || n.activation);
@@ -29,7 +28,7 @@ function networkInputs(profile, plan) {
   const steps = [...(profile.features?.steps || []), ...(plan.features || [])];
   const unused = new Set([...plan.drop_columns, ...steps.filter(s => s.derived_only).map(s => s.column)]);
   const width = Object.entries(profile.columns).filter(([c]) => !unused.has(c))
-    .reduce((n, [, i]) => n + (i.dtype === 'categorical' && plan.encode_categorical === 'onehot' ? i.n_unique : 1), steps.length);
+    .reduce((n, [, i]) => n + (i.kind === 'text' && plan.encode_text ? (plan.encode_text === 'embeddings' ? 384 : 100) : i.dtype === 'categorical' && plan.encode_categorical === 'onehot' ? i.n_unique : 1), steps.length);
   return Math.min(width, profile.features?.keep || width);
 }
 function networkEditor(plan, profile) {
@@ -169,7 +168,7 @@ customElements.define('network-editor', class extends HTMLElement {
         <div class="actions">${button('left', '← Move', !at)}${button('right', 'Move →', at === layers.length - 1)}${button('remove', 'Remove', layers.length === 1)}</div></fieldset>
       <fieldset><legend>Whole network</legend>
         <label>Engine<select data-set="engine">${options([['sklearn', 'Built-in'], ['pytorch', 'PyTorch']], this.net.engine || 'sklearn')}</select></label>
-        ${deep && !torch.version ? `<p class="note" role="status">${torch.busy ? 'PyTorch is being installed.' : 'PyTorch is not installed yet.'} <button type="button" class="link" data-action="settings" data-section="engines">Open Settings</button></p>` : ''}
+        ${deep ? engineNote('pytorch') : ''}
         <label>Activation<select data-set="activation">${options(deep ? NET_ACTIVATIONS : NET_BUILT_IN, this.net.activation)}</select></label>
         <label class="net-check"><input type="checkbox" data-set="early_stopping" ${this.net.early_stopping ? 'checked' : ''} ${structured && !this.net.early_stopping ? 'disabled' : ''}>Stop early</label>
         <small>${structured ? 'Not available when rows are split by time or group.' : 'Holds back a tenth of the training rows and stops when they stop improving.'}</small></fieldset>

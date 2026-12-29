@@ -64,10 +64,11 @@ export function pipelineGraph(box, getView, options) {
     }
     input(nodes[1],'Impute','impute_numeric',['median','mean'],p.impute_numeric);
     input(nodes[1],'Encode','encode_categorical',['onehot','ordinal'],p.encode_categorical);
+    if(p.encode_text&&p.model!=='transformer') input(nodes[1],'Read text as','encode_text',['words','characters','embeddings'],p.encode_text);
     if(p.network) nodes[1].append('The network scales its own inputs');
     else input(nodes[1],'Scale','scale',['none','standard'],p.scale);
     const classification=getView().state.doc.toString().includes('# MLAgent task classification');
-    const models=Object.keys(bounds||{[p.model]:{}}).filter(k=>k!=='logreg'||classification||p.model===k);
+    const models=Object.keys(bounds||{[p.model]:{}}).filter(k=>p.model===k||(k!=='logreg'||classification)&&(k!=='transformer'||p.encode_text));
     input(nodes[2],'Model','model',models,p.model);
     if(classification && !['stacking','blending'].includes(p.model))
       input(nodes[2],'Balance','balance',['none',...(p.model==='knn'?[]:['weighted']),'oversample','undersample'],p.balance||'none');
@@ -97,7 +98,7 @@ export function pipelineGraph(box, getView, options) {
       if(el.value==='') delete plan.hyperparams[el.dataset.hp];
       else plan.hyperparams[el.dataset.hp]=Number(el.value);
     } else {
-      if(el.dataset.plan==='model') {plan.hyperparams={};plan.balance='none';delete plan.network;if(el.value==='mlp') {plan.network=newNetwork();plan.scale='none';}}
+      if(el.dataset.plan==='model') {plan.hyperparams={};plan.balance='none';if(plan.model==='transformer') plan.encode_text='words';if(el.value==='transformer') delete plan.encode_text;delete plan.network;if(el.value==='mlp') {plan.network=newNetwork();plan.scale='none';}}
       plan[el.dataset.plan]=el.value;
     }
     write(from,to,plan);

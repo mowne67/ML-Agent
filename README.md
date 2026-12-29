@@ -2,8 +2,8 @@
 
 **Agentic AutoML for tables: an LLM plans the experiments, and deterministic code picks the winner.**
 
-MLAgent trains classifiers and regressors, forecasts time series and clusters unlabeled
-rows. It runs on your machine from the CLI or a desktop app, and the model it packages
+MLAgent trains classifiers and regressors on numbers, categories and free text, forecasts
+time series, clusters unlabeled rows and finds topics, sentiment and names in texts. It runs on your machine from the CLI or a desktop app, and the model it packages
 is the one with the best cross-validated score, not the one the LLM liked best.
 
 [![Promo video: a customer table goes in, MLAgent runs 15 experiments, and the best model is served as an API](docs/images/promo.webp)](https://mlagent.mowne.co.in/#video)
@@ -89,22 +89,24 @@ You can also use the packaged app without this checkout. Its first launch offers
 fetch Python and the libraries into its own folder. On a Mac it installs new releases by
 itself; on Linux it links to them.
 
-![Home: ask a question to start a thread, or predict, forecast or cluster. The sidebar puts the threads that need you first](docs/images/overview.png)
+![Home: ask a question to start a thread, or predict, forecast, cluster or read texts. The sidebar puts the threads that need you first](docs/images/overview.png)
 
 The app drives the same CLI and adds a workspace around it:
 
 | Tool | What it's for |
 |---|---|
 | **Data** | Data Studio. Import files or a database query, explore quality, transform with SQL, save and compare versions |
-| **New run** | Predict, forecast or cluster. Shows why a column looks leaky before any training. Queue the next run while one trains |
+| **New run** | Predict, forecast, cluster or read texts: topics, near copies, sentiment, names, your own labels, summaries, translations and answers, all on your machine. Shows why a column looks leaky before any training. Queue the next run while one trains |
 | **Features** | A step of New run. Build feature recipes (interactions, bins, dates, lags) that fit inside CV folds |
 | **Diagnose** | Compare a run's candidates row by row, pick a cut-off from what mistakes cost, find weak groups, learning curves, calibration |
 | **Try it** | Change inputs and watch the prediction, its range and what moved it. Score a file |
 | **Reproduce** | Rebuild a run's winner offline and check that fold scores match. Export replay ZIPs |
-| **Experiments** | Branch from a finished run. Design candidates and neural networks, or give a goal and edit what the planner suggests. Set latency and size goals, package custom Python as a run |
+| **Experiments** | Branch from a finished run. Design candidates and neural networks, fine-tune a small language model on your texts, or give a goal and edit what the planner suggests. Set latency and size goals, package custom Python as a run |
 | **Code** | Open the winner as a Python pipeline, kernel-aware notebooks and console, project environments |
 | **Models** | Register, gate promotion on checks, serve over local FastAPI, score on a schedule, monitor drift, export Docker or ONNX |
 | **Threads** | Each piece of work with the assistant is a thread, with the runs and data it touched. Several can work at once, and the sidebar puts the ones that wait for you first. The assistant is Claude Code, Codex or OpenCode with your own login, given the app's tools over MCP. It can plan a run, more models, a query or a registration as a card, and nothing happens until you confirm it, unless you let it start training. Answers questions about the app from its guide, and can search Kaggle and Hugging Face when you switch them on |
+
+![Text: reviews sorted into labels you name, with the confidence of each](docs/images/text.png)
 
 Each tool is covered step by step in the **[guide](docs/guide.md)**.
 
