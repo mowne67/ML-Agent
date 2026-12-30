@@ -4,6 +4,9 @@
 const api = window.mlagent;
 const main = document.getElementById('main');
 
+// The longer story behind a line on the page. index.html holds the one popover that shows it.
+const hint = (text) => `<button type="button" class="why" popovertarget="hint" data-hint="${esc(text)}" aria-label="Explain">?</button>`;
+document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-hint]'); if (b) $('hint').textContent = b.dataset.hint; }, true);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const basename = (p) => (p ? (p.startsWith('demo:') ? `${p.slice(5).replace(/_/g, ' ')} sample` : p.split(/[\\/]/).pop()) : 'an unrecorded file');
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
@@ -148,7 +151,7 @@ function flagReason(prof, c) {
   if (c in (prof.leakage_candidates || {})) {
     return {
       why: `Predicts the target almost perfectly on its own (score ${Number(prof.leakage_candidates[c]).toFixed(4)}).`,
-      ask: 'Would you know this value at the moment you make a prediction? If it is recorded after the outcome, it is a leak.',
+      ask: 'Would you know this value when you predict? If not, it is a leak.',
       allow: 'Yes, it is known in advance. Use it.',
     };
   }
@@ -157,9 +160,9 @@ function flagReason(prof, c) {
     return { why: `${kind === 'date' ? 'Dates' : 'Free text'} that hardly repeat, so they say nothing about new rows as they stand.`, ask: '', allow: null };
   }
   if ((prof.identifiers || []).includes(c)) {
-    return { why: 'Has a different value on every row, like an ID.', ask: 'IDs rarely carry signal and often leak row order.', allow: 'Use it anyway.' };
+    return { why: 'Different on every row, like an ID.', ask: '', allow: 'Use it anyway.' };
   }
-  return { why: 'Has the same value on every row, so it cannot help.', ask: '', allow: null };
+  return { why: 'The same on every row, so it cannot help.', ask: '', allow: null };
 }
 
 const TARGET_TASKS = [['', 'Whatever its values suggest'], ['classification', 'Categories'], ['regression', 'A number']];
@@ -169,9 +172,11 @@ function targetNotes(prof, f) {
   const once = Object.entries(prof.class_balance || {}).filter(([, rows]) => rows === 1).map(([name]) => `“${name}”`);
   return [
     prof.blank_targets ? `${plural(prof.blank_targets, 'row')} ${prof.blank_targets === 1 ? 'has' : 'have'} no ${prof.target} and ${prof.blank_targets === 1 ? 'is' : 'are'} left out.` : '',
-    once.length ? `${once.slice(0, 3).join(', ')}${once.length > 3 ? ` and ${once.length - 3} more` : ''} ${once.length === 1 ? 'appears' : 'appear'} in one row only, too few to learn or to check.` : '',
+    ...Object.entries(prof.blanks || {}).map(([c, n]) => `${c}: ${plural(n, 'blank cell')} ${n === 1 ? 'counts' : 'count'} as missing.`),
+    ...Object.entries(prof.columns).filter(([, v]) => v.numbers_as_text).map(([c]) => `${c} is mostly numbers kept as text. Convert it in Data, under Quality.`),
+    once.length ? `${once.slice(0, 3).join(', ')}${once.length > 3 ? ` and ${once.length - 3} more` : ''} ${once.length === 1 ? 'appears' : 'appear'} in one row only, too few to learn.` : '',
     !f.targetTask && prof.classes?.length > 4 && prof.classes.every((c) => typeof c === 'number')
-      ? 'Every value counts as its own category. If they are amounts or ratings, choose “A number” under Edit target.' : '',
+      ? 'Every value is its own category. For amounts or ratings, choose “A number” under Edit target.' : '',
   ].filter(Boolean);
 }
 
@@ -185,14 +190,13 @@ function caughtOutcome(f) {
 function outcomeField(f) {
   const names = f.review.outcomes || [];
   if (names.length !== 2) return '';
-  return `<label class="field"><span>Outcome to catch</span><select data-field="positive">${studioOptions(names.map((n) => [n, n]), caughtOutcome(f))}</select></label>
-    <p class="dim">Average precision, the cut-off in Diagnose and the chance in Try it are about this outcome. The other scores treat both alike.</p>`;
+  return `<label class="field"><span>Outcome to catch</span><span class="with-why"><select data-field="positive" aria-label="Outcome to catch">${studioOptions(names.map((n) => [n, n]), caughtOutcome(f))}</select>${hint('Average precision, the cut-off in Diagnose and the chance in Try it are about this outcome. The other scores treat both alike.')}</span></label>`;
 }
 
 function taskSentence(prof) {
   if (prof.task === 'classification') {
     const k = (prof.classes || []).length;
-    const skew = prof.imbalance_ratio > 3 ? ` The largest class has ${prof.imbalance_ratio} times as many rows as the smallest.` : '';
+    const skew = prof.imbalance_ratio > 3 ? ` The largest is ${prof.imbalance_ratio} times the smallest.` : '';
     return `Classification into ${k} classes.${skew}`;
   }
   const s = prof.target_stats || {};
@@ -263,7 +267,7 @@ function fromRecord(r, dir) {
     budget: { elapsed_s: r.elapsed_s, experiments: r.experiments.filter((e) => e.status !== 'rejected' && e.stage !== 'ensemble').length, tokens: r.planner_tokens || 0 },
     experiments: r.experiments, winnerId: ['searching','finalizing'].includes(r.status) ? null : r.winner?.id ?? null, stopReason: r.stop_reason,
     selectedFeatures:r.selected_features, ensemble: r.ensemble, holdout: r.holdout ?? null, importances: r.importances || [], words: r.words, status: null, error: null,
-    split: r.split, rows: r.rows, features: r.features, config: r.config, range: r.range,
+    caught: r.caught, split: r.split, rows: r.rows, features: r.features, config: r.config, range: r.range,
   };
 }
 
@@ -376,12 +380,12 @@ function setupProgress(f) {
   const available = (predict ? f.review : f.result) ? 2 : f.data ? 1 : 0;
   const at = state.view === 'features' ? 'features' : f.step;
   const steps = labels.map((label, step) => ({ step, label, done: step < available, open: step <= available }));
-  // Building features is optional, on a page of its own.
-  if (predict) steps.splice(2, 0, { step: 'features', label: 'Features', done: !!f.features, open: !!f.review });
-  return `<ol class="setup-progress" aria-label="Run setup">${steps.map(({ step, label, done, open, here = step === at }, i) =>
+  // Building features is optional, on a page of its own, so it takes no number.
+  if (predict) steps.splice(2, 0, { step: 'features', label: 'Features <small>optional</small>', mark: '+', done: !!f.features, open: !!f.review });
+  return `<ol class="setup-progress" aria-label="Run setup">${steps.map(({ step, label, mark = step + 1, done, open, here = step === at }) =>
     `<li class="${here ? 'current' : done ? 'done' : ''}">
       <button data-action="${step === 'features' ? step : 'setup-step'}" data-step="${step}" ${here ? 'aria-current="step" disabled' : open ? '' : 'disabled'}>
-      <span>${done && !here ? icon('check') : i + 1}</span>${label}</button>
+      <span>${done && !here ? icon('check') : mark}</span><b>${label}</b></button>
     </li>`).join('')}</ol>`;
 }
 
@@ -423,15 +427,15 @@ function renderNew() {
         <legend>Where will this model make predictions?</legend>
         <label class="choice"><input type="radio" name="use" value="rows" ${f.use === 'rows' ? 'checked' : ''}>
           <span>On new rows like these</span>
-          <span class="hint">Rows are shuffled into folds at random.</span></label>
+          <span class="hint">Rows are shuffled.</span></label>
         <label class="choice"><input type="radio" name="use" value="groups" ${f.use === 'groups' ? 'checked' : ''}>
           <span>On new groups, identified by
             ${f.use === 'groups' ? `<select data-field="groupCol" aria-label="Group column">${opts(f.groupCol, [f.target])}</select>` : 'a shared column'}</span>
-          <span class="hint">Keep each group together so the same customer, for example, never appears in both training and validation.</span></label>
+          <span class="hint">Keeps all rows of one customer together, for example.</span></label>
         <label class="choice"><input type="radio" name="use" value="time" ${f.use === 'time' ? 'checked' : ''}>
           <span>On future data, ordered by
             ${f.use === 'time' ? `<select data-field="timeCol" aria-label="Time column">${opts(f.timeCol, [f.target])}</select>` : 'a time column'}</span>
-          <span class="hint">Train on earlier rows and reserve the most recent rows for the final check.</span></label>
+          <span class="hint">Trains on earlier rows and tests on the latest.</span></label>
       </fieldset>
       <div class="holdout-settings"><label class="field"><span>Rows for final check</span>
         <input type="number" data-field="holdout" min="0" max="50" step="any" required value="${esc(f.holdout)}"> %</label>
@@ -458,13 +462,13 @@ function renderNew() {
       <div class="section-heading"><h2>Predict ${esc(f.target)}</h2>
         <button class="link" data-action="setup-step" data-step="1">Edit target</button></div>
       <div class="facts">
-        <p>${esc(taskSentence(p))} ${f.use === 'groups' ? 'Grouped by ' + esc(f.groupCol) : f.use === 'time' ? 'Ordered by ' + esc(f.timeCol) : 'Shuffled rows'} · ${plural(dev, 'row')} for search · ${hold ? plural(hold, 'row') + ' held out for one final check' : 'Cross-validation only'}</p>
+        <p>${esc(taskSentence(p))} ${f.use === 'groups' ? 'Grouped by ' + esc(f.groupCol) : f.use === 'time' ? 'Ordered by ' + esc(f.timeCol) : 'Shuffled rows'} · ${plural(dev, 'row')} for search · ${hold ? hold.toLocaleString() + ' held out' : 'Cross-validation only'}</p>
         ${targetNotes(p, f).map((note) => `<p>${esc(note)}</p>`).join('')}
       </div>
       ${outcomeField(f)}
       ${leaks.map((c) => leakCard(p, c, f)).join('')}
       ${kinds.length ? `<h3>Dates and text</h3><ul class="flags">${kinds.map((c) => partsOffer(p, c, f)).join('')}</ul>` : ''}
-      ${p.text?.length && !engines.embeddings.version ? '<p class="note">With Text embeddings, runs also compare texts by meaning. That helps most on few rows. <button type="button" class="link" data-action="settings" data-section="engines">Open Settings</button></p>' : ''}
+      ${p.text?.length && !engines.embeddings.version ? '<p class="note"><button type="button" class="link" data-action="settings" data-section="engines">Install Text embeddings</button> to compare texts by meaning.</p>' : ''}
       ${flagged.length ? `<h3>${flagged.length === 1 ? 'One column' : `${flagged.length} columns`} will be kept out of training</h3>
         <ul class="flags">${flagged.map((c) => {
           const r = flagReason(p, c);
@@ -472,11 +476,11 @@ function renderNew() {
             ${r.ask ? `<span class="q">${esc(r.ask)}</span>` : ''}
             ${r.allow ? `<label><input type="checkbox" data-allow="${esc(c)}" ${f.allow.has(c) ? 'checked' : ''}> ${esc(r.allow)}</label>` : ''}</li>`;
         }).join('')}</ul>`
-        : leaks.length || kinds.length ? '' : '<p class="note">No columns were flagged as leaks, IDs or constants.</p>'}
+        : leaks.length || kinds.length ? '' : '<p class="note">No leaks, IDs or constants found.</p>'}
 
       <h3>Feature engineering</h3>
       <div class="actions"><button class="btn" data-action="features">Feature Engineering Studio</button>
-      ${f.features ? `<span>${esc(f.features.name)} · ${f.features.steps.length} derived</span><button class="link" data-action="fe-clear">Remove</button>` : '<span class="dim">Use original inputs or add derived features.</span>'}</div>
+      ${f.features ? `<span>${esc(f.features.name)} · ${f.features.steps.length} derived</span><button class="link" data-action="fe-clear">Remove</button>` : '<span class="dim">Optional</span>'}</div>
       <h3>Search settings</h3>
       <div class="search-settings">
       <label class="field"><span>Selection metric · ${lowerIsBetter(f.metric||p.metric) ? 'lower' : 'higher'} is better</span><select data-field="metric">${studioOptions(metrics.map(m=>[m,metricName(m)]),f.metric||p.metric)}</select></label>
@@ -484,20 +488,20 @@ function renderNew() {
         ${Object.entries(PLANNERS).map(([k, label]) => `<option value="${k}" ${k === f.planner ? 'selected' : ''}>${esc(label)}</option>`).join('')}
       </select></label>
       ${plannerModelField(f)}
-      ${f.planner==='optuna'?'<p class="note">The baseline counts toward the experiment limit. After three completed trials, Optuna can prune underperforming trials between folds. Allow at least five experiments for adaptive search.</p>':''}
+      ${f.planner==='optuna'?`<p class="note">Allow at least five experiments. ${hint('The baseline counts toward the limit. After three completed trials, Optuna can stop weak ones between folds.')}</p>`:''}
       </div>
       <div class="search-settings">
       <label class="field"><span>Time limit in seconds</span><input type="number" data-field="budget" min="10" max="86400" step="any" required value="${esc(f.budget)}"></label>
       <label class="field"><span>Experiment limit</span><input type="number" data-field="maxExperiments" min="1" max="200" required value="${esc(f.maxExperiments)}"></label>
       </div>
       <label class="check"><input type="checkbox" data-field="ensemble" ${f.ensemble === false ? '' : 'checked'}>
-        <span>Try an ensemble of the leaders<small>Averages the best candidates. It is used only if weights learned on the other folds beat the best single model.</small></span></label>
+        <span>Try an ensemble of the leaders<small>Used only if it beats the best single model.</small></span></label>
       ${before ? `<label class="check"><input type="checkbox" data-field="reuse" ${f.reuse === false ? '' : 'checked'}>
-        <span>Start from ${before === 1 ? 'the earlier run' : `${before} earlier runs`} on this table<small>Tries the best settings found so far first, so the search does not begin from nothing.</small></span></label>` : ''}
+        <span>Start from ${before === 1 ? 'the earlier run' : `${before} earlier runs`} on this table<small>Tries the best earlier settings first.</small></span></label>` : ''}
       <p id="setup-limits" class="error" aria-live="polite"></p>
       <div class="setup-actions"><button class="btn" data-action="setup-step" data-step="1">Back</button>
         <button class="btn primary" data-action="start">Start run</button></div>
-      <p id="setup-wait" class="note" hidden>Another run is training. This one starts by itself when its turn comes.</p>
+      <p id="setup-wait" class="note" hidden>Another run is training. This one waits its turn.</p>
     </section>`;
   }
   return `${html}</div>`;
@@ -514,7 +518,7 @@ function leakCard(prof, c, f) {
     : [share, `${kind === 'common' ? `${answer}, ` : ''}${+(100 * share).toFixed(1)}%`]);
   const pick = (value, label, on) => `<label class="btn"><input type="radio" name="leak ${esc(c)}" data-allow="${esc(c)}" value="${value}" ${on ? 'checked' : ''}>${label}</label>`;
   return `<fieldset class="leak"><legend>Is <code>${esc(c)}</code> known before you predict ${esc(prof.target)}?</legend>
-    <p class="dim">It predicts the answer almost perfectly on its own. That is usually a value recorded after the outcome.</p>
+    <p class="dim">It gives the answer away almost perfectly.</p>
     <table><thead><tr><th>${esc(c)}</th><th>${esc(heading)}</th><th>Rows</th></tr></thead><tbody>${rows.map((r) => {
       const [width, text] = cell(r);
       return `<tr><th>${esc(r[0])}</th><td><span><i style="width:${(100 * width).toFixed(1)}%"></i></span>${esc(text)}</td><td>${r[3].toLocaleString()}</td></tr>`;
@@ -617,18 +621,18 @@ function renderRun(run) {
     run.validation?.holdout_rows ? `${run.validation.holdout_rows.toLocaleString()} held out` : '',
     run.running && prof ? `planned by ${esc(plannerName(run.planner))}` : ''].filter(Boolean).join(' · ');
   const head = `<header class="head">
-    <div>
-      <h1>${row?.star ? STAR : ''}${name ? esc(name) : target}</h1>
+    <div><h1>${row?.star ? STAR : ''}${name ? esc(name) : target}</h1></div>
+    ${runActions(run, interrupted, scheduledActive)}
+    <div class="run-about">
       <p class="run-dataset">${icon('table')}<span>${facts}</span>${condition ? `<span class="run-state ${run.running ? 'active' : ''}">${condition}</span>` : ''}</p>
       ${runThreads(run)}
     </div>
-    ${runActions(run, interrupted, scheduledActive)}
   </header>`;
 
   if (run.waiting) {
     const ahead = startsAt(run);
-    return `<div class="page">${head}<p class="status">${run.held ? 'This run was waiting when MLAgent closed. It trains after you start the queue.'
-      : `Starts when the current run${ahead ? ` and ${plural(ahead, 'waiting run')} before it finish` : ' finishes'}. If you quit MLAgent, it stays in the queue.`}</p></div>`;
+    return `<div class="page">${head}<p class="status">${run.held ? 'Waiting until you start the queue.'
+      : `Starts when the current run${ahead ? ` and ${plural(ahead, 'waiting run')} before it finish` : ' finishes'}.`}</p></div>`;
   }
   if (!prof) {
     return `<div class="page">${head}<p class="status busy">${esc(run.status)}</p>${run.error ? `<p class="error" role="alert">${esc(run.error)}</p>` : ''}</div>`;
@@ -645,14 +649,13 @@ function renderRun(run) {
     ${won ? renderVerdict(run) : ''}
     ${run.round ? `<p class="note">${run.round.paused ? 'Paused' : 'Interrupted'} while trying more models. ${run.round.added ? plural(run.round.added, 'new model') + ' saved. ' : ''}The result below is unchanged.
       <button class="btn" data-action="resume">Resume</button></p>` : ''}
-    ${run.paused ? '<p class="note">Queue paused. Resume to continue from the last completed batch.</p>' : ''}
+    ${run.paused ? '<p class="note">Paused. Resume to continue the queue.</p>' : ''}
     ${run.queue ? experimentProgress(run) : ''}
     ${renderLedger(run)}
     ${won ? renderMix(run) : ''}
     ${featureSummary(run)}
     ${renderParent(run)}
     <div class="lower">${renderKeptOut(prof)}${run.running ? '' : renderImportances(run)}${renderWords(run)}</div>
-    <p class="foot">Deployment is a human decision. Review the model before using it in production.</p>
   </div>`;
 }
 
@@ -695,13 +698,22 @@ function renderLive(run) {
     <div class="live-next"><h3>Next up</h3>${next}</div></section>`;
 }
 
+// One poor model would squeeze all the others together, so the scale stops where scores fall far behind the middle
+// of the field. What lies beyond is drawn at the edge and said in words.
+function scaleFloor(ok) {
+  const s = ok.map((e) => e.score).sort((a, b) => b - a), mid = s[Math.floor(s.length / 2)];
+  const floor = s[0] - 4 * Math.max(s[0] - mid, ok.find((e) => e.score === s[0]).score_std || 0);
+  return s.length > 3 ? floor : -Infinity;
+}
+
 // Every score in run order, with the best so far as a line. Positions are percentages, so it needs no resize handler.
 function scoreTrail(run, lead, slots) {
   const m = run.metric, ok = run.experiments.map((e, i) => [e, i]).filter(([e]) => e.status === 'ok');
-  let lo = Math.min(...ok.map(([e]) => e.score)), hi = Math.max(...ok.map(([e]) => e.score));
+  const floor = scaleFloor(ok.map(([e]) => e));
+  let lo = Math.min(...ok.map(([e]) => e.score).filter((v) => v >= floor)), hi = Math.max(...ok.map(([e]) => e.score));
   const pad = (hi - lo) * .12 || Math.abs(hi) * .02 || .01;
   lo -= pad; hi += pad;
-  const x = (i) => `${(1.5 + (97 * i) / (slots - 1)).toFixed(2)}%`, y = (v) => `${(100 - (100 * (v - lo)) / (hi - lo)).toFixed(2)}%`;
+  const x = (i) => `${(1.5 + (97 * i) / (slots - 1)).toFixed(2)}%`, y = (v) => `${Math.min(100, 100 - (100 * (v - lo)) / (hi - lo)).toFixed(2)}%`;
   const ticks = niceTicks(lo, hi);
   const line = (a, b, c, d, cls) => `<line class="${cls}" x1="${a}" y1="${b}" x2="${c}" y2="${d}"/>`;
   let best = null, trail = '';
@@ -742,8 +754,9 @@ function renderLedger(run) {
   const m = run.metric;
   let x = null;
   let ticks = { values: [], decimals: 2 };
+  const floor = ok.length ? scaleFloor(ok) : 0;
   if (ok.length) {
-    let lo = Math.min(...ok.map((e) => e.score - e.score_std));
+    let lo = Math.min(...ok.filter((e) => e.score >= floor).map((e) => e.score - e.score_std));
     let hi = Math.max(...ok.map((e) => e.score + e.score_std));
     if (hi - lo < 1e-9) { lo -= 0.01; hi += 0.01; }
     const pad = (hi - lo) * 0.08;
@@ -797,7 +810,7 @@ function renderLedger(run) {
         aria-label="${esc([name, settings, word, `${metricName(m)} ${score}`, `${ms} ms per 1,000 rows`, bytes].filter(Boolean).join(', '))}">
         <span class="n">${n}</span>
         <span class="what"><b>${esc(name)}</b>${baseline}${word ? `<span class="tag win">${word}</span>` : ''}<small>${esc(settings)}</small></span>
-        <span class="track">${grid}${band}<i class="w" style="left:${l.toFixed(2)}%;width:${(r - l).toFixed(2)}%;--c:50%"></i></span>
+        <span class="track">${grid}${band}${e.score < floor ? '<small class="beyond">◂ off the scale</small>' : `<i class="w" style="left:${l.toFixed(2)}%;width:${(r - l).toFixed(2)}%;--c:50%"></i>`}</span>
         <span class="score" title="${fmt(show(e.score, m))} ±${fmt(e.score_std)}">${score}</span>
         <span class="cost">${ms}</span><span class="cost">${bytes}</span></button>
       ${open ? isLead ? `<div class="detail">${intro}</div>` : renderCompare(e, lead, m, intro) : ''}</li>`;
@@ -810,7 +823,7 @@ function renderLedger(run) {
     <div class="ledger-head"><span>Model</span><span class="ticks" aria-hidden="true">${tickLabels}</span><span>Score</span><span title="Milliseconds to predict 1,000 rows">ms / 1k</span><span title="One saved fold model">Size</span></div>
     <ol class="ledger">${rows || '<li class="note">The baseline is being measured.</li>'}</ol>
     ${long ? `<button class="btn" data-action="show-all">${run.all ? 'Show fewer' : `Show ${hidden.length} more${skipped ? ` (${skipped} not scored)` : ''}`}</button>` : ''}
-    ${ok.length ? `<div class="key"><i></i>${esc(capital(metricName(m)))}, cross-validated. Better scores are to the right. Each bar spans one deviation either side of the mean across folds; the shaded area is the ${run.running ? 'leader' : 'winner'}’s. Select a row for its reasoning and a fold-by-fold comparison.</div>` : ''}`;
+    ${ok.length ? `<div class="key"><i></i>${esc(capital(metricName(m)))}, cross-validated. Better is to the right. ${hint(`Each bar spans one deviation either side of the mean across folds. The shaded area is the ${run.running ? 'leader' : 'winner'}’s. Select a row for its reasoning and a fold-by-fold comparison.`)}</div>` : ''}`;
 }
 
 function renderParent(run) {
@@ -824,8 +837,8 @@ function renderParent(run) {
     (!run.partitions || !parent.partitions || run.partitions.validation===parent.partitions.validation);
   return `<section><h2>Compared with parent run ${esc(run.config.parent_run)}</h2>
     ${comparable && current && previous ? renderCompare(current, previous, run.metric)
-      : '<p class="note">The data, metric or validation split differs, or a winner is missing. Paired fold comparison is unavailable.</p>'}
-    ${comparable && run.holdout && parent.holdout ? '<p class="note">These runs reuse holdout rows. Selecting between their holdout scores biases the estimate.</p>' : ''}</section>`;
+      : '<p class="note">Not comparable: the data, metric or split differs, or a winner is missing.</p>'}
+    ${comparable && run.holdout && parent.holdout ? '<p class="note">Both used the same held-out rows, so choose by validation score.</p>' : ''}</section>`;
 }
 
 function renderCompare(e, lead, m, intro = '') {
@@ -869,8 +882,8 @@ function renderVerdict(run) {
   const tie = ok.length < 2 ? 'Only one candidate was scored.' : ties === 1 ? 'One other is too close to call.'
     : ties ? `${COUNTS[ties] ?? ties} others are too close to call.` : 'No other came close.';
   const reuse = h ? holdoutUses(run) : 0;
-  const scope = h ? `${name} on held-out rows.${!h.interval ? '' : h.interval[0] === h.interval[1] ? ' Too few rows to give a range.' : ` Likely between ${h.interval.map((v) => rounded(v, answer.err)).join(' and ')}.`}`
-    : `Cross-validated ${esc(metricName(m))}. ${run.replay ? `Offline replay · ${esc(run.replay.status)}. The holdout was not scored.` : 'No rows were held out, so this run has no unbiased score.'}`;
+  const scope = h ? `${name} on held-out rows${!h.interval ? '' : h.interval[0] === h.interval[1] ? ', too few to give a range' : `, likely ${h.interval.map((v) => rounded(v, answer.err)).join(' to ')}`}.`
+    : `Cross-validated ${esc(metricName(m))}. ${run.replay ? `Offline replay · ${esc(run.replay.status)}. The holdout was not scored.` : 'No rows were held out, so it may be optimistic.'}`;
   const proof = [
     h && ['Held-out score', `${fmt(h.score)} on the ${plural(h.rows, 'row')} the search never saw.${h.interval ? ` 95% bootstrap interval ${h.interval.map(fmt).join(' – ')}.` : ''}`],
     ['Cross-validation', `${fmt(show(w.score, m))} ±${fmt(w.score_std)} over ${run.validation.folds} folds (${esc(run.validation.cv)}).${w.interval ? ` 95% interval ${span(w.interval, m)}.` : ''}`],
@@ -884,11 +897,20 @@ function renderVerdict(run) {
   return `<section class="verdict" aria-label="Winning model"><span class="big" title="${fmt(answer.score)}">${answer.text}</span>
     <div><p><b>${w.stage === 'ensemble' && w.members ? `An ensemble of ${w.members.length} models` : esc(candidateName(w))} won.</b> ${esc(run.selection || tie)}</p>
     <p class="dim">${scope}</p>
-    ${labParents().some(r => r.dir === run.dir) ? '<div class="actions"><button class="btn" data-action="design-network">Design a neural network</button></div>' : ''}
-    ${reuse > 1 ? `<p class="note">${reuse} winners were scored on the same held-out rows or matching split settings. Picking the best of those scores makes it optimistic, so choose by validation score instead.</p>` : ''}
+    ${caughtNote(run)}
+    ${reuse > 1 ? `<p class="note">${reuse} winners share these held-out rows. Compare them by validation score. ${hint('Picking the best of several scores on the same held-out rows makes that score look better than it is.')}</p>` : ''}
     ${ROUTINE_STOPS.has(run.stopReason) ? '' : `<p class="note">${esc(stopSentence(run.stopReason))}</p>`}
     <details ${run.how ? 'open' : ''}><summary data-action="how">How this was measured</summary>
-      <dl>${proof.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details></div></section>`;
+      <dl>${proof.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details></div>
+    ${labParents().some(r => r.dir === run.dir) ? '<div class="actions"><button class="btn" data-action="design-network">Design a neural network</button></div>' : ''}</section>`;
+}
+
+// A ranking score says nothing about how many of the outcome are caught, which is what most people read into it.
+function caughtNote(run) {
+  const c = run.caught, cut = savedCutoff(run);
+  if (!c?.rows) return '';
+  return `<p class="${2 * c.found < c.rows ? 'note' : 'dim'}">Catches ${c.found.toLocaleString()} of ${c.rows.toLocaleString()} “${esc(c.outcome)}” rows at a 0.50 cut-off, with ${plural(c.alarms, 'false alarm')}.
+    ${cut ? `You chose ${+Number(cut.threshold).toFixed(4)}.` : ''} <button class="link" data-action="evaluation">${cut ? 'Change' : 'Choose'} the cut-off</button></p>`;
 }
 
 function earlierNote(run) {
@@ -913,18 +935,16 @@ function renderMix(run) {
   const w = run.experiments.find((e) => e.id === run.winnerId);
   if (w?.stage !== 'ensemble' || !w.members) return '';
   const n = run.ensemble;
-  return `<section class="imp mix"><h2>What the winner averages</h2><ul>
+  return `<section class="imp mix"><h2>What the winner averages ${hint(`${run.profile.task === 'classification' ? 'Class probabilities' : 'Predictions'} are averaged with these weights. ${n?.cross_fitted != null ? `Weights learned on the other folds scored ${fmt(n.cross_fitted)} on the folds they never saw, against ${fmt(n.best_single)} for the best single model. ` : ''}The weights were chosen on the validation rows that also score the ensemble, so its cross-validated score leans optimistic. The holdout score does not.`)}</h2><ul>
     ${w.members.map((m) => `<li><code title="${esc(m.label)}">#${m.id} ${esc(candidateText(run.experiments.find((e) => e.id === m.id) ?? { component: true, label: m.label }))}</code><i style="width:${(100 * m.weight).toFixed(1)}%"></i><span>${+(100 * m.weight).toFixed(1)}%</span></li>`).join('')}
-    </ul><p class="note">${run.profile.task === 'classification' ? 'Class probabilities' : 'Predictions'} are averaged with these weights.
-    ${n?.cross_fitted != null ? `Weights learned on the other folds scored ${fmt(n.cross_fitted)} on the folds they never saw, against ${fmt(n.best_single)} for the best single model.` : ''}
-    The weights were chosen on the validation rows that also score the ensemble, so its cross-validated score leans optimistic. The holdout score does not.</p></section>`;
+    </ul></section>`;
 }
 
 function renderKeptOut(prof) {
   const items = prof.excluded.map((c) => `<li><code>${esc(c)}</code><small>${esc(flagReason(prof, c).why)}</small></li>`);
   const allowed = (prof.allowed || []).map((c) => `<li><code>${esc(c)}</code><small>Flagged, but you allowed it. ${esc(flagReason(prof, c).why)}</small></li>`);
   return `<section class="out"><h2>Kept out of training</h2>
-    <ul>${items.join('') || '<li class="dim">Nothing. No column was flagged.</li>'}</ul>
+    <ul>${items.join('') || '<li class="dim">Nothing</li>'}</ul>
     ${allowed.length ? `<h3>Allowed by you</h3><ul>${allowed.join('')}</ul>` : ''}</section>`;
 }
 
@@ -932,15 +952,14 @@ function renderImportances(run) {
   const imp = (run.importances || []).slice(0, 8);
   if (!imp.length) return '<section class="imp"><h2>What the winner relies on</h2><p class="dim">No importances were recorded.</p></section>';
   const max = Math.max(...imp.map((r) => r.importance), 1e-12);
-  return `<section class="imp"><h2>What the winner relies on</h2><ul>
+  return `<section class="imp"><h2>What the winner relies on ${hint('Permutation importance on one 25% split: how much the score drops when a column is shuffled. Unstable when columns are correlated.')}</h2><ul>
     ${imp.map((r) => `<li><code title="${esc(r.column)}">${esc(r.column)}</code><i style="width:${Math.max(0, (100 * r.importance) / max).toFixed(1)}%"></i><span>${r.importance.toFixed(3)}</span></li>`).join('')}
-    </ul><p class="note">Permutation importance on one 25% split. Unstable when columns are correlated.</p></section>`;
+    </ul></section>`;
 }
 
 function renderWords(run) {
-  return Object.entries(run.words || {}).map(([column, sides]) => `<section class="out"><h2>Words in ${esc(column)}</h2>
-    <ul>${sides.map(([side, words]) => `<li><b>${esc(side)}</b><small>${esc(words.join(', ') || 'No word leans this way')}</small></li>`).join('')}</ul>
-    <p class="note">The words that lean most towards each answer, from a simple model of their own. They describe the texts, not the winner.</p></section>`).join('');
+  return Object.entries(run.words || {}).map(([column, sides]) => `<section class="out"><h2>Words in ${esc(column)} ${hint('The words that lean most towards each answer, from a simple model of their own. They describe the texts, not the winner.')}</h2>
+    <ul>${sides.map(([side, words]) => `<li><b>${esc(side)}</b><small>${esc(words.join(', ') || 'No word leans this way')}</small></li>`).join('')}</ul></section>`).join('');
 }
 
 // ------------------------------------------------------------------ sidebar
@@ -1117,7 +1136,7 @@ function render() {
   main.classList.toggle('code-main',state.view==='code');
   main.classList.toggle('studio-main', state.view === 'studio');
   $('lab-badge').textContent = labPending() ? 'New' : labState().busy ? '…' : '';
-  $('prod-badge').textContent = desk().production?.data?.live ? 'Live' : '';
+  prodBadge();
   const settings = state.view === 'settings';
   document.body.classList.toggle('in-settings', settings);
   main.hidden = settings;
@@ -1347,6 +1366,15 @@ const actions = {
       await openTab(runKey(dir), false);
     } catch (err) { fail(err); }
   },
+  async 'card-start'(el) {
+    el.disabled = true;
+    try { await api.startCard(chat.thread, el.dataset.id, runDefaults()); } catch (err) { alert(errText(err)); renderChat(); }
+  },
+  'card-always'() {
+    const box = document.querySelector('[data-remember="mlagent.assistantTrains"]');
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));   // Settings saves it and redraws the chat
+  },
   // A card from the assistant fills in the page where that step is taken. Start, Save and Register stay with the person.
   async 'card-open'(el) {
     const c = chat.items.find((i) => i.kind === 'card' && i.id === el.dataset.id)?.card;
@@ -1364,8 +1392,21 @@ const actions = {
       return render();
     }
     if (c.kind === 'register') {
-      Object.assign(prodState(), { add: true, dir: c.run, name: c.name, note: c.note, error: '', notice: '', decision: null });
+      Object.assign(prodState(), { add: true, dir: c.run, name: c.name, note: c.note, error: '', notice: '', decision: c.decision ? { dir: c.run, ...c.decision } : null });
       return openTab('production');
+    }
+    if (c.kind === 'live') {
+      const row = projectRuns().find((r) => r.dir === c.run), cut = c.decision ?? savedCutoff(row);
+      const work = putLive(c.version ? { id: c.version } : { dir: c.run, name: c.name || row.target, note: c.note,
+        decision: cut ? { threshold: cut.threshold, calibrate: cut.calibrate } : undefined });
+      await openTab('production');
+      return work;
+    }
+    if (c.kind === 'project') {
+      const known = projects.find((p) => p.name.toLowerCase() === c.name.trim().toLowerCase());
+      if (known) return switchProject(known);
+      try { return await openNewProject(await api.saveProject({ name: c.name, goal: c.goal, notes: '' })); }
+      catch (err) { return alert(errText(err)); }
     }
     if (state.form.busy) return;
     if (state.form.data && !confirm('Replace the current setup with this plan?')) return;
@@ -1659,9 +1700,15 @@ const AGENT_NOTES = {
   'opencode auto': 'Auto: OpenCode follows your own OpenCode permission settings. By default it edits files and runs commands without asking; anything set to ask comes here.',
   'opencode ask': 'Ask first: OpenCode uses its Plan agent, which cannot edit files. It can still run the commands your OpenCode settings allow.',
 };
+// Under the message box there is room for the gist. The whole of it is in Settings and in the tooltip.
+const AGENT_GIST = {
+  'claude auto': 'Asks before anything risky.', 'claude ask': 'Asks before every edit and command.',
+  'codex auto': 'Asks before it leaves the project’s folder.', 'codex ask': 'Asks before edits and most commands.',
+  'opencode auto': 'Follows your OpenCode permissions.', 'opencode ask': 'Cannot edit files, but may run commands.',
+};
 // The assistant trains only when Settings allows it, and never where it asks first.
 const mayTrain = () => remembered('mlagent.assistantTrains', false) && prefs.access !== 'ask';
-const agentNote = () => AGENT_NOTES[`${chat.agent} ${prefs.access}`] + (mayTrain() ? ' It can start training.' : '');
+const agentNote = (notes = AGENT_GIST) => notes[`${chat.agent} ${prefs.access}`] + (mayTrain() ? ' It can start training.' : '');
 // Claude Code takes aliases for its latest models; Codex and OpenCode list their own (see loadModels).
 const CLAUDE_MODELS = [{ id: 'fable', name: 'Fable' }, { id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'haiku', name: 'Haiku' }];
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -1686,9 +1733,29 @@ const chatAgent = $('chat-agent');
 // Markdown for agent replies, escaped first so nothing the agent writes arrives as HTML. md() takes out fenced code and
 // charts. The rest is headings, lists, tables, quotes, rules, links, inline code, bold and italics.
 // Column names are full of underscores, so only asterisks mark emphasis.
-const inline = (s) => s.split(/(`[^`\n]+`)/).map((part, i) => (i % 2 ? `<code>${part.slice(1, -1)}</code>`
-  : part.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*\n]*)\*(?![\w*])/g, '$1<i>$2</i>')
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" title="$2">$1</a>'))).join('');
+// Code is set aside first, because bold text and links can hold some and its own asterisks mean nothing.
+function inline(s) {
+  const code = [];
+  return s.replace(/\0/g, '').replace(/`([^`\n]+)`/g, (_, c) => `\0${code.push(c) - 1}\0`)
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*\n]*)\*(?![\w*])/g, '$1<i>$2</i>')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" title="$2">$1</a>')
+    .replace(/\0(\d+)\0/g, (_, i) => `<code>${code[i]}</code>`);
+}
+// Items as [indent, marker, text]. One indented further than the item above opens a list inside it,
+// and a change between bullets and numbers starts another list.
+function listHtml(items) {
+  const lists = [];
+  for (const item of items) {
+    const at = lists.at(-1), number = parseInt(item[1]), numbered = !Number.isNaN(number);
+    if (at && item[0] > at.indent + 1) at.rows.at(-1).inside.push(item);
+    else if (at && at.numbered === numbered) at.rows.push({ text: item[2], inside: [] });
+    else lists.push({ indent: item[0], numbered, number, rows: [{ text: item[2], inside: [] }] });
+  }
+  return lists.map((l) => {
+    const rows = l.rows.map((r) => `<li>${inline(r.text)}${r.inside.length ? listHtml(r.inside) : ''}</li>`).join('');
+    return l.numbered ? `<ol start="${l.number}">${rows}</ol>` : `<ul>${rows}</ul>`;
+  }).join('');
+}
 const MD = { head: /^(#{1,4})\s+(.*)/, rule: /^\s*([-*_])(\s*\1){2,}\s*$/, row: /^\s*\|.*\|\s*$/, item: /^(\s*)([-*+]|\d+[.)])\s+(.*)/, quote: /^\s*&gt;\s?(.*)/ };
 function prose(text) {
   const lines = esc(text).split('\n'), out = [];
@@ -1704,15 +1771,13 @@ function prose(text) {
       for (i += 2; i < lines.length && MD.row.test(lines[i]); i++) body += row(lines[i], 'td');
       out.push(`<div class="md-table"><table><thead>${row(l, 'th')}</thead><tbody>${body}</tbody></table></div>`);
     } else if ((m = MD.item.exec(l))) {
-      // ponytail: one flat list per run of items, with nested items indented by class. A list that mixes bullets and
-      // numbers takes the kind of its first item. Build a tree when replies need real nesting.
-      const first = parseInt(m[2]), items = [];
-      for (; i < lines.length && lines[i].trim() && ((m = MD.item.exec(lines[i])) || /^\s+\S/.test(lines[i])); i++) {
-        if (m) items.push([m[1].length > 3 ? 2 : m[1].length ? 1 : 0, m[3]]);
-        else items.at(-1)[1] += ' ' + lines[i].trim();   // a wrapped line carries on its item
+      const items = [];
+      for (; i < lines.length; i++) {
+        if ((m = MD.item.exec(lines[i]))) items.push([m[1].length, m[2], m[3]]);
+        else if (/^\s+\S/.test(lines[i])) items.at(-1)[2] += ' ' + lines[i].trim();   // a wrapped line carries on its item
+        else if (lines[i].trim() || !MD.item.test(lines[i + 1] ?? '')) break;   // one blank line between items keeps the list
       }
-      const body = items.map(([depth, t]) => `<li${depth ? ` class="in${depth}"` : ''}>${inline(t)}</li>`).join('');
-      out.push(Number.isNaN(first) ? `<ul>${body}</ul>` : `<ol start="${first}">${body}</ol>`);
+      out.push(listHtml(items));
     } else if (MD.quote.test(l)) {
       const quoted = [];
       for (; i < lines.length && (m = MD.quote.exec(lines[i])); i++) quoted.push(inline(m[1]));
@@ -1783,7 +1848,10 @@ function diffHtml(text) {
   const lines = text.split('\n');
   const start = lines.findIndex((l) => l.startsWith('@@'));
   if (start < 0) return `<span class="dim">${text.includes('Binary files') ? 'A binary file changed.' : 'No line changes.'}</span>`;
-  return lines.slice(start).map((l) => {
+  return diffLines(lines.slice(start));
+}
+function diffLines(lines) {
+  return lines.map((l) => {
     const cls = l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : '';
     return `<span class="${cls}">${esc(l) || ' '}</span>`;
   }).join('');
@@ -1795,28 +1863,48 @@ function proposalCard(m) {
   const c = m.card, table = (id) => studioState().library.find((v) => v.id === id), row = c.run && projectRuns().find((r) => r.dir === c.run);
   const runLine = () => `<dt>Run</dt><dd>${row ? esc(`${runName(row)} on ${tableName(row)}`) : 'No longer in this project'}</dd>`;
   const used = { rows: 'New rows like these', groups: 'New groups of ' + c.column, time: 'Future data, by ' + c.column }[c.use];
+  const cut = c.decision ?? (c.run && savedCutoff(row));
+  const cutLine = cut ? `<dt>Cut-off</dt><dd>${+Number(cut.threshold).toFixed(4)}${cut.calibrate ? ' on calibrated probabilities' : ''}</dd>` : '';
+  const same = c.kind === 'project' && projects.find((p) => p.name.toLowerCase() === c.name.trim().toLowerCase());
   const [title, glyph, facts, label, then, ready] = {
     run: () => {
       const version = studioState().library.find((v) => v.path === c.data);
       return ['Run plan', 'run', `<dt>Table</dt><dd>${esc(version ? studioName(version) : basename(c.data))}</dd>
         <dt>Predict</dt><dd><code>${esc(c.target)}</code>${c.task ? ` as ${c.task === 'regression' ? 'a number' : 'categories'}` : ''}${c.positive ? `, to catch “${esc(c.positive)}”` : ''}</dd>
         <dt>Used on</dt><dd>${esc(used)} · ${Number(c.holdout)}% held out for the final check</dd>
-        ${c.metric ? `<dt>Metric</dt><dd>${esc(metricName(c.metric))}</dd>` : ''}`, 'Review and start', 'Opens New run. Nothing trains until you start it.', true];
+        ${c.metric ? `<dt>Metric</dt><dd>${esc(metricName(c.metric))}</dd>` : ''}`, 'Review and start', 'Nothing trains until you start it.', true];
     },
     extend: () => ['Try more models', 'run', `${runLine()}<dt>Add</dt><dd>${plural(c.experiments, 'experiment')} · up to ${duration(c.budget)}</dd>`,
-      'Review and start', 'Opens the run. Nothing trains until you start it.', !!row],
+      'Review and start', 'Nothing trains until you start it.', !!row],
     query: () => ['Query', 'table', `<dt>Table</dt><dd>${esc(table(c.dataset) ? studioName(table(c.dataset)) : 'No longer in this project')}</dd>
         ${c.other ? `<dt>Joined with</dt><dd>${esc(table(c.other) ? studioName(table(c.other)) : 'a deleted version')}</dd>` : ''}`,
-      'Open in Data', 'Preview it there. Nothing is saved until you save a version.', !!table(c.dataset) && (!c.other || !!table(c.other))],
-    register: () => ['Register a model', 'cube', `${runLine()}${c.name ? `<dt>Name</dt><dd>${esc(c.name)}</dd>` : ''}${c.note ? `<dt>Notes</dt><dd>${esc(c.note)}</dd>` : ''}`,
-      'Review and register', 'Opens Models. Nothing is registered until you confirm.', !!row],
+      'Open in Data', 'Nothing is saved until you save a version.', !!table(c.dataset) && (!c.other || !!table(c.other))],
+    register: () => ['Register a model', 'cube', `${runLine()}${c.name ? `<dt>Name</dt><dd>${esc(c.name)}</dd>` : ''}${cutLine}${c.note ? `<dt>Notes</dt><dd>${esc(c.note)}</dd>` : ''}`,
+      'Review and register', 'Nothing is registered until you confirm.', !!row],
+    live: () => {
+      const r = row || projectRuns().find((x) => x.versions?.some((v) => v.id === c.version)), v = r?.versions?.find((x) => x.id === c.version);
+      return ['Put a model live', 'cube', `${c.version ? `<dt>Model</dt><dd>${v ? esc(`${v.name} · v${v.version}`) : 'A registered version'}</dd>`
+        : `${runLine()}<dt>Name</dt><dd>${esc(c.name || row?.target || '')}</dd>${cutLine}`}`,
+      'Put live', 'Starts its server on this computer, if your checks pass.', !!row || !!c.version];
+    },
+    project: () => ['New project', 'overview', `<dt>Name</dt><dd>${esc(c.name)}</dd>${c.goal ? `<dt>Goal</dt><dd>${esc(c.goal)}</dd>` : ''}`,
+      same ? 'Open project' : 'Create project', same ? '' : 'This conversation stays here.', !same?.archived],
   }[c.kind]();
   return `<li class="msg plan"><h3>${icon(glyph)}${title}<small>${esc(when(m.at))}</small></h3>
     <dl>${facts}</dl>${c.sql ? `<pre><code>${esc(c.sql)}</code></pre>` : ''}
     <p>${esc(c.reason)}</p>
     <p class="plan-row">${m.started ? `<button class="btn" data-action="open-run" data-dir="${esc(m.started)}">Open run</button>
-      <span class="dim">The assistant started this.</span>` : `<button class="btn primary" data-action="card-open" data-id="${esc(m.id)}" ${ready ? '' : 'disabled'}>${label}</button>
-      <span class="dim">${then}</span>`}</p></li>`;
+      <span class="dim">Training started from this plan.</span>` : `<button class="btn primary" data-action="card-open" data-id="${esc(m.id)}" ${ready ? '' : 'disabled'}>${label}</button>
+      ${['run', 'extend'].includes(c.kind) ? `<button class="btn" data-action="card-start" data-id="${esc(m.id)}" ${ready ? '' : 'disabled'}>Start now</button>` : ''}
+      <span class="dim">${then}</span>`}</p>
+    ${!m.started && ['run', 'extend'].includes(c.kind) ? `<p class="dim">Start now: up to ${plural(runDefaults().maxExperiments, 'experiment')} in ${duration(runDefaults().budget)}, without columns that may leak the answer.
+      ${mayTrain() || prefs.access === 'ask' ? '' : '<button class="link" data-action="card-always">Let the assistant start runs itself</button>'}</p>` : ''}</li>`;
+}
+
+// A script the agent ran is many lines. Its first says enough, and the whole of it is in the tooltip.
+function stepLine(text) {
+  const [first, ...rest] = text.trim().split('\n');
+  return rest.length ? `${first} …${/ \((failed|exit \d+)\)$/.exec(text)?.[0] ?? ''}` : text;
 }
 
 function renderItem(m) {
@@ -1825,7 +1913,7 @@ function renderItem(m) {
     const files = (m.files || []).map((f) => `<span class="chip" title="${esc(f)}">${esc(basename(f))}</span>`).join('');
     return `<li class="msg user">${esc(m.text)}${files ? `<span class="chips">${files}</span>` : ''}</li>`;
   }
-  if (m.kind === 'tool') return `<li class="msg tool" title="${esc(m.text)}">${esc(m.text)}</li>`;
+  if (m.kind === 'tool') return `<li class="msg tool" title="${esc(m.detail || m.text)}">${esc(stepLine(m.text))}</li>`;
   if (m.kind === 'card') return proposalCard(m);
   if (m.kind === 'error') return `<li class="msg error" role="alert">${esc(m.text)}</li>`;
   if (m.kind === 'note') return `<li class="msg note">${esc(m.text)}</li>`;
@@ -1846,7 +1934,7 @@ function renderItem(m) {
         <pre class="diff">${d?.html ?? '<span class="dim">Loading</span>'}</pre></details></li>`;
     }).join('')}</ul></li>`;
   }
-  return `<li class="msg agent">${md(m.text)}</li>`;
+  return `<li class="msg agent${m.kind === 'draft' ? ' draft' : ''}">${md(m.text)}</li>`;
 }
 
 function chatScope() {
@@ -1864,7 +1952,7 @@ function renderItems(list) {
     if (list[i].kind !== 'tool' || list[i + 1]?.kind !== 'tool') { out.push(renderItem(list[i])); continue; }
     const start = i;
     while (list[i + 1]?.kind === 'tool') i++;
-    const steps = list.slice(start, i + 1), last = steps.at(-1).text, key = `${chat.thread} ${start}`;
+    const steps = list.slice(start, i + 1), last = stepLine(steps.at(-1).text), key = `${chat.thread} ${start}`;
     const failed = steps.filter((s) => /\((failed|exit \d+)\)$/.test(s.text)).length;   // as main.js ends a step that went wrong
     out.push(`<li class="msg steps"><details data-steps="${esc(key)}" ${openSteps.has(key) ? 'open' : ''}>
       <summary><b>${steps.length} steps${failed ? `, ${failed} failed` : ''}</b><span title="${esc(last)}">${esc(last)}</span></summary>
@@ -1892,12 +1980,17 @@ function starterPrompts() {
   }[state.run?.page === 'replay' ? 'replay' : state.view] || (projectRuns().length ? ['Summarize recent experiments', 'Plan the next experiment', 'Review the project goal'] : ['What can MLAgent do?', 'How do I start my first run?', 'Which planner should I use?']);
 }
 
+// The log follows the conversation, through new messages and changes of its size, until someone scrolls up in it.
+let following = true;
+const atEnd = () => chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
+const follow = () => { if (following) chatLog.scrollTop = chatLog.scrollHeight; };
+chatLog.addEventListener('scroll', () => { if (chatLog.clientHeight) following = atEnd(); });
+new ResizeObserver(follow).observe(chatLog);
+
 function renderChat() {
   const here = chat.working.get(chat.thread);
-  const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
-  const items = renderItems(chat.items);
-  if (here?.draft) items.push(`<li class="msg agent draft">${md(here.draft)}</li>`);
-  if (here) items.push(`<li class="msg note busy">${here.stopping ? 'Stopping' : `${AGENT_NAMES[here.agent]} is working`}</li>`);
+  const items = renderItems(readingOrder(here?.draft ? [...chat.items, { kind: 'draft', text: here.draft }] : chat.items));
+  if (here) items.push(`<li class="msg note busy">${here.stopping ? 'Stopping' : here.step ? `<span id="step-now">${esc(stepNow(here.step))}</span>` : `${AGENT_NAMES[here.agent]} is working`}</li>`);
   chat.queue.forEach((q, i) => {
     if (q.thread === chat.thread) {
       items.push(`<li class="msg user queued"><span class="q">Queued for ${AGENT_NAMES[q.agent]}</span>${esc(q.text)}
@@ -1909,16 +2002,17 @@ function renderChat() {
   chat.shown = state.view;
   renderThreads();
   const prompts = starterPrompts();
-  chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'Set up your run'}</h3><p>${inProject ? 'Discuss your goals and recent runs with ' : inRun ? 'Explore what worked, compare candidates, or check your model with ' : 'Talk through your data and settings with '}${esc(AGENT_NAMES[chat.agent])}.</p><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div><p class="chat-save-note">Saved across tools in this thread.</p></li>`;
-  if (stick) chatLog.scrollTop = chatLog.scrollHeight;
+  chatLog.innerHTML = items.join('') || `<li class="chat-empty"><span class="empty-assistant-symbol">${icon('spark')}</span><h3>${inProject ? 'Explore your project' : inRun ? 'Make sense of your results' : 'Set up your run'}</h3><div class="chat-prompts">${prompts.map((prompt) => `<button class="prompt" data-action="chat-prompt" data-prompt="${esc(prompt)}">${esc(prompt)}<span aria-hidden="true">↗</span></button>`).join('')}</div></li>`;
+  follow();
   updateGoalButton();
   $('chat-stop').hidden = !here || home;
   $('chat-stop').disabled = !!here?.stopping;
   $('chat-send').textContent = home ? 'Start thread' : here ? 'Queue' : 'Send';
   $('chat-note').textContent = agentNote();
+  $('chat-note').title = agentNote(AGENT_NOTES);
   $('chat-scope').textContent = chatScope();
-  chatInput.placeholder = (home ? 'Ask about your data or your results, or drop a table to look at together.' : inProject ? 'Ask about the project or the app.' : 'Ask about your data, this run or the app.')
-    + ' @ names a run or dataset, / lists commands.';
+  chatInput.placeholder = home ? 'Ask a question, or drop a table here' : 'Ask, @ to name a run, / for commands';
+  chatInput.title = '@ names a run or dataset, / lists commands';
   $('chat-files').innerHTML = chat.files.map((f, i) => `<li class="chip" title="${esc(f)}">${esc(basename(f))}
     <button class="link" data-action="chat-unattach" data-i="${i}" aria-label="Remove ${esc(basename(f))}">&#x2715;</button></li>`).join('');
 }
@@ -1927,9 +2021,8 @@ function renderChat() {
 function renderDraft() {
   const el = chatLog.querySelector('.draft');
   if (!el) { renderChat(); return; }
-  const stick = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60;
   el.innerHTML = md(chat.working.get(chat.thread).draft);
-  if (stick) chatLog.scrollTop = chatLog.scrollHeight;
+  follow();
 }
 
 // The model and effort pickers follow the agent; each agent remembers its own choice.
@@ -2004,7 +2097,7 @@ function threadContext() {
   if (state.view === 'features') return projectBrief() + '\nFeature draft ' + JSON.stringify(state.form.featureDraft?.recipe || null);
   if (state.view === 'replay') return projectBrief() + '\n' + replayContext();
   if (state.view === 'production') return projectBrief() + '\nProduction workspace. ' + productionContext();
-  if (state.view === 'code') return projectBrief() + '\nCode workspace. Only discuss code explicitly shared by the user.';
+  if (state.view === 'code') return projectBrief() + '\nThe Code page is open beside the thread.';
   if (state.view === 'lab') return projectBrief() + '\n' + labContext();
   if (state.view === 'studio') return projectBrief() + '\n' + studioContext();
   return projectBrief() + '\n\n' + (['project', 'thread', 'runs', 'projects', 'settings'].includes(state.view) ? 'No page is open beside the thread.' : runContext())
@@ -2062,6 +2155,7 @@ async function syncChat() {
   chat.files = composers.get(thread)?.files || [];
   chat.thread = thread;
   chat.items = [];
+  following = true;
   renderChat();
   let saved;
   try { saved = await api.chatLoad(thread); }
@@ -2080,8 +2174,10 @@ async function syncChat() {
 
 // A message for a busy thread waits in the queue; the settings are the ones in force when each was written.
 function enqueue(text, agent = chat.agent) {
+  noteHands();
   chat.queue.push({ thread: chat.thread, text, agent, files: chat.files, about: assistantInstruction() + mentions(text) + researchContext() + '\n' + threadContext(), access: prefs.access, trains: mayTrain() ? runDefaults() : null, connections: prefs.connections, ...prefs[agent] });
   chat.files = [];
+  following = true;   // whoever sends a message wants to see it and its answer
   if (chat.thread === researchKey()) (desk().last ??= {})[researchId()] = Date.now();   // the sidebar puts it first
   pump();
   renderChat();
@@ -2094,6 +2190,7 @@ function pump() {
   chat.queue.splice(chat.queue.indexOf(next), 1);
   const { thread, ...msg } = next;
   chat.working.set(thread, { agent: msg.agent, draft: '', stopping: false });
+  if (thread === chat.thread) hands = false;   // whoever asks wants to see the answer
   api.chatSend(next).catch((err) => {
     chat.working.delete(thread);
     if (thread === chat.thread) chat.items.push({ kind: 'error', text: errText(err) });
@@ -2196,6 +2293,7 @@ document.addEventListener('click', (e) => {
 // Diffs load when first opened. 'toggle' does not bubble, so it is caught on the way down.
 chatLog.addEventListener('toggle', async (e) => {
   const d = e.target;
+  following = atEnd();   // opened rows push the end away, and the reader stays with them
   if (d.dataset.steps) return void openSteps[d.open ? 'add' : 'delete'](d.dataset.steps);
   if (d.tagName !== 'DETAILS' || !d.dataset.base) return;
   const key = `${d.dataset.base} ${d.dataset.head} ${d.dataset.path}`;
@@ -2261,10 +2359,24 @@ api.onChatEvent((ev) => {
     renderTabs();
     updateLimits();
     if (state.run?.dir === dir) openTab(runKey(dir), false);   // models it adds to the run on screen
+    else followTo(thread, item.run.project, () => openTab(runKey(dir)));
     return;
   }
   const live = chat.working.get(thread);
+  if (item.kind === 'step') {
+    if (live) live.step = item.text;
+    if (thread === chat.thread) renderChat();
+    return;
+  }
+  if (item.kind === 'show') {
+    if (live && beside[item.tool]) live.showed = true;
+    return shown(thread, item).catch(console.error);
+  }
   if (item.kind === 'artifact' && item.type === 'run') loadLinks();
+  if (item.kind === 'changes' && item.repo && !live?.showed) {
+    const file = item.files.find((f) => /\.(py|ipynb)$/.test(f.path));
+    if (file) followTo(thread, item.repo, () => showCode(file.path));
+  }
   if (item.kind === 'changes' && item.repo) desks.get(item.repo)?.code?.wrote(item.files.map((f) => f.path));
   if (item.kind === 'ask') { chat.asking.add(thread); renderThreads(); }   // the sidebar says so, whichever thread is open
   if (item.kind === 'done') {
@@ -2365,32 +2477,33 @@ foldSide(remembered('mlagent.sideFolded', false));
 const narrowWindow = matchMedia('(max-width: 1100px)');
 showChat(!narrowWindow.matches && remembered('mlagent.assistantOpen', true));
 
-// The thread panel is as wide as it was last dragged. The page beside it always keeps room for a table.
+// The thread takes the wider half, or the width it was last dragged to. The page beside it always keeps room for a table.
 const chatEdge = document.getElementById('chat-resize');
 function chatWidth(width, keep = true) {
-  const most = Math.min(720, innerWidth - document.querySelector('.side').offsetWidth - 420);
+  const most = innerWidth - document.querySelector('.side').offsetWidth - 420;
   const w = Math.round(Math.max(300, Math.min(width, most)));
   document.documentElement.style.setProperty('--chat-width', w + 'px');
+  chatEdge.setAttribute('aria-valuemax', most);
   chatEdge.setAttribute('aria-valuenow', w);
-  if (keep) remember('mlagent.chatWidth', w);
+  if (keep) remember('mlagent.threadWidth', w);
 }
-if (remembered('mlagent.chatWidth', 0)) chatWidth(remembered('mlagent.chatWidth', 0), false);
+if (remembered('mlagent.threadWidth', 0)) chatWidth(remembered('mlagent.threadWidth', 0), false);
 chatEdge.addEventListener('pointerdown', (event) => {
   event.preventDefault();   // no text is selected on the way
   chatEdge.setPointerCapture(event.pointerId);
-  const drag = (e) => chatWidth(innerWidth - e.clientX);
+  const drag = (e) => chatWidth(e.clientX - document.querySelector('.side').offsetWidth);
   chatEdge.addEventListener('pointermove', drag);
   chatEdge.addEventListener('pointerup', () => chatEdge.removeEventListener('pointermove', drag), { once: true });
 });
 chatEdge.addEventListener('keydown', (event) => {
-  const step = { ArrowLeft: 24, ArrowRight: -24 }[event.key];
+  const step = { ArrowLeft: -24, ArrowRight: 24 }[event.key];
   if (step) chatWidth(document.getElementById('assistant-panel').offsetWidth + step);
 });
 // Twice on the edge puts the width back to the window's own.
 chatEdge.addEventListener('dblclick', () => {
   document.documentElement.style.removeProperty('--chat-width');
   chatEdge.removeAttribute('aria-valuenow');
-  remember('mlagent.chatWidth', 0);
+  remember('mlagent.threadWidth', 0);
 });
 narrowWindow.addEventListener('change', (event) => { if (event.matches) showChat(false); });
 document.addEventListener('keydown', (event) => {

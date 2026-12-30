@@ -10,7 +10,7 @@ from .planner import ExperimentPlan
 def reference(config, fingerprint, plan):
     """Return only development inputs, targets, splits and the unfitted pipeline."""
     cfg = RunConfig(**config)
-    frame = load_frame(cfg.data)
+    frame = load_frame(cfg.data, fingerprint)
     if dataset_id(frame) != fingerprint:
         raise ValueError("Dataset changed since training. Restore the original version.")
     dev, _, _, profile, groups, ordered, _ = prepare(frame.reset_index(drop=True), cfg)

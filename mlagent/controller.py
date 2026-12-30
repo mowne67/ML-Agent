@@ -85,6 +85,7 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
     # Split columns decide where rows go, then leave: as features they would leak
     # (a patient id) or be useless on new data (a timestamp the model never saw).
     split_cols = [c for c in (cfg.group_col, cfg.time_col) if c]
+    blanks = {c: n for c, n in df.attrs.get("blanks", {}).items() if c in df and c != cfg.target}
     total = len(df)
     df = tools.labeled(df, cfg.target)
     blank = total - len(df)
@@ -104,6 +105,8 @@ def prepare(df: pd.DataFrame, cfg: RunConfig):
     prof = tools.profile(df, cfg.target, seed=cfg.seed, groups=groups, ordered=ordered, task=cfg.task)
     if blank:
         prof["blank_targets"] = blank
+    if blanks:
+        prof["blanks"] = blanks
     if cfg.positive is not None:
         names = tools.outcomes(prof)
         if not names:
@@ -640,6 +643,15 @@ def _run(df, cfg, planner, out_dir, on_event, *, resume, replay):
     pipe, _ = construct(winning_plan, custom)
 
     run_record["winner"] = winner
+    if winning.get("oof") and len(prof.get("classes") or []) == 2:
+        # A good ranking can still miss most of the outcome at the usual cut-off, so the result says so.
+        saved_rows = pd.read_parquet(out_dir / f"oof-{winner['id']}.parquet")
+        k = tools.caught(prof)
+        name = tools.outcomes(prof)[1 if k is None else k]
+        meant = saved_rows.actual.astype(str) == name
+        said = saved_rows.pred.astype(str) == name
+        run_record["caught"] = {"outcome": name, "found": int((meant & said).sum()), "rows": int(meant.sum()),
+                                "alarms": int((said & ~meant).sum())}
     # Columns the winner dropped were never seen by the model; reporting an importance
     # for them is noise that reads like a finding.
     used = [c for c in X.columns if c not in set(winning_plan.drop_columns)]

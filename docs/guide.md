@@ -164,16 +164,21 @@ Select an experiment to compare it with the leader fold by fold.
 Runs land in `runs/` as usual. Set `MLAGENT_PYTHON` if the interpreter is not `.venv`.
 
 Use the sun/moon button beside the app name to switch between dark and light mode. The app
-starts in dark mode and remembers your choice. **Thread**, at the top right of a page, shows or
-hides the thread beside it, and so does **Cmd/Ctrl+J**. It starts open, and the app remembers if you close it. In narrow
-windows, the thread starts closed so the dataset and experiment results have room. Drag the
-thread's left edge to make it wider or narrower, between 300 and 720 pixels, with at least 420
+starts in dark mode and remembers your choice. The thread takes the wide middle of the
+window, and a page opens to its right. Two buttons at the top right of the page belong to it: **×** hides it, so the thread
+has the window to itself, and the arrows give the page the whole window. **Thread**, left of the tabs, then brings the thread back,
+and **Cmd/Ctrl+J** does both. The app remembers the choice. **Settings** has no thread beside it. In a window under 1,100
+pixels, the thread starts closed so the dataset and experiment results have room. Drag the
+thread's right edge to make it wider or narrower, from 300 pixels up, with at least 420
 left for the page. The app remembers the width. Double-click the edge to put it back. With the
 edge focused, the left and right arrow keys resize it.
 
 **Hide sidebar**, beside the sun/moon button, folds the sidebar away, and the same button at the top
 left brings it back. **Cmd/Ctrl+B** does both. The app remembers the choice, and **Settings** always
 shows the sidebar, because its sections are listed there.
+
+A **?** beside a heading or a line opens the longer explanation: how a number was made and what to
+watch out for. Escape or a click elsewhere closes it.
 
 When the app refuses an action or an action fails, it says why in a notice under the title bar,
 for example "Finish the current action before switching threads." The notice stays until you
@@ -260,6 +265,8 @@ These planners choose what to try next:
 
 ### Ask about the app
 
+The assistant keeps its replies short. Ask for more detail when you want it.
+
 The assistant can answer questions about MLAgent itself, such as "How do I schedule a
 run?" or "What does Too close to call mean?". It looks the answer up in this guide, which
 comes with the app. It needs Claude Code, Codex or OpenCode installed and signed in. If it
@@ -273,7 +280,8 @@ project keeps: **Data**, **Runs**, **Experiments**, **Models** and **Code**.
 
 The window has three layouts. **Home** and an open thread have the centre to themselves. A
 Library page, a run or a setup is a page: it has the tab bar above it and the current thread
-beside it.
+between it and the sidebar. You can open and use every page by hand, and [the assistant works the same
+pages](#pages-the-assistant-works).
 
 ### Home
 
@@ -354,8 +362,8 @@ training or waiting.
 
 ### Tabs
 
-Tabs hold open runs and a setup that has data. Each names its data and target above the
-model and date. When they do not all fit, **All** lists them. Each project restores its
+Tabs hold open runs and a setup that has data. Each names its model, with its data, target and
+date below. When they do not all fit, **All** lists them. Each project restores its
 tabs on this device. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through them. Closing a tab leaves the run on disk and training
 continues. A sidebar notice links to the result when a background run finishes.
 If MLAgent is not the active app, a desktop notification says that the run finished.
@@ -374,8 +382,7 @@ latest run. In every group the thread with the latest message comes first. The d
 amber when it needs you and pulses while it works. **Main** is the project's first thread.
 
 Select a thread in the sidebar to open it in the centre of the window. Open a run or a Library
-page and the thread moves beside it. **Open this thread in the centre**, at the top of the thread,
-brings it back, and **Hide thread** closes the side panel.
+page and it takes the right of the window, beside the thread. **×** at the top right of the page hides it again.
 
 Send a message from **Home** for a fresh thread. **New thread · Name it first** in the command
 palette makes one with a name of your own. **Thread options** → **Rename this thread**
@@ -462,6 +469,7 @@ projects: an agent's commands run with your account's permissions, as far as its
   opens in your browser, and hovering over it shows the address. Only web addresses become links.
 - **Steps:** what the agent does between two replies folds into one row, such as **4 steps**, beside
   the latest step. Select the row to list them all. It says when a step failed.
+  The last line of a busy thread names the step it is at.
 - **Cards:** a run, dataset version, feature set, plan or script the thread touched shows as a card
   that opens it. A run's card adds the run's score, or how far it is while it trains.
 - **Permissions:** *Auto* lets Claude Code act on what it judges safe and keeps Codex sandboxed to the
@@ -469,7 +477,7 @@ projects: an agent's commands run with your account's permissions, as far as its
   the agent wants beyond that appears as a card to allow or deny. OpenCode instead follows your own OpenCode
   permission settings, and *Ask first* switches it to its Plan agent, which cannot edit files but can still run commands.
   It can ask before it reads this guide or a run, because they are outside the code folder.
-- **Agent and permissions** are the two pickers under the message box. **Model and effort** are chosen per agent in **Thread options**, or in **Settings** → **Assistant**. Codex lists its own models.
+- **Agent and permissions** are the two pickers under the message box. The line below them sums up the permission. Rest the pointer on it, or open **Settings** → **Assistant**, for the whole of it. **Model and effort** are chosen per agent in **Thread options**, or in **Settings** → **Assistant**. Codex lists its own models.
   **Assistant mode** and **Clear conversation** are there too.
 - **Changed files:** after a turn that changes files in the project's code folder, the chat lists them;
   open one to see its diff. This needs git to be installed. If the MLAgent folder is a git checkout,
@@ -495,36 +503,67 @@ conversation. It can list runs and dataset versions, profile and query a dataset
 with one read-only SELECT, compare two versions, inspect validation results, find
 weak groups, explain a row, fit a learning curve and run the project's promotion
 checks. A run, dataset or proposal a tool touched is linked in the thread.
-Five tools propose the next step, and none of them trains, saves data or registers anything by itself.
+It can also list the registered versions, and try up to 20 records on one to see what its server would answer.
+Two tools do what you asked for at once: `save_dataset` saves the result of a SELECT as the next version of a dataset, and
+`register_model` adds a run's winner to the registry as a candidate. Neither changes or removes what is there. `show` opens a page.
+Seven tools propose the next step, and none of them trains, saves data, registers or serves anything by itself.
 `propose_experiments` leaves up to five validated plans for you to edit and approve in
 **Experiments**. Each research thread can hold one open proposal. `propose_run`,
-`propose_more_models`, `propose_query` and `propose_registration` each leave a card in the
-thread, described below. Claude Code, Codex and OpenCode each start the server themselves, next to
+`propose_more_models`, `propose_query`, `propose_registration`, `propose_live` and
+`propose_project` each leave a card in the thread, described below. Claude Code, Codex and OpenCode each start the server themselves, next to
 any servers you configured.
+
+### Pages the assistant works
+
+What the assistant looks at or changes opens beside the thread while it works, so you can follow it and carry on by hand:
+
+- Profiling a dataset opens **Columns** in **Data**. A query opens **SQL** with the query and its rows. Comparing two versions
+  opens **Versions**, and a version it saves opens as a table.
+- Inspecting validation opens **Diagnose** on that run, at the cut-off it tries, and a search for weak groups lists them there.
+  Explaining a row opens **Try it** with that row. A cut-off the assistant only tries does not become yours.
+- Registering or trying a model opens **Models**. Suggested experiments open in **Experiments**. A script it writes opens in
+  **Code**, if it opened no other page. A run it starts opens as it trains.
+- A query or registration it suggests opens filled in, and so does a run plan while **New run** is empty.
+
+Ask it to open any page, such as "show me the versions of this table". Once you click or type in a page, the assistant leaves
+the pages where they are until your next message. It still links what it touched in the thread. The pages also stay put in a window
+under 1,100 pixels, and while Settings or a dialog is open.
+
+The assistant knows what you change by hand. Your next message tells it, without showing it in the thread: tables you add, transform or
+delete, runs you start, stop, name, move or delete, models you register, approve, promote or serve, promotion checks, schedules, files you save
+in **Code**, project notes, the **New run** setup, the experiment queue and the cut-off in **Diagnose**. It also hears when a run finishes. If you
+change something while it works, it hears with its next step. A new thread hears about the last day. The list is kept on this computer, in
+`runs/.workspace/<project>.changes.jsonl`, and is sent to the agent you chose with your message.
 
 ### Cards the assistant leaves
 
-A card names a step and gives the assistant's reason. Its button opens the page for that step with
-everything filled in, and nothing happens until you confirm it there.
+A card names a step and gives the assistant's reason. Nothing happens until you press its button. Most
+buttons open the page for that step with everything filled in, and you confirm it there.
 
-- **Run plan** opens **New run**. See [Run plans](#run-plans).
+- **Run plan** opens **New run**. See [Run plans](#run-plans). **Start now**, here and on **Try more models**,
+  trains without the page in between. It uses your defaults from **Settings** → **New runs** and leaves out
+  columns suspected of leaking the target.
 - **Try more models** adds experiments to a finished run. **Review and start** opens the run with the
   number of experiments and the time limit filled in.
 - **Query** holds one SELECT over a dataset version, or over two joined ones. **Open in Data** puts it in
   the query box, where you preview the result and can save it as a new version.
-- **Register a model** suggests a run's winner. **Review and register** opens **Models** with the name and
-  notes filled in.
+- **Register a model** suggests a run's winner. **Review and register** opens **Models** with the name,
+  notes and any cut-off filled in.
+- **Put a model live** takes a finished run or a registered version. **Put live** registers it if needed, approves
+  and promotes it if your promotion checks pass, and starts its server on this computer.
+- **New project** creates a project with a name and goal and opens it. The conversation stays where it was.
 
 A card can only name a run or a dataset version of the project. If it is deleted later, the button is off.
 
 ### Let the assistant start training
 
 By default the assistant only proposes, and you start each run. To let it train by itself, switch on
-**Let the assistant start training** in **Settings** → **Assistant** → **Training**. The line under the
+**Let the assistant start training** in **Settings** → **Assistant** → **Training**, or choose **Let the
+assistant start runs itself** on a card. The line under the
 message box then ends with "It can start training."
 
 - A **Run plan**, **Try more models** and candidates for **Experiments** start without your click. The
-  card then reads **Open run**. A **Query** and **Register a model** still wait for you.
+  card then reads **Open run**. Every other card still waits for you.
 - The planner is yours, from **Settings** → **New runs**. So are the time limit and experiment limit: a
   proposal can ask for less, never for more.
 - One message can start up to three runs. Further proposals stay as cards for you to start.
@@ -638,6 +677,9 @@ rows and 512 columns. Processing runs in memory.
 - **Table** supports search, sorting and paging. **Columns** shows distributions.
   **Quality** links to rows with missing values, duplicates and outliers.
   **Correlations** compares 2–40 numeric columns using Pearson correlation.
+- A column of numbers with some blank cells is read as numbers, and the blanks count as missing. If other text is mixed in,
+  such as `n/a`, **Quality** marks a column that is mostly numbers with **Numbers kept as text**. **Convert…** opens
+  **Convert text to numbers** in **Transform**, which turns what is not a number into a missing value.
 - **Transform** previews cleanup steps. **SQL** runs one read-only DuckDB query
   against the current snapshot as `data` and an optional second snapshot as `other`.
   On Wine, try `SELECT * EXCLUDE (ash) FROM data`. Filters in Table only affect
@@ -667,7 +709,7 @@ saved. The query is saved with the snapshot. These imports cannot be refreshed.
 ## Feature Engineering Studio
 
 1. In **New run**, choose your data and target, set the split and check the
-   data. Open the **Features** step. The target, split keys and excluded inputs cannot
+   data. Open the **Features** step. It is optional. The target, split keys and excluded inputs cannot
    be used as ordinary feature sources. Review flagged inputs in setup first.
 2. Name your set and add up to 32 transformations. Choose numeric interactions,
    quantile bins, value frequency, missing indicators, dates, text counts, the
@@ -972,6 +1014,10 @@ the longer explanation. **Diagnose**, **Try it** and **Reproduce** open in the s
   grouped under **Too close to call**. Sort by speed, size or run order instead, and
   select a row for its reasoning and a comparison on the same folds.
 - Scores are rounded to what their uncertainty supports. Select a row for more digits.
+- With two classes, a line under the score says how many rows of the outcome to catch the winner finds at the usual
+  0.50 cut-off, and with how many false alarms. **Choose the cut-off** opens **Diagnose**. A model can rank rows
+  well and still miss most of them at 0.50. Older runs do not have this line.
+- A result far below the others is marked **off the scale**, so the rest stay easy to compare.
 - **More actions** renames a run, stars it or moves it to the system Trash. Names and
   stars are stored in `runs/.workspace/projects.json`, not in the run. Starred runs come
   first in their group on the **Runs** page. Put a run's folder back in `runs/` to restore it with its name and
@@ -993,14 +1039,15 @@ They omit feature values, holdout rows and the training-only window of time spli
   the first. Enter what a missed case costs and what a false
   alarm costs, and the cheapest cut-off is chosen for you. The chart shows the cost at
   every other cut-off, and the slider tries one. It is chosen on validation rows, so
-  expect a little less in practice. Costs are remembered for the run on this device.
+  expect a little less in practice. Costs are remembered for the run on this device, and so is the
+  winner's cut-off. Registering the run later takes that cut-off along, wherever you register it from.
 - **Break down by** shows up to 12 groups. Continuous columns use quantile bins, and free text
   is grouped by its number of words.
   Select a row number to load its features from the original, fingerprint-checked
   source. Keep that file or Studio snapshot available for input inspection.
 - **Try it** starts from a typical row and updates the prediction as you change the
   inputs. Columns the model does not use are left out. With two classes it shows the
-  chance of the outcome to catch. For numbers it gives a range that
+  chance of the outcome to catch, and what the winner predicts at the cut-off you chose in **Diagnose**. For numbers it gives a range that
   holds about 90% of the time, taken from validation rows with a similar prediction.
   Beside it, each input shows how far it moves the result when it alone takes the values
   of 100 other rows. For free text, **Words that move it** takes each word out in turn and shows
@@ -1253,20 +1300,27 @@ and never installs dependencies from a replay.
 
 1. Choose **Register model** on a completed run. Use the same name for later
    versions with the same target and task. Each project has its own registry
-   in `runs/.workspace/production/<project-id>/`.
+   in `runs/.workspace/production/<project-id>/`. A cut-off you chose in **Diagnose** is
+   filled in, and **Use the model’s own** drops it. The same run can be registered again with another cut-off.
+   **Register and put live** does steps 1 to 3 at once: it registers, approves and promotes the
+   version if the promotion checks pass, and starts its server. **Put live** does the same for a registered version.
 2. In **Registry**, review the winning plan, validation result, schema, source
    run, environment, dataset fingerprint and artifact checksum. Add a decision
    note and **Approve version**. Promote a reviewed version to production.
    One version per model can be in production. Training and scheduled reruns
    never promote a model automatically.
-3. In **Deploy**, select **Start server**. Test the example JSON, edit its
+3. In **Deploy**, select **Start server**. The example is a typical row of the training data. Test the example JSON, edit its
    fields and send another request. The local FastAPI endpoint listens on
    loopback. Use **Copy URL** and **Copy token** for external clients.
    `GET /health` is public. `GET /schema` and `POST /predict` require
    `Authorization: Bearer <token>`. Send a JSON object with a `rows` array
    containing 1–1,000 records, up to 2 MB. All used features are required.
-   Omit the target and split columns. The server returns predictions,
-   confidence where available and input warnings.
+   The target and split columns are ignored if you send them. Send `null` for a missing value.
+   An error names the row and the fields that are wrong. The server returns predictions and input
+   warnings. With two classes, `probability` is the chance of the class named in `outcome`, and it is what the
+   cut-off is compared with. `confidence` is the chance of whichever class was predicted.
+   The server answers programs on this computer only, while MLAgent is open. To serve anyone else,
+   export the deployment files and run them on a server of yours.
 4. In **Monitor**, refresh local traffic statistics or check a CSV, Parquet or Excel
    table. Choose a second version to compare both on the same rows. Include
    the target to calculate accuracy or mean absolute error on labeled rows.
@@ -1287,6 +1341,7 @@ and never installs dependencies from a replay.
 Switching projects keeps local servers running. Each project can serve one
 version at a time. Stopping the server, replacing its production version,
 retiring it or quitting the app ends the session and invalidates the token.
+MLAgent asks before it quits while a model is being served.
 **Roll back** restores the previous approved version. Start its server in
 **Deploy**. Restoring an archived version returns it to candidate review.
 

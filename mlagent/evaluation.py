@@ -75,7 +75,7 @@ class Evaluation:
         path = self.run["config"].get("data")
         if not path:
             raise ValueError("The original data path was not recorded.")
-        frame = load_frame(path)
+        frame = load_frame(path, self.run["dataset_id"])
         if dataset_id(frame) != self.run["dataset_id"]:
             raise ValueError("The source has changed. Restore the original dataset to inspect inputs.")
         return frame.reset_index(drop=True)
@@ -149,7 +149,8 @@ class Evaluation:
             elif spec.get("kind") or not len(values):
                 value = spec.get("example") or (spec.get("categories") or [""])[0]
             else:
-                value = tools._jsonable(values.mode().iloc[0])
+                counts = values.value_counts()
+                value = tools._jsonable(next((v for v in counts.index if str(v).strip()), counts.index[0]))
             row[spec["name"]] = value
             inputs.append({**spec, "whole": whole, "ignored": spec["name"] in ignored, "weight": weight.get(spec["name"], 0)})
         # What matters most comes first, so a wide table opens on the inputs worth moving.
@@ -386,8 +387,8 @@ class Evaluation:
     def predict(self, opts):
         batch = opts.get("input")
         if batch:
-            frame = tools.load_data(batch).drop(columns=[self.schema["target"], *self.schema.get("split_columns", [])],
-                                                 errors="ignore")
+            frame = tools.load_data(batch, tools.reads_numbers(self.schema)).drop(
+                columns=[self.schema["target"], *self.schema.get("split_columns", [])], errors="ignore")
         else:
             frame = self.entered(opts["values"])
         warnings = tools.validate_X(frame, self.schema)

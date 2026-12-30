@@ -168,3 +168,40 @@ def test_series_with_too_little_to_go_on(tmp_path):
         analyze(sales().drop(index=[118]), "t", "forecast", {**OPTIONS, "horizon": 1}, tmp_path / "c")
     with pytest.raises(ValueError, match="repeat or zero"):
         analyze(sales(), "t", "forecast", {**OPTIONS, "gaps": "guess"}, tmp_path / "d")
+
+
+def test_blank_cells_do_not_turn_a_number_into_text(tmp_path):
+    from mlagent.persistence import dataset_id
+    from mlagent.studio import Studio
+
+    rng = np.random.default_rng(1)
+    charges = rng.uniform(20, 900, 200).round(2)
+    table = pd.DataFrame({"charges": charges.astype(str), "plan": rng.choice(["a", " ", "b"], 200),
+                          "mixed": np.where(np.arange(200) % 25, charges.astype(str), "unknown"),
+                          "left": np.where(charges + rng.normal(0, 90, 200) > 450, "Yes", "No")})
+    table.loc[[3, 77], "charges"] = " "
+    file = tmp_path / "t.csv"
+    table.to_csv(file, index=False)
+    frame = tools.load_data(file)
+    assert frame.charges.dtype == float and frame.charges.isna().sum() == 2 and frame.attrs["blanks"] == {"charges": 2}
+    assert " " in set(frame.plan) and frame["mixed"].iloc[0] == "unknown"   # words are never guessed away
+
+    studio = Studio(tmp_path / "studio")
+    opened = studio.request(dict(action="import", source=str(file)))
+    columns = {c["name"]: c for c in opened["stats"]["columns"]}
+    assert opened["stats"]["blanks"] == {"charges": 2} and columns["mixed"]["numbers_as_text"] and "numbers_as_text" not in columns["plan"]
+    made = studio.request(dict(action="preview", id=opened["meta"]["id"], recipe=dict(op="number", column="mixed")))
+    assert next(c for c in made["stats"]["columns"] if c["name"] == "mixed")["missing"] == 8
+
+    record = run(tools.load_data(opened["meta"]["path"]), RunConfig(target="left", folds=2, max_experiments=1), FakePlanner(), tmp_path / "new")
+    assert record["profile"]["blanks"] == {"charges": 2} and record["profile"]["columns"]["charges"]["dtype"] == "numeric"
+    caught = record["caught"]
+    saved = pd.read_parquet(tmp_path / "new" / f"oof-{record['winner']['id']}.parquet")
+    assert caught["outcome"] == "Yes" and caught["found"] == ((saved.actual == "Yes") & (saved.pred == "Yes")).sum()
+    assert caught["rows"] == (saved.actual == "Yes").sum() and caught["alarms"] == ((saved.actual == "No") & (saved.pred == "Yes")).sum()
+
+    # A run from before still finds the table it was trained on.
+    raw = tools.load_data(file, numbers=lambda name: False)
+    assert raw.charges[3] == " "
+    assert dataset_id(cli.load_frame(str(file), dataset_id(raw))) == dataset_id(raw) != dataset_id(frame)
+    assert dataset_id(cli.load_frame(str(file), dataset_id(frame))) == dataset_id(frame)

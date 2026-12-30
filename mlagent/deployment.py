@@ -43,6 +43,8 @@ Or install requirements.txt in a clean Python environment and run
 `uvicorn serving:create_app --factory --port 8000` with MLAGENT_TOKEN set.
 GET /health is public. GET /schema and POST /predict require an Authorization
 header containing Bearer followed by your token. Send 1–1000 rows per request.
+In the reply, `probability` is the chance of `outcome`. `confidence` is the chance
+of whatever was predicted, which a reviewed cut-off can put under one half.
 
     curl -H "Authorization: Bearer $MLAGENT_TOKEN" -H 'Content-Type: application/json' --data @example.json http://127.0.0.1:8000/predict
 
@@ -55,7 +57,7 @@ standalone service does not report traffic back to the desktop application.
             archive.write(folder / name, name)
         archive.write(Path(serving.__file__), "serving.py")
         archive.writestr("manifest.json", json.dumps(public, indent=2))
-        archive.writestr("example.json", json.dumps(example(json.loads((folder / "schema.json").read_text())), indent=2))
+        archive.writestr("example.json", json.dumps(example(schema, json.loads((folder / "baseline.json").read_text())), indent=2))
         archive.writestr("Dockerfile", docker)
         archive.writestr("mlagent/__init__.py", "")
         archive.write(Path(__file__).with_name("models.py"), "mlagent/models.py")

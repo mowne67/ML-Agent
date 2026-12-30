@@ -75,7 +75,7 @@ def tables(ref: str) -> list[dict]:
     return out
 
 
-def load(source: str) -> pd.DataFrame:
+def load(source: str, **how) -> pd.DataFrame:
     """A table, downloaded on first use. Without a file name the dataset must hold exactly one."""
     parts = source.removeprefix("kaggle:").split("/", 2)
     ref, name = _check("/".join(parts[:2])), (parts[2] if len(parts) == 3 else None)
@@ -83,7 +83,7 @@ def load(source: str) -> pd.DataFrame:
     path = CACHE / ref / (name or "")
     if name and path.is_file() and path.resolve().is_relative_to(CACHE.resolve()):
         # ponytail: a cached table is never refreshed; delete ~/.cache/mlagent/kaggle to refetch
-        return tools.load_data(path)
+        return tools.load_data(path, **how)
 
     found = tables(ref)
     names = [f["name"] for f in found]
@@ -103,4 +103,4 @@ def load(source: str) -> pd.DataFrame:
     path = CACHE / ref / name
     with _quiet():
         _api().dataset_download_file(ref, name, path=str(CACHE / ref), quiet=True, unzip=True)
-    return tools.load_data(path)
+    return tools.load_data(path, **how)

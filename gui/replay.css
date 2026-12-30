@@ -2,26 +2,26 @@
 .wf-bar, .wf-links, .replay-export { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
 .wf-bar { margin-bottom: 12px; }
 .wf-bar h2, .replay-export h2 { margin: 0 auto 0 0; }
-.wf-bar .btn, .workflow select { font-size: 12px; padding: 6px 10px; min-height: 32px; }
+
 .workflow select { max-width: min(44%, 380px); field-sizing: content; }
-.wf-track { border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
+.wf-track { border: 1px solid var(--rule); border-radius: var(--r-l); overflow: hidden; }
 .wf-path { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); }
 .wf-path button { display: flex; flex-direction: column; text-align: left; align-items: stretch; padding: 20px; background: var(--surface); border: none; color: var(--fg); min-width: 0; cursor: pointer; }
 .wf-path button:hover, .wf-path button:focus-visible { background: var(--band); outline-offset: -2px; }
-.wf-path small { display: flex; align-items: center; gap: 8px; color: var(--signal); font-size: 13px; font-weight: 590; }
+.wf-path small { display: flex; align-items: center; gap: 8px; color: var(--signal); font-size: var(--t-sm); font-weight: 600; }
 .wf-path button:not(:last-child) small::after { content: ''; height: 1px; background: var(--rule); flex: 1; margin: 0 -27px 0 5px; }
-.wf-path strong { margin: 14px 0 3px; font-size: 15px; font-weight: 610; overflow-wrap: anywhere; }
-.wf-path span, .wf-links time { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
-.wf-links { justify-content: flex-start; font-size: 12px; gap: 8px 18px; }
+.wf-path strong { margin: 14px 0 3px; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.wf-path span, .wf-links time { font-size: var(--t-xs); color: var(--dim); overflow-wrap: anywhere; }
+.wf-links { justify-content: flex-start; font-size: var(--t-sm); gap: 8px 18px; }
 .workflow .wf-links { background: var(--ink); padding: 10px 18px; border-top: 1px solid var(--rule); }
 .wf-links time { margin-right: auto; }
-.wf-links button:not(.link) { display: flex; gap: 6px; align-items: center; padding: 2px; border: 0; color: var(--fg); font-weight: 520; background: none; cursor: pointer; }
+.wf-links button:not(.link) { display: flex; gap: 6px; align-items: center; padding: 2px; border: 0; color: var(--fg); font-weight: 500; background: none; cursor: pointer; }
 .wf-links button:not(.link):hover { color: var(--signal); }
 .wf-links svg { width: 15px; height: 15px; }
 @container (max-width: 870px) {
   .wf-path button { padding: 15px 11px; }
   .wf-path button:not(:last-child) small::after { margin-right: -14px; }
-  .wf-path strong { font-size: 13px; }
+  .wf-path strong { font-size: var(--t-sm); }
 }
 @container (max-width: 620px) {
   .wf-path { grid-template-columns: 1fr; }
@@ -38,15 +38,15 @@
 }
 .replay { max-width:860px; overflow-wrap:anywhere; }
 .replay .wf-bar { margin-bottom:6px; }
-.replay p { margin:7px 0; font-size:13px; }
+.replay p { margin:7px 0; font-size:var(--t-sm); }
 .proofs { margin:18px 0; }
-.proof-row { border-top:1px solid var(--rule); display:grid; align-items:center; grid-template-columns:1.1fr 1fr 2fr; padding:12px 0; gap:12px; font-size:13px; }
-.proof-row small { font-size:12px; color:var(--dim); }
+.proof-row { border-top:1px solid var(--rule); display:grid; align-items:center; grid-template-columns:1.1fr 1fr 2fr; padding:12px 0; gap:12px; font-size:var(--t-sm); }
+.proof-row small { font-size:var(--t-xs); color:var(--dim); }
 .proof-row span,.replay summary,.replay [role=status] { color:var(--signal); }
-.replay summary { cursor:pointer; font-size:13px; }
-.replay pre { background:var(--ink); color:var(--ink-fg); font:12px/1.55 var(--mono); padding:15px; max-height:280px; overflow:auto; white-space:pre-wrap; }
+.replay summary { cursor:pointer; font-size:var(--t-sm); }
+.replay pre { background:var(--ink); color:var(--ink-fg); font:var(--t-xs)/1.55 var(--mono); padding:15px; max-height:280px; overflow:auto; white-space:pre-wrap; }
 .replay .actions { margin:20px 0 8px; }
-.replay-export,.replay-diff { padding-top:20px; margin-top:22px; font-size:13px; border-top:1px solid var(--rule); }
+.replay-export,.replay-diff { padding-top:20px; margin-top:22px; font-size:var(--t-sm); border-top:1px solid var(--rule); }
 .replay-export input { accent-color:var(--primary); vertical-align:middle; }
 .replay table { width:100%; text-align:right; font-variant-numeric:tabular-nums; margin:14px 0; border-collapse:collapse; }
 .replay td,.replay th { border-bottom:1px solid var(--rule); padding:8px; }

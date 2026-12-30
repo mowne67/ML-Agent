@@ -2,19 +2,19 @@
 .xp header h2 { margin:0; }
 .xp-layout { display:grid; grid-template-columns:minmax(175px,26%) minmax(0,1fr); gap:24px; padding-block:20px; border-block:1px solid var(--rule); }
 .xp-list { max-height:630px; overflow:auto; padding-right:12px; border-right:1px solid var(--rule); }
-.xp .btn { font-size:12px; }
-.xp-entry { display:grid; gap:5px; width:100%; text-align:left; cursor:pointer; color:var(--fg); background:transparent; padding:12px; margin:8px 0; border:1px solid var(--rule); border-radius:9px; overflow-wrap:anywhere; }
+
+.xp-entry { display:grid; gap:5px; width:100%; text-align:left; cursor:pointer; color:var(--fg); background:transparent; padding:12px; margin:8px 0; border:1px solid var(--rule); border-radius:var(--r-m); overflow-wrap:anywhere; }
 .xp-entry:hover { background:var(--surface-hover); }
 .xp-entry[aria-pressed=true] { border-color:var(--signal); background:var(--band); }
-.xp small, .xp-progress small { display:block; color:var(--dim); font:12px var(--sans); white-space:normal; }
+.xp small, .xp-progress small { display:block; color:var(--dim); font:var(--t-xs) var(--sans); white-space:normal; }
 .xp-entry small:first-child { color:var(--signal); }
 .xp-fields { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); margin:15px 0; }
-.xp label { min-width:0; display:grid; gap:6px; color:var(--dim); font-size:12px; }
-.xp input:not([type=checkbox]), .xp select, .xp textarea { font:13px var(--sans); color:var(--fg); background:var(--surface); padding:9px; border:1px solid var(--rule); border-radius:7px; min-width:0; width:100%; }
+.xp label { min-width:0; display:grid; gap:6px; color:var(--dim); font-size:var(--t-xs); }
+.xp input:not([type=checkbox]), .xp select, .xp textarea { font:var(--t-sm)/1.5 var(--sans); color:var(--fg); background:var(--surface); padding:5px 10px; min-height:var(--ctl); border:1px solid var(--rule); border-radius:var(--r-s); min-width:0; width:100%; }
 .xp #xp-search { max-width:260px; }
 .xp textarea { resize:vertical; }
-.xp h3 { margin:18px 0 10px; font-size:14px; }
-.xp details, .xp-progress { margin:18px 0; color:var(--dim); font-size:13px; }
+.xp h3 { margin:18px 0 10px; font-size:var(--t-md); }
+.xp details, .xp-progress { margin:18px 0; color:var(--dim); font-size:var(--t-sm); }
 .xp summary, .xp-progress summary { color:var(--signal); cursor:pointer; }
 .xp-progress div { padding:10px; border-bottom:1px solid var(--rule); overflow-wrap:anywhere; }
 .xp-columns { display:flex; gap:12px; flex-wrap:wrap; max-height:180px; overflow:auto; }
@@ -27,7 +27,7 @@
 .fe-saved { position:relative; }
 .fe-saved .btn { position:absolute; top:6px; right:6px; }
 .fe-step span { flex:1; overflow-wrap:anywhere; }
-.fe .dim, .fe .note { font-size:13px; margin:10px 0; }
+.fe .dim, .fe .note { font-size:var(--t-sm); margin:10px 0; }
 .fe #fe-step { padding:14px 16px; margin:18px 0; background:var(--tint); border-left:3px solid var(--signal); }
 .fe #fe-step h3 { margin:0; }
 .fe #fe-preview { margin-top:24px; }
@@ -40,14 +40,14 @@
 .analysis-result { margin-top:24px; border-top:1px solid var(--rule); padding-top:12px; }
 /* Texts are to be read, so they wrap and the answer beside them stays in view. */
 .text-result .ev-scroll { max-height:60vh; }
-.text-result table { font:13px/1.5 var(--sans, inherit); white-space:normal; }
+.text-result table { font:var(--t-sm)/1.5 var(--sans, inherit); white-space:normal; }
 .text-result :is(th,td) { text-align:left; vertical-align:top; }
 .text-result td:not(:first-child) { min-width:12ch; overflow-wrap:anywhere; }
 .analysis-result figure { margin:14px 0; color:var(--fg); }
-.analysis-result figcaption,.analysis .dim,.analysis-result .dim { font-size:13px; color:var(--dim); line-height:1.5; }
+.analysis-result figcaption,.analysis .dim,.analysis-result .dim { font-size:var(--t-sm); color:var(--dim); line-height:1.5; }
 .analysis-result .ev-scroll { max-height:320px; overflow:auto; }
 .analysis-result .actions { justify-content:space-between; }
-.cluster-sizes { display:grid; gap:8px; font:12px var(--sans); margin:14px 0 22px; font-variant-numeric:tabular-nums; }
+.cluster-sizes { display:grid; gap:8px; font:var(--t-xs) var(--sans); margin:14px 0 22px; font-variant-numeric:tabular-nums; }
 .cluster-sizes > div { display:grid; align-items:center; grid-template-columns:75px 1fr minmax(95px,auto); gap:14px; }
 .cluster-sizes > div > div { background:var(--tint); }
 .cluster-sizes i { height:9px; background:var(--signal); display:block; }
@@ -55,9 +55,9 @@
 .xp-intro { margin-bottom: 14px; }
 
 network-editor + p { margin-top:8px; }
-network-editor { display:block; container-type:inline-size; border:1px solid var(--rule); border-radius:9px; background:var(--tint); color:var(--dim); font-size:12px; }
+network-editor { display:block; container-type:inline-size; border:1px solid var(--rule); border-radius:var(--r-m); background:var(--tint); color:var(--dim); font-size:var(--t-xs); }
 .net-graph { display:flex; align-items:flex-start; overflow-x:auto; padding:12px; }
-.net-layer, .net-end { flex:none; width:88px; display:grid; justify-items:center; gap:2px; padding:6px 4px; border:1px solid transparent; border-radius:8px; text-align:center; }
+.net-layer, .net-end { flex:none; width:88px; display:grid; justify-items:center; gap:2px; padding:6px 4px; border:1px solid transparent; border-radius:var(--r-m); text-align:center; }
 .net-graph > :first-child { margin-left:auto; } .net-graph > :last-child { margin-right:auto; }
 /* Code styles every button on its page, so these say whose they are. */
 network-editor .net-graph .net-layer { background:none; border-color:transparent; color:inherit; font:inherit; cursor:grab; }
@@ -66,11 +66,11 @@ network-editor .net-graph .net-layer[aria-pressed=true] { background:var(--band)
 .net-graph svg { height:120px; display:block; } .net-layer svg, .net-end svg { width:24px; }
 .net-graph circle { fill:var(--slate); stroke:none; } .net-layer circle { fill:var(--signal); }
 .net-graph b { color:var(--fg); }
-.net-graph small { display:block; font-size:11px; color:var(--dim); white-space:nowrap; }
+.net-graph small { display:block; font-size:var(--t-xs); color:var(--dim); white-space:nowrap; }
 /* The lines reach into the cards on both sides, so clicks there have to pass through to the card. */
 .net-gap { flex:1 0 108px; max-width:140px; position:relative; padding-top:7px; margin-inline:-37px; pointer-events:none; }
 .net-gap svg { width:100%; } .net-gap path { stroke:var(--slate); stroke-width:.6; opacity:.4; vector-effect:non-scaling-stroke; }
-network-editor .net-graph .net-gap button { pointer-events:auto; position:absolute; left:50%; top:67px; translate:-50% -50%; width:24px; height:24px; padding:0; border:1px solid var(--rule); border-radius:50%; background:var(--surface); color:var(--signal); font:16px/1 var(--sans); cursor:pointer; }
+network-editor .net-graph .net-gap button { pointer-events:auto; position:absolute; left:50%; top:67px; translate:-50% -50%; width:24px; height:24px; padding:0; border:1px solid var(--rule); border-radius:50%; background:var(--surface); color:var(--signal); font:var(--t-lg)/1 var(--sans); cursor:pointer; }
 network-editor .net-graph .net-gap button:hover { border-color:var(--signal); } network-editor .net-graph .net-gap button:disabled { opacity:.4; cursor:default; }
 .net-tools { display:grid; grid-template-columns:1fr 1fr; gap:14px 24px; padding:14px; border-top:1px solid var(--rule); }
 .net-tools fieldset { border:0; margin:0; padding:0; min-width:0; }

@@ -3,7 +3,7 @@ const path = require('node:path');
 const {studioWorker} = require('./studio.cjs');
 
 function production({root, runs, python, projects, dialog, collectJson, startScheduler}) {
-  const workers = new Map();
+  const workers = new Map(), live = new Map();   // live: project -> the version its server answers with
   async function request(id, options) {
     projects.project(id);
     const folder = path.join(runs, '.workspace', 'production', id);
@@ -49,9 +49,11 @@ function production({root, runs, python, projects, dialog, collectJson, startSch
     }
     if(!workers.has(id)) workers.set(id,studioWorker(root,python,'mlagent.production','Production'));
     const data=await workers.get(id).request(folder,params);
+    const serving=data.live && data.versions.find(v=>v.id===data.live.id);
+    if(serving) live.set(id,serving.name+' v'+serving.version); else live.delete(id);
     if(params.output) data.saved=path.basename(params.output);
     return data;
   }
-  return {request,close(id){for(const [key,worker] of workers) if(!id || key===id) {worker.close();workers.delete(key);}}};
+  return {request,serving:()=>[...live.values()],close(id){if(id) live.delete(id);else live.clear();for(const [key,worker] of workers) if(!id || key===id) {worker.close();workers.delete(key);}}};
 }
 module.exports={production};

@@ -79,6 +79,20 @@ app.whenReady().then(async()=>{
   await exec("document.querySelector('.scoring details').open=true;refreshSchedules()");
   assert.ok(await exec("document.querySelector('.scoring details').open"));
   await click('deploy');
+  // One button takes a version from its registration to a running server, and quitting then asks first.
+  await exec("prodRequest('list',{id:prodState().data.versions.find(v=>v.stage==='approved').id})");
+  await click('golive');
+  assert.deepEqual(await exec("(v=>[v.stage,prodState().data.live.id===v.id,prodState().tab,$('prod-badge').textContent])(prodSelected(prodState().data))"),['production',true,'deploy','Live']);
+  await click('test');
+  assert.ok(await exec("prodState().reply.results.length===1 && /Predicts/.test(main.innerText)"));
+  const asked=[], box=dialog.showMessageBox;
+  dialog.showMessageBox=async(_,o)=>{asked.push(o.message);return {response:1};};
+  app.quit();
+  await new Promise(resolve=>setTimeout(resolve,300));
+  assert.match(asked.join(),/^\S+ v2 is live on this computer\.$/);
+  assert.equal(await exec("api.production(project.id,{action:'list'}).then(d=>!!d.live)"),true);
+  dialog.showMessageBox=box;
+  await click('stop');
   await click('export');
   assert.ok(fs.existsSync(path.join(root,'model.zip')));
   if(process.env.MLAGENT_TEST_TUNNEL==='1') {

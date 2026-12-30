@@ -84,9 +84,19 @@ test('a card from the assistant is kept only when it names what the person alrea
   leave({...more,budget:'600; rm'});
   leave({...query,dataset:'b'.repeat(32)});
   leave({...query,other:'..'});
+  const key='f'.repeat(32), model=path.join(runs,'.workspace','production',id,key);
+  fs.mkdirSync(model,{recursive:true}); fs.writeFileSync(path.join(model,'schema.json'),'{}');
+  leave({kind:'live',run:'base',name:'',note:'',decision:{threshold:.3,calibrate:false}});
+  leave({kind:'live',version:key});
+  leave({kind:'project',name:'Churn',goal:''});
+  leave({kind:'live',version:'a'.repeat(32)});
+  leave({kind:'live',version:'../'+key.slice(3)});
+  leave({...register,decision:{threshold:3,calibrate:false}});
+  leave({...register,decision:{threshold:.3,calibrate:false,rules:[]}});
+  leave({kind:'project',name:' ',goal:''});
   leave({...register,name:'x'.repeat(81)});
   leave({...register,reason:''});
-  assert.deepEqual(kept().map(c=>c.kind),['extend','query','register']);
+  assert.deepEqual(kept().map(c=>c.kind),['extend','query','register','live','live','project']);
   lab.collect(id);
   assert.deepEqual(lab.collectCards(id,'main'),[]);   // each card is read once
   const other='11111111-1111-4111-8111-111111111111';

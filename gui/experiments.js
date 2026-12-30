@@ -96,7 +96,7 @@ function xpEditor(run,d) {
     <header><h2>${d.index ? 'Candidate #'+(d.index+1) : 'Baseline'} </h2>
     <div class="actions">${xpButton('python','Edit in Python')}${xpButton('pin','Pin as baseline',!d.index)}${xpButton('remove','Remove',d.queue.candidates.length===1)}</div></header>
     <p class="dim">${item.source ? xpOrigin(item.source) : 'Manual configuration'}</p>
-    <p>An ensemble runs as it was measured: ${esc(xpSettings(p))}. To change one of its models, queue that model from Candidate history and edit it there.</p></section>`;
+    <p>An ensemble runs as it was measured: ${esc(xpSettings(p))}. To change a model in it, queue that model from Candidate history.</p></section>`;
   const models = Object.keys(experimentBounds).filter(k=> (k !== 'logreg' || run.profile.task === 'classification') &&
     (k !== 'transformer' || textInputs(run.profile).length) && (!run.profile.structured_split || !['stacking','blending'].includes(k)));
   const balancing = ['stacking','blending'].includes(p.model)?['none']:p.model==='knn'?
@@ -112,13 +112,13 @@ function xpEditor(run,d) {
       ${xpSelect('Numeric imputation','impute_numeric',p.impute_numeric,opts(['median','mean']))}
       ${xpSelect('Categorical encoding','encode_categorical',p.encode_categorical,opts(['onehot','ordinal']))}
       ${p.encode_text && p.model!=='transformer' ? xpSelect('Read text as','encode_text',p.encode_text,Object.entries(textRead)):''}</div>
-    ${p.model==='transformer' ? `<p class="dim">Trains a small English language model further on ${esc(textInputs(run.profile).filter(c=>!p.drop_columns.includes(c)).join(', '))}. Other inputs are written out beside the text. Expect about 25 seconds for each 1,000 short texts, times the epochs in max_iter, times the folds.</p>` : ''}
+    ${p.model==='transformer' ? `<p class="dim">Trains a small English language model on ${esc(textInputs(run.profile).filter(c=>!p.drop_columns.includes(c)).join(', '))}. ${hint('Other inputs are written out beside the text. Expect about 25 seconds for each 1,000 short texts, times the epochs in max_iter, times the folds.')}</p>` : ''}
     <div id="xp-engine">${xpEngine(p)}</div>
     ${p.network ? `<h3>Network</h3>${networkEditor(p,run.profile)}<p class="dim">The network scales its own inputs${run.profile.task==='regression'?' and target':''}.</p>` : ''}
     <h3>Hyperparameters</h3><div class="xp-fields">${Object.entries(experimentBounds[p.model]).map(([key,[lo,hi,integer]])=>
       xpNumber(key,'hp.'+key,p.hyperparams[key],lo,hi,integer ? 1:'any', 'Default · '+lo+'–'+hi)).join('')}</div>
     <details><summary>Excluded features · <span id="xp-count">${p.drop_columns.length}</span></summary>
-      <p class="dim">Checked columns are dropped. Required exclusions come from the parent’s data review.</p>
+      <p class="dim">Checked columns are dropped.</p>
       <div class="xp-columns">${Object.keys(run.profile.columns).map(c=>`<label><input type="checkbox" data-drop-col="${esc(c)}" ${p.drop_columns.includes(c)?'checked':''} ${run.profile.excluded.includes(c)?'disabled':''}>${esc(c)}</label>`).join('')}</div></details>
     ${p.features?.length ? `<p class="dim">Also computes ${p.features.map(f=>esc(f.name+' ('+featureLabel(f)+')')).join(', ')}.</p>` : ''}
     <label>Hypothesis<textarea data-xp="rationale" rows="2">${esc(p.rationale)}</textarea></label>
@@ -131,7 +131,7 @@ function xpHistory(run,d) {
   const row = (e,i) => `<tr><td><b>${esc(candidateText(e))}</b><small>${esc(e.dir)} #${e.id}${e.tags ? ' · '+esc(e.tags) : ''}</small></td>
     <td title="${fmt(show(e.score,run.metric))}">${rounded(show(e.score,run.metric),leaderOf(run).score_std,1)}</td><td>${e.predict_ms_per_1k_rows}</td><td>${e.fold_bytes ? size(e.fold_bytes):'—'}</td>
     <td>${xpButton('copy','Queue',false,i)} ${xpButton('reference',e===d.ref?'Reference':'Pin',e===d.ref,i)} ${xpButton('compare','Compare',e===d.ref,i)}</td></tr>`;
-  return `<p class="dim">Same project, dataset, target, metric and validation split. Pin a reference to compare paired folds.</p>
+  return `<p class="dim">Pin a reference to compare fold by fold.</p>
     <div class="ev-scroll"><table><thead><tr><th>Candidate</th><th>${esc(metricName(run.metric))}</th><th>ms/1k</th><th>Fold size</th><th>Actions</th></tr></thead>
     <tbody>${matches.map(e=>row(e,d.history.indexOf(e))).join('')}</tbody></table>
     ${matches.length?'':'<p>No matching candidates.</p>'}</div>
@@ -143,7 +143,7 @@ function experimentAncestry(run) {
   const chain = [], seen = new Set();
   for (let dir=run.dir; dir && byDir.has(dir) && !seen.has(dir); dir=byDir.get(dir).parent) {
     seen.add(dir);
-    chain.unshift(dir===run.dir ? 'Reference run' :
+    chain.unshift(dir===run.dir ? 'this run' :
       `<button type="button" class="link" data-action="open-run" data-dir="${esc(dir)}">${esc(dir)}</button>`);
   }
   return chain.join(' → ');
@@ -159,8 +159,7 @@ function pythonExperiments(d) {
   });
   return `<section class="xp-local"><header><h2>Local Python experiments</h2>
     ${xpButton('template','New component in Code',d.testing)}</header>
-    <p class="dim">Choose a saved .py file defining an estimator, transformer or sklearn scorer. The experiment uses the original development folds. Custom scores stay separate from the managed leaderboard.
-    Package as run trains the saved file as a branch of this run, scored on the run’s own metric, so it can be compared, reproduced, registered and served. It runs that one file in MLAgent’s environment.</p>
+    <p class="dim">Evaluate your own estimator, transformer or scorer on the same folds. ${hint('Choose a saved .py file. Its scores stay apart from the leaderboard. Package as run trains it as a branch of this run, on the run’s own metric, so it can be compared, reproduced, registered and served.')}</p>
     <div class="actions"><select id="xp-module" aria-label="Python component">${studioOptions(files.map(f=>[f.name,f.name]),d.module)}</select>
     ${xpButton('test-module',d.testing?'Evaluating…':'Evaluate Python',!files.length||d.testing)}
     ${d.testing?xpButton('stop-module','Stop'):''}</div>
@@ -173,7 +172,7 @@ function renderExperiments(run) {
   const best = show(leaderOf(run).score,run.metric);
   const met = q.score_target!=null && (lowerIsBetter(run.metric) ? best<=q.score_target : best>=q.score_target);
   return `<div class="evaluation xp">
-    <p class="dim xp-intro">${run.validation.folds} folds · Branch path · ${experimentAncestry(run)}</p>
+    ${run.parent ? `<p class="dim xp-intro">Branched from ${experimentAncestry(run)}</p>` : ''}
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     <form id="xp-form" ${starting ? 'inert':''}>
       <div class="xp-layout"><section class="xp-list"><header><h2>Queue · ${q.candidates.length}</h2>${xpButton('add','+ New')}</header>
@@ -188,10 +187,10 @@ function renderExperiments(run) {
         ${xpNumber('Stop at CV '+metricName(run.metric)+(lowerIsBetter(run.metric)?' ≤':' ≥'),'score_target',q.score_target,-1e100,1e100,'any')}
         ${xpNumber('Max ms per 1,000 rows','latency_ms',q.latency_ms,0.000001,1000000,'any')}
         ${xpNumber('Max model size in MB','size_mb',q.size_mb,0.000001,1000000,'any')}</div>
-      <p class="dim">The best score within size and speed limits wins. The CV target stops the queue after a qualifying batch. Estimates use the first fold and can vary with parallelism. If none qualify, the best score wins. New models join this run and its winner is picked again. Models it already has are skipped.</p>
+      <p class="dim">The best score within the limits wins. ${hint('If no model meets the limits, the best score wins. The CV target stops the queue after a batch reaches it. Speed and size are estimated on the first fold. New models join this run and its winner is picked again. Models it already has are skipped.')}</p>
       ${met ? '<p class="note">The reference already meets this target, so no other candidate trains.</p>' : ''}
       <div class="ev-controls"><button class="btn primary" ${starting ? 'disabled':''}>Run queue</button>
-      <span class="dim">${state.live?.running ? 'Starts when the current run finishes' : 'The current winner stays in use until it finishes'}</span></div>
+      <span class="dim">${state.live?.running ? 'Starts when the current run finishes' : ''}</span></div>
     </form>
     ${pythonExperiments(d)}
     <header><h2>Candidate history</h2><input type="search" id="xp-search" placeholder="Search models, tags or notes" value="${esc(d.search)}"></header>

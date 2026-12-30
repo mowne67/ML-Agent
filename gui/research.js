@@ -81,7 +81,7 @@ async function loadLinks(owner = project) {
 function runThreads(run) {
   if (!rowOf(run)) return '';
   const linked = threadList().filter(t => desk().links?.[t.id]?.includes(run.dir)), rest = threadList().filter(t => !linked.includes(t));
-  return `<div class="run-threads"><span>Threads</span>${linked.map(t => `<span class="chip">
+  return `<div class="run-threads">${linked.length ? '<span>Threads</span>' : ''}${linked.map(t => `<span class="chip">
       <button class="link" data-action="thread-open" data-id="${esc(t.id)}" data-run="${esc(run.dir)}">${esc(t.name)}</button>
       <button class="link" data-action="run-unlink" data-id="${esc(t.id)}" aria-label="Unlink from ${esc(t.name)}" title="Unlink">×</button></span>`).join('')}
     ${rest.length ? `<select id="run-link" aria-label="Link this run to a thread">${studioOptions([['', 'Link to a thread…'], ...rest.map(t => [t.id, t.name])])}</select>` : ''}</div>`;
@@ -105,6 +105,18 @@ function threadState(t, waiting) {
 }
 
 let lastThreadMarkup, lastRunMarkup;
+// A conversation in the order it is read. What waits for a click ends its turn, so no reply pushes it out of sight,
+// and a run or table the assistant came back to is linked once, where it was last looked at.
+function readingOrder(items) {
+  const out = [], waiting = [], last = new Map(items.map((m, i) => [m.type + ' ' + m.ref, i]));
+  items.forEach((m, i) => {
+    if (m.kind === 'user') out.push(...waiting.splice(0));
+    if (m.kind === 'artifact' && last.get(m.type + ' ' + m.ref) !== i) return;
+    (m.kind === 'card' || m.kind === 'artifact' && m.type === 'plan' ? waiting : out).push(m);
+  });
+  return [...out, ...waiting];
+}
+
 function renderThreads() {
   const current = currentResearch(), list = $('thread-list'), all = threadList();
   const shown = layoutOf(state.view) !== 'home', waiting = needs(), outside = waiting.filter(n => !needThreads(n).length).length;
@@ -257,8 +269,8 @@ function bindResearch() {
     $('thread-save').textContent = 'Create thread';
     $('thread-heading').textContent = branch ? 'Branch thread' : 'New thread';
     form.querySelector('.dim').textContent = branch
-      ? 'Copy the discussion, references and setup from “'+currentResearch().name+'”. Saved files and datasets remain shared.'
-      : 'Start a separate conversation and setup in '+project.name+'.';
+      ? 'Copies the conversation and setup of “'+currentResearch().name+'”.'
+      : '';
     form.querySelector('.error').textContent = '';
     $('thread-dialog').showModal();
   }
@@ -268,7 +280,7 @@ function bindResearch() {
     form.dataset.rename = thread.id;
     $('thread-save').textContent = 'Save name';
     $('thread-heading').textContent = 'Rename thread';
-    form.querySelector('.dim').textContent = 'The conversation and what it links to stay as they are.';
+    form.querySelector('.dim').textContent = '';
     form.querySelector('.error').textContent = '';
     form.elements.title.value = thread.name;
     $('thread-dialog').showModal();

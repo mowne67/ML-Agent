@@ -47,12 +47,18 @@ def load_env(path: str | Path = ".env") -> None:
         os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 
-def load_frame(source: str) -> pd.DataFrame:
-    """A path, `kaggle:owner/dataset[/file]`, or `demo:<sklearn dataset>` so the loop runs with no data."""
-    if source.startswith("kaggle:"):
-        return kaggle_data.load(source)
+def load_frame(source: str, trained: str | None = None, **how) -> pd.DataFrame:
+    """A path, `kaggle:owner/dataset[/file]`, or `demo:<sklearn dataset>` so the loop runs with no data.
+    `trained` is the fingerprint an earlier run saved. One from before blank cells counted as missing
+    knows its file only as it was read then."""
     if not source.startswith("demo:"):
-        return tools.load_data(source)
+        read = kaggle_data.load if source.startswith("kaggle:") else tools.load_data
+        frame = read(source, **how)
+        if trained and frame.attrs.get("blanks"):
+            from .persistence import dataset_id
+            if dataset_id(frame) != trained and dataset_id(raw := read(source, numbers=lambda name: False)) == trained:
+                return raw
+        return frame
     import sklearn.datasets as skd
 
     name = source.split(":", 1)[1]
@@ -338,7 +344,7 @@ def _extend(args) -> int:
         planner = _saved_planner(settings, **changes)
     if not recipe["config"].get("data"):
         raise ValueError("this run did not record a data source")
-    df = load_frame(recipe["config"]["data"])
+    df = load_frame(recipe["config"]["data"], recipe.get("dataset_id"))
     return _report(args.events, out_dir, recipe["config"]["target"], lambda emit: extend(
         df, planner, out_dir, emit, max_experiments=args.max_experiments, budget_s=args.budget))
 
@@ -354,13 +360,13 @@ def _resume(args) -> int:
     if not cfg.data:
         raise ValueError("this run did not record a data source")
     planner = _saved_planner(recipe["planner"])
-    return _execute(load_frame(cfg.data), cfg, planner, out_dir, args.events, resume=True)
+    return _execute(load_frame(cfg.data, recipe.get("dataset_id")), cfg, planner, out_dir, args.events, resume=True)
 
 
 def _run(args) -> int:
     if not args.data.startswith(("demo:", "kaggle:")):
         args.data = str(Path(args.data).resolve())
-    df = load_frame(args.data)
+    df = load_frame(args.data, getattr(args, "expected_dataset", None))
     if getattr(args, "expected_dataset", None):
         from .persistence import dataset_id
         if dataset_id(df) != args.expected_dataset:
@@ -454,8 +460,8 @@ def _profile(args) -> int:
 def _predict(args) -> int:
     run_dir = Path(args.run_dir)
     schema = json.loads((run_dir / "schema.json").read_text())
-    df = load_frame(args.data).drop(columns=[schema["target"], *schema.get("split_columns", [])],
-                                    errors="ignore")
+    df = load_frame(args.data, numbers=tools.reads_numbers(schema)).drop(
+        columns=[schema["target"], *schema.get("split_columns", [])], errors="ignore")
 
     for warning in tools.validate_X(df, schema):
         print(f"warning: {warning}", file=sys.stderr)
