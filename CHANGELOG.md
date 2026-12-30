@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.35.0
 
 - Read the whole app in one typeface. **Geist** and **Geist Mono** come with the app, so Linux shows the same
   letters as macOS, and text, buttons, fields and corners each keep to one short scale of sizes.
