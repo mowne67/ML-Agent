@@ -90,7 +90,7 @@ function attachVersions(root, rows) {
         if(!/^[a-f0-9]{32}$/.test(v.id)) continue;
         const key=id+'/'+v.run;
         const list=registrations.get(key) || [];
-        list.push({id:v.id,name:v.name,version:v.version,stage:v.stage,winner:v.winner?.id,
+        list.push({id:v.id,name:v.name,version:v.version,stage:v.stage,winner:v.winner?.id,decision:v.decision,
           checked:fs.existsSync(path.join(folder,v.id,'batch.json')) || fs.existsSync(path.join(folder,v.id,'traffic.json'))});
         registrations.set(key,list);
       }

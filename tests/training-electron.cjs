@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
   await until(`!state.live && state.runs.find(r => r.dir === '${dir}')?.winner`);
   const { config, experiments } = record(dir);
   assert.deepEqual([config.budget_s, config.max_experiments, config.holdout, config.ensemble, config.allow], [60, 2, .25, false, []]);
-  assert.match(await exec(`chatLog.querySelector('[data-action=open-run][data-dir="${dir}"]').closest('.plan').innerText`), /Open run[\s\S]*The assistant started this/);
+  assert.match(await exec(`chatLog.querySelector('[data-action=open-run][data-dir="${dir}"]').closest('.plan').innerText`), /Open run[\s\S]*Training started from this plan/);
   await until(`desk().links.main.includes('${dir}')`);
 
   // More models join the run that is on screen, within the same limits.

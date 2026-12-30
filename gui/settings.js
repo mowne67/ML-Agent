@@ -60,11 +60,11 @@ async function saveKey(form, value) {
 // Each kind in engines.cjs, with what it reports. Other pages read this to say what still has to be installed.
 const onMac = navigator.platform.startsWith('Mac');
 const ENGINES = {
-  embeddings: { name: 'Text embeddings', about: 'Compares English texts by meaning instead of by the words they share, in runs, topics and search.',
+  embeddings: { name: 'Text embeddings', about: 'Compares English texts by meaning.',
     size: 'Downloads 90 MB.' },
-  text: { name: 'Text models', about: 'Finds sentiment, names and labels, summarizes, translates and answers questions, and trains a language model on your own texts. Everything runs on this computer. Each job downloads its model from Hugging Face the first time, 90 MB to 1.6 GB.',
+  text: { name: 'Text models', about: 'Sentiment, names, labels, summaries, translation and answers, on this computer. Each job downloads its model from Hugging Face the first time, 90 MB to 1.6 GB.',
     size: `Downloads ${onMac ? 'about 160 MB and takes 800 MB' : 'up to 300 MB and takes up to 1.2 GB'} on disk, before any model.` },
-  pytorch: { name: 'PyTorch', about: 'Adds dropout, batch normalization, more activations and a separate activation for each layer of a neural network.',
+  pytorch: { name: 'PyTorch', about: 'Adds dropout, batch normalization and more activations to neural networks.',
     size: `Downloads ${onMac ? 'about 125 MB and takes 600 MB' : 'up to 250 MB and takes up to 1 GB'} on disk.` },
 };
 const engines = Object.fromEntries(Object.keys(ENGINES).map((kind) => [kind, { version: '', busy: false, line: '', error: '' }]));

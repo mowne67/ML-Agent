@@ -55,13 +55,45 @@ MAX_CATEGORIES_IN_SCHEMA = 50
 # --------------------------------------------------------------------------- load
 
 
-def load_data(path: str | Path) -> pd.DataFrame:
+def load_data(path: str | Path, numbers=lambda name: True) -> pd.DataFrame:
+    """`numbers` says which columns may be read as numbers when only blank cells kept them text."""
     path = Path(path)
     if path.suffix.lower() in {".parquet", ".pq"}:
         return pd.read_parquet(path)
-    if path.suffix.lower() == ".xlsx":
-        return pd.read_excel(path)
-    return _load_csv(path)
+    return _blanks(pd.read_excel(path) if path.suffix.lower() == ".xlsx" else _load_csv(path), numbers)
+
+
+def _blanks(frame: pd.DataFrame, numbers) -> pd.DataFrame:
+    """One cell with a space in it turns a whole column of numbers into text. Such cells are missing
+    values. `attrs` keeps how many each column had, so the app can say so."""
+    found = {}
+    for name in frame.select_dtypes(exclude=["number", "bool", "datetime", "datetimetz"]):
+        if not numbers(name):
+            continue
+        text = frame[name].dropna().astype(str).str.strip()
+        blank = text == ""
+        if not blank.any() or blank.all():
+            continue
+        values = pd.to_numeric(text[~blank], errors="coerce")
+        if values.notna().all():
+            frame[name] = values.astype(float).reindex(frame.index)
+            found[str(name)] = int(blank.sum())
+    if found:
+        frame.attrs["blanks"] = found
+    return frame
+
+
+def number_share(series: pd.Series) -> float:
+    """How much of a text column reads as numbers, blank cells aside."""
+    text = series.dropna().astype(str).str.strip()
+    text = text[text != ""]
+    return float(pd.to_numeric(text, errors="coerce").notna().mean()) if len(text) else 0.0
+
+
+def reads_numbers(schema: dict):
+    """For `load_data`: a model that learned a column as text gets it as text."""
+    text = {c["name"] for c in schema["columns"] if c["dtype"] != "numeric"}
+    return lambda name: name not in text
 
 
 def _load_csv(path: Path) -> pd.DataFrame:
@@ -385,6 +417,8 @@ def profile(df: pd.DataFrame, target: str, seed: int = 0, groups=None, ordered: 
         kind = info["dtype"] == "categorical" and _kind(X[c])
         if kind:
             info |= {"kind": kind, "offer": _parts(X[c], kind)}
+        elif info["dtype"] == "categorical" and not is_bool_dtype(X[c]) and number_share(X[c]) >= .9:
+            info["numbers_as_text"] = True
 
     constants = [c for c, i in columns.items() if i["n_unique"] <= 1]
     texts = [c for c, i in columns.items() if i.get("kind") == "text" and c not in constants]

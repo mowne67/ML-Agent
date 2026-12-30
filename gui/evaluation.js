@@ -38,7 +38,7 @@ function evaluationCharts(r) {
       title="Actual ${esc(r.labels[i])}, predicted ${esc(r.labels[j])}" style="background:color-mix(in srgb,var(--${i===j?'signal':'danger'}) ${n ? 10+35*n/max : 0}%,transparent)">${n}</button>`),
       predicted ? percentage(row[i]/predicted) : '—', actual ? percentage(row[i]/actual) : '—'];
   });
-  return `<h2>Confusion matrix</h2><p class="dim">Select a count to inspect those rows.</p>
+  return `<h2>Confusion matrix</h2><p class="dim">Select a count to see its rows.</p>
     <div class="ev-matrix">${evTable(['Actual ↓ / Predicted →', ...r.labels,'Precision','Recall'],rows)}</div>${curves}`;
 }
 
@@ -46,8 +46,8 @@ const evWhere = where => where.map(([c,v]) => c+' = '+v).join(' and ');
 
 function evaluationSlices(s, classes) {
   const shown = v => classes ? percentage(v) : evTile(v);
-  if (!s.slices.length) return `<p class="dim">No group of ${s.least} or more rows stands clearly above the overall ${esc(s.metric.toLowerCase())} of ${shown(s.overall)}.</p>`;
-  return `<h2>Weak groups</h2><p class="dim">${esc(s.metric)} is ${shown(s.overall)} across ${s.rows} validation rows. These groups were found by looking at the errors, so confirm one on new rows before acting on it.</p>
+  if (!s.slices.length) return `<p class="dim">No group of ${s.least} or more rows does clearly worse than the overall ${esc(s.metric.toLowerCase())} of ${shown(s.overall)}.</p>`;
+  return `<h2>Weak groups</h2><p class="dim">${esc(s.metric)} is ${shown(s.overall)} overall. Confirm a group on new rows before acting on it.</p>
     ${evTable(['Group','Rows',s.metric,'Against overall',''],s.slices.map((g,i) => [esc(evWhere(g.where)),g.rows,shown(g.error),g.lift.toFixed(2)+'×',
       `<button class="link" data-action="ev-slice" data-i="${i}">Show rows</button>`]))}`;
 }
@@ -75,22 +75,25 @@ function whatIf(run,d) {
   if (!w) return ['<p class="busy">Scoring the row…</p>',''];
   const likely = w.of.startsWith('P('), regression = w.of === 'prediction';
   const label = regression ? 'Predicted '+run.target : likely ? 'Chance of '+w.of.slice(2,-1) : 'Predicted '+run.target;
+  // A cut-off on calibrated probabilities says nothing about the raw chance shown here.
+  const cut = likely && run.profile.classes?.length === 2 ? savedCutoff(run) : null, outcome = w.of.slice(2,-1);
+  const verdict = cut && !cut.calibrate ? {is:w.output >= cut.threshold ? outcome : run.profile.classes.map(String).find(c => c !== outcome), at:`your ${+Number(cut.threshold).toFixed(4)} cut-off`}
+    : {is:w.prediction, at:'the usual 0.50 cut-off'};
   const others = regression ? evTile(w.typical) : chance(w.typical);
   const lines = [regression && w.low != null && `About 90% of the time the true value is between <b>${evTile(w.low)}</b> and <b>${evTile(w.high)}</b>.`,
-    likely && run.profile.classes?.length === 2 && `Predicts “${esc(w.prediction)}” at the usual 0.50 cut-off.`,
+    likely && run.profile.classes?.length === 2 && `Predicts “${esc(verdict.is)}” at ${verdict.at}.`,
     !regression && !likely ? 'This model gives no probabilities.' : `Other rows average ${others}.`].filter(Boolean);
   const max = Math.max(...w.effects.map(e => Math.abs(e.effect)),1e-12);
   const moved = v => regression ? evTile(v) : (+(100*v).toPrecision(2))+' pt';
   return [`<p class="dim">${esc(label)}</p><p class="what-big">${regression ? evTile(w.output) : likely ? chance(w.output) : esc(w.prediction)}</p>
     ${lines.map(l => `<p class="dim">${l}</p>`).join('')}
     ${w.warnings.map(t => `<p class="note">${esc(t)}</p>`).join('')}`,
-    `<h3>Compared with other rows</h3>
+    `<h3>Compared with other rows ${hint('What each input adds or removes on its own, against the values of 100 other rows. Inputs change one at a time, so the bars do not add up to the prediction.'+(w.skipped ? ' '+w.skipped+' inputs past the first 60 were not tested.' : ''))}</h3>
     <ul class="ev-why">${w.effects.map(({name,value,effect}) => `<li><span title="${esc(name)} = ${value == null ? 'missing' : esc(value)}">${esc(name)}</span>
       <i class="${effect < 0 ? 'down' : ''}" style="--w:${(50*Math.abs(effect)/max).toFixed(1)}%"></i><b>${effect > 0 ? '+' : ''}${moved(effect)}</b></li>`).join('') || '<li>No single input moves this prediction.</li>'}</ul>
     ${w.words?.length ? `<h3>Words that move it</h3><ul class="ev-why">${(most => w.words.map(({name,word,effect}) => `<li><span title="${esc(word)} in ${esc(name)}">${esc(word)}</span>
       <i class="${effect < 0 ? 'down' : ''}" style="--w:${(50*Math.abs(effect)/most).toFixed(1)}%"></i><b>${effect > 0 ? '+' : ''}${moved(effect)}</b></li>`).join(''))(Math.max(...w.words.map(e => Math.abs(e.effect))))}</ul>
-    <p class="dim">What the prediction loses when the word is taken out of the text.</p>` : ''}
-    <p class="dim">Added or removed by each input on its own, against the values of 100 other rows. Inputs are changed one at a time, so the bars do not add up to the prediction.${w.skipped ? ' '+w.skipped+' inputs past the first 60 were not tested.' : ''}</p>`];
+    <p class="dim">What the prediction loses without the word.</p>` : ''}`];
 }
 
 function whatInput(c,i,value) {
@@ -131,6 +134,19 @@ const cheapest = (cutoffs, c) => cutoffs.reduce((a,b) => {
   return gap < 0 || (!gap && Math.abs(b[0]-.5) < Math.abs(a[0]-.5)) ? b : a;
 });
 const evCosts = d => d.costs?.miss > 0 && d.costs?.alarm > 0 ? d.costs : null;
+// The cut-off chosen for a run's winner outlives the page, so registering the model later takes it along.
+const cutoffKey = dir => sessionKey + '.cutoff.' + dir;
+function savedCutoff(row) {
+  const cut = row && remembered(cutoffKey(row.dir), null);
+  return cut && cut.id === (row.winner?.id ?? row.winnerId) ? cut : null;
+}
+function keepCutoff(run, {id,threshold,calibrate}) {
+  if (id == run.winnerId) remember(cutoffKey(run.dir), threshold != null || calibrate ? {id:run.winnerId, threshold:Number(threshold ?? .5), calibrate:!!calibrate} : null);
+}
+const startCutoff = (run, id) => {
+  const cut = id == run.winnerId && savedCutoff(run);
+  return cut ? {threshold:cut.threshold, calibrate:cut.calibrate} : {threshold:null, calibrate:false};
+};
 const costKey = run => sessionKey + '.costs.' + project.id + '.' + projectKey(run);
 
 // Redrawn on its own while the slider moves, so the slider itself is never replaced mid-drag.
@@ -165,13 +181,13 @@ function evaluationCutoff(run,d) {
     <div class="ev-controls"><button class="btn" data-action="ev-cheapest" ${c && cheapest(r.cutoffs,c)[0] !== Number(at) ? '' : 'hidden'}>Use cheapest</button>
       <button class="btn" data-action="ev-reset">Reset</button>
       ${q.id == run.winnerId && (q.threshold != null || q.calibrate) ? `<button class="btn primary" data-action="ev-register">Register with this cut-off</button>` : ''}</div>
-    <p class="dim">Chosen on validation rows, so expect a little less in practice.${q.calibrate ? ' Each fold is calibrated by an isotonic curve fitted on the others.' : ''} The run’s packaged model stays unchanged; registering keeps the cut-off in that model version.</p></section>`;
+    <p class="dim">Expect a little less in practice. ${hint('The cut-off was chosen on validation rows.'+(q.calibrate ? ' Each fold is calibrated by an isotonic curve fitted on the others.' : '')+' Your choice is remembered for this run and goes along when you register it. The run’s own model stays unchanged.')}</p></section>`;
 }
 
 function evaluationDebugger(run,d) {
   const r = d.result, q = d.query;
   const candidates = evaluationCandidates(run).sort((a,b) => (b.id === run.winnerId) - (a.id === run.winnerId) || b.score - a.score).map(e => [e.id, '#'+e.id+' · '+candidateText(e)]);
-  if (!candidates.length) return '<p>This run predates validation logging. Fork the run to capture predictions. You can still use the packaged winner in Try it.</p>';
+  if (!candidates.length) return '<p>This run kept no validation predictions. Fork it to get them. Try it still works.</p>';
   const controls = `<div class="ev-controls">${evSelect('Candidate','id',candidates,q.id)}
     ${evSelect('Compare against','compare',[['','No comparison'],...candidates.filter(([id]) => id != q.id)],q.compare)}
     ${evSelect('Validation fold','fold',[['','All folds'],...Array.from({length:run.validation.folds},(_,i)=>[i+1,'Fold '+(i+1)])],q.fold)}
@@ -179,7 +195,7 @@ function evaluationDebugger(run,d) {
   if (!r) return controls;
   const score = (k,v) => k === 'Accuracy' ? percentage(v) : evTile(v);
   const metrics = {...r.metrics,...r.auc};
-  return `${controls}<p class="dim">${r.count.toLocaleString()} of ${r.total.toLocaleString()} out-of-fold predictions · ${run.validation.holdout_rows} holdout rows excluded · pooled metrics</p>
+  return `${controls}<p class="dim">${r.count === r.total ? '' : r.count.toLocaleString()+' of '}${plural(r.total,'validation row')} ${hint(`Each row is predicted by a model that did not train on it. The ${run.validation.holdout_rows.toLocaleString()} held-out rows are left out. The scores below pool all folds, so they can differ from the leaderboard’s average.`)}</p>
     ${r.cutoffs ? evaluationCutoff(run,d) : ''}
     <div class="ev-metrics">${Object.entries(metrics).map(([k,v])=>`<div><span>${k}</span><strong title="${evNumber(v)}">${score(k,v)}</strong>
       ${r.alternative?.[k] != null ? `<small>vs #${q.compare} · ${score(k,r.alternative[k])}</small>` : ''}</div>`).join('')}
@@ -204,13 +220,13 @@ function evaluationPlayground(run,d) {
       <div><span>Actual</span><strong>${evNumber(d.original.actual)}</strong></div>
       <div><span>Validation · #${d.original.query.id}${d.original.query.threshold != null ? ' at '+esc(d.original.query.threshold) : ''}</span><strong>${evNumber(d.original.pred)}</strong></div>
       ${d.original.query.compare ? `<div><span>Validation · #${d.original.query.compare}</span><strong>${evNumber(d.original.other)}</strong></div>` : ''}</div>` : ''}
-    <div class="whatif"><form id="ev-predict"><h2>${d.row ? 'Source row #'+d.row : 'A typical row'}</h2><p class="dim">Change anything. The prediction follows.</p>
+    <div class="whatif"><form id="ev-predict"><h2>${d.row ? 'Source row #'+d.row : 'A typical row'} ${hint('Change anything and the prediction follows. The model was refitted on all rows, so predictions here can differ from the validation results.')}</h2>
       ${fields(used.slice(0,10))}
       ${used.length > 10 ? `<details ${d.more ? 'open' : ''}><summary data-action="ev-more">${plural(used.length-10,'more input')}, less important</summary>${fields(used.slice(10))}</details>` : ''}
       ${ignored.length ? `<p class="dim">The winner does not use ${ignored.map(([c]) => esc(c.name)).join(', ')}.</p>` : ''}
       <button hidden></button></form>
     <section id="what-now" aria-label="Prediction"><div aria-live="polite">${whatIf(run,d)[0]}</div><div>${whatIf(run,d)[1]}</div></section></div>
-    <p class="dim">The packaged model was refitted on all rows, so predictions here can differ from the validation results.</p>`;
+    `;
 }
 
 function renderEvaluation(run) {
@@ -241,6 +257,7 @@ function bindEvaluation() {
         if (best != null && best !== Number(q.threshold)) d.result = await ask({...(q = {...q,threshold:best}),action});
         moved = d.query.threshold !== asked;
         d.query = moved ? {...q,threshold:d.query.threshold} : q;
+        if (!driving) keepCutoff(run,d.query);   // a cut-off the assistant tried is not the person's choice
       } else if (action === 'row' || action === 'typical') {
         d.inputs ??= await ask({action:'typical'});
         if (action === 'row') {
@@ -285,17 +302,19 @@ function bindEvaluation() {
   function open(play) {
     const run = state.run, entries = evaluationCandidates(run);
     run.page = 'evaluation';
-    run.evaluation ??= {query:{id:entries.find(e=>e.id === run.winnerId)?.id ?? entries[0]?.id,offset:0}, costs:remembered(costKey(run),null)};
+    const first = entries.find(e=>e.id === run.winnerId)?.id ?? entries[0]?.id;
+    run.evaluation ??= {query:{id:first,offset:0,...startCutoff(run,first)}, costs:remembered(costKey(run),null)};
     const d = run.evaluation;
     d.play = play;
     main.scrollTop = 0;
-    if (play ? !d.inputs : entries.length && !d.result) request(play ? 'typical' : 'inspect');
+    const work = (play ? !d.inputs : entries.length && !d.result) && request(play ? 'typical' : 'inspect');
     render();
+    return work;
   }
   // The query takes the new cut-off at once, so a register click never sends an older one.
   function setCutoff(t) {
     const d = current();
-    if (t != null) d.query = {...d.query,threshold:t};
+    if (t != null) keepCutoff(state.run,d.query = {...d.query,threshold:t});
     const at = d.query.threshold ?? .5;
     $('cut-view').innerHTML = cutoffView(d,at);
     main.querySelector('[data-eval=threshold]').value = at;
@@ -306,6 +325,12 @@ function bindEvaluation() {
   Object.assign(actions, {
     evaluation: () => open(false),
     'ev-play': () => open(true),
+    // What the assistant asked about the model, asked again here so its answer is on the page.
+    async 'ev-show'(change, also, given) {
+      await open(false);
+      if (change) await request('inspect',{filter:'',row:'',...change});
+      if (also) await request(also,given);
+    },
     'ev-reset'() { current().auto = false; return request('inspect',{threshold:null,calibrate:false}); },
     'ev-cheapest'() {
       const d = current();
@@ -340,7 +365,7 @@ function bindEvaluation() {
     if (key === 'threshold') return settle();
     if (!key) return;
     const change = {[key]:e.target.type === 'checkbox' ? e.target.checked : e.target.value};
-    if (key === 'id') { Object.assign(change,{compare:'',threshold:null,calibrate:false,where:null}); current().slices = current().learning = null; }
+    if (key === 'id') { Object.assign(change,{compare:'',...startCutoff(state.run,change.id),where:null}); current().slices = current().learning = null; }
     if (key !== 'filter') Object.assign(change,{filter:'',row:''});
     request('inspect',change,{scroll:key === 'filter'});
   });

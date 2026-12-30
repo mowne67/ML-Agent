@@ -1,9 +1,12 @@
 """The app's own tools for a chat assistant, as a Model Context Protocol server on stdio.
 
-Every tool reads one project. The propose_ tools leave something for the person to
-review: candidates in Experiments, or a card that opens a page of the app filled in.
-Nothing here trains, saves data, registers or promotes a model. When the person lets the
-assistant train, the app starts what the training tools propose, and the replies here say so.
+Every tool works on one project, and the app opens the page that goes with it beside the chat.
+save_dataset and register_model add something, and never change or remove what is there. The propose_ tools
+leave something for the person to review: candidates in Experiments, or a card that opens a page of the app
+filled in. Nothing here trains, promotes or serves a model. When the person lets the assistant train, the app
+starts what the training tools propose, and the replies here say so.
+
+The person can change things by hand meanwhile. The app writes those down, and the next reply here passes them on.
 """
 import argparse
 import json
@@ -19,6 +22,7 @@ from .persistence import write_json
 RUN = {"type": "string", "description": "A run folder name from list_runs."}
 CANDIDATE = {"type": "integer", "description": "Experiment id inside the run. Defaults to the winner."}
 DATASET = {"type": "string", "description": "A dataset version id from list_datasets."}
+VERSION = {"type": "string", "description": "A registered version id from list_models."}
 PLAN = {"type": "object", "description": "One pipeline: model, hyperparams, impute_numeric, encode_categorical, encode_text, scale, "
         "balance, drop_columns and a one-sentence rationale. Copy the shape of a plan in a run.json and keep its drop_columns. "
         "Optional features: up to eight new inputs, each {name, op, column, other?, value?}, computed inside every fold. "
@@ -35,14 +39,36 @@ TRAINING = ("propose_experiments", "propose_run", "propose_more_models")
 WAITS = " Nothing trains until the person starts it."
 STARTS = (" The person lets the app start it without asking, within their own time and experiment limits. One run trains at "
           "a time, so it may wait for another. It shows in list_runs once it has begun.")
+CUTOFF = {"threshold": {"type": "number", "description": "Two-class models: predict the outcome to catch from this chance up, 0 to 1. "
+                        "Leave out for the model's own cut-off. Try one with inspect_validation first."},
+          "calibrate": {"type": "boolean", "description": "Correct the probabilities with an isotonic curve first."}}
+NAME = {"type": "string", "description": "Model name, up to 80 characters. Reuse a registered name to add a version. "
+        "Leave out for the target's name."}
+NOTE = {"type": "string", "description": "What changed in this version, up to 500 characters."}
+PAGES = {"data": ("Table", "Columns", "Quality", "Correlations", "Transform", "SQL", "Versions"),
+         "run": ("results", "diagnose", "try", "reproduce"), "runs": (), "experiments": (), "models": (), "code": (), "new run": ()}
 REASON = {"type": "string", "description": "One or two sentences for the person: why this is worth doing now."}
 TOOLS = {
+    "show": ("Open a page of the app beside the chat, for the person to look at. The other tools already open the page that goes "
+             "with them, so use this to point at something else. It changes nothing.",
+             {"page": {"type": "string", "enum": list(PAGES)},
+              "dataset": {**DATASET, "description": "For data: the version to open."}, "run": {**RUN, "description": "For run and experiments."},
+              "file": {"type": "string", "description": "For code: a .py or .ipynb file of the project's folder."},
+              "section": {"type": "string", "description": "For data: " + ", ".join(PAGES["data"]) + ". For run: " + ", ".join(PAGES["run"]) + "."}},
+             ["page"]),
     "list_runs": ("Finished and paused runs of this project, newest first, with their winning model and scores.", {}, []),
     "list_datasets": ("Saved dataset versions of this project in Data Studio.", {}, []),
     "profile_data": ("Column types, missing values, ranges and duplicates of one dataset version.",
                      {"dataset": DATASET}, ["dataset"]),
     "query_data": ("Run one read-only SELECT over a dataset version, which the query calls `data`. Returns up to 50 rows.",
                    {"dataset": DATASET, "sql": {"type": "string"}}, ["dataset", "sql"]),
+    "save_dataset": ("Save the result of one read-only SELECT over a dataset version, which it calls `data`, as the next version "
+                     "of that dataset. The version it came from stays as it is. Use it when the person asked for the change; use "
+                     "propose_query to suggest one. Never compute a feature from the whole table that a model should learn inside "
+                     "its folds, such as a mean per category.",
+                     {"dataset": DATASET, "sql": {"type": "string"},
+                      "other": {"type": "string", "description": "A second version id, which the query calls `other`."}},
+                     ["dataset", "sql"]),
     "diff_datasets": ("Columns added, removed or retyped and the largest distribution shifts from one dataset version to another.",
                       {"dataset": DATASET, "other": {"type": "string", "description": "The earlier version id."}},
                       ["dataset", "other"]),
@@ -97,10 +123,25 @@ TOOLS = {
                        "reason": REASON}, ["dataset", "sql", "reason"]),
     "propose_registration": ("Suggest a completed run's winner for the model registry. Leaves a card that opens the "
                              "registration form in Models filled in.",
-                             {"run": RUN, "name": {"type": "string", "description": "Model name, up to 80 characters. Reuse a "
-                                                   "registered name to add a version. Leave out for the target's name."},
-                              "note": {"type": "string", "description": "What changed in this version, up to 500 characters."},
-                              "reason": REASON}, ["run", "reason"]),
+                             {"run": RUN, "name": NAME, "note": NOTE, **CUTOFF, "reason": REASON}, ["run", "reason"]),
+    "register_model": ("Add a completed run's winner to the model registry as a candidate. Use it when the person asked to "
+                       "register it; use propose_registration to suggest it. It is not approved, promoted or served by this.",
+                       {"run": RUN, "name": NAME, "note": NOTE, **CUTOFF}, ["run"]),
+    "propose_live": ("Suggest putting a model into use on this computer. Leaves a card with one button. When the person "
+                     "presses it, the app registers the run's winner if needed, approves and promotes it past the project's "
+                     "checks, and starts its local prediction server. Give either a completed run or a registered version.",
+                     {"run": RUN, "version": VERSION, "name": NAME, "note": NOTE, **CUTOFF, "reason": REASON}, ["reason"]),
+    "propose_project": ("Suggest a new project for work that does not belong in this one. Leaves a card with one button that "
+                        "creates the project and opens it. This conversation stays where it is.",
+                        {"name": {"type": "string", "description": "Up to 80 characters."},
+                         "goal": {"type": "string", "description": "What the project should achieve, up to 1,000 characters."},
+                         "reason": REASON}, ["name", "reason"]),
+    "list_models": ("Registered model versions of this project, newest first: stage, cut-off, score, and which one is being "
+                    "served on this computer right now.", {}, []),
+    "score_model": ("Try up to 20 records on a registered version and see what its prediction server answers, errors and "
+                    "warnings included. It runs the saved version through the server's own code, so it needs no token and "
+                    "works whether or not the server is on. Without rows it returns an example record to start from.",
+                    {"version": VERSION, "rows": {"type": "array", "items": {"type": "object"}}}, ["version"]),
 }
 
 
@@ -109,6 +150,27 @@ class Desk:
         self.runs, self.project, self.thread, self.trains = Path(runs), project, thread, trains
         self.space = self.runs / ".workspace"
         self.opened = {}
+        self.changes = self.space / (project + ".changes.jsonl")
+        self.read_to = self.changes.stat().st_size if self.changes.exists() else 0   # the message told the rest
+
+    def news(self):
+        """What the person changed in the app since this was last asked. The last word on each thing is enough."""
+        try:
+            with self.changes.open("rb") as f:
+                f.seek(self.read_to)
+                lines = f.read().splitlines()
+                self.read_to = f.tell()
+        except OSError:
+            return ""
+        new = {}
+        for line in lines:
+            try:
+                change = json.loads(line)
+                new[change["key"]] = change["text"]
+            except (ValueError, KeyError, TypeError):
+                pass   # the tool did its work, and one unreadable note must not make that look like a failure
+        return ("While you worked, this changed in the app. The person did it by hand unless it says otherwise, so take it as it is now:\n"
+                + "\n".join("- " + text for text in new.values())) if new else ""
 
     def owned(self):
         index = self.space / "projects.json"
@@ -165,6 +227,28 @@ class Desk:
         return dict(rows=len(result), columns=list(result),
                     first=[[cell(v) for v in row] for row in result.head(50).itertuples(index=False, name=None)])
 
+    def show(self, a):
+        page, section = a["page"], a.get("section") or ""
+        if page not in PAGES:
+            raise ValueError("Pages: " + ", ".join(PAGES) + ".")
+        if section and section not in PAGES[page]:
+            raise ValueError(f"Sections of {page}: {', '.join(PAGES[page]) or 'none'}.")
+        if page == "run" and not a.get("run"):
+            raise ValueError("Give the run to open.")
+        if a.get("run"):
+            self.folder(a["run"])
+        if a.get("dataset") and a["dataset"] not in {m["id"] for m in self.studio().library()}:
+            raise ValueError("Choose a dataset version from list_datasets.")
+        if a.get("file") and Path(a["file"]).name != a["file"]:
+            raise ValueError("Give the name of a file in the project's own folder.")
+        return dict(status="The app opens it beside the chat, unless the person is using a page there.")
+
+    def save_dataset(self, a):
+        studio = self.studio()
+        preview = studio.request(dict(action="preview", id=a["dataset"], recipe=dict(op="sql", sql=a["sql"], other=a.get("other") or "")))
+        meta = studio.request(dict(action="save", id=a["dataset"], token=preview["token"]))["meta"]
+        return dict(id=meta["id"], name=meta["name"], version=meta["version"], rows=meta["rows"], columns=meta["columns"][:80])
+
     def diff_datasets(self, a):
         change = self.studio().request(dict(action="diff", id=a["dataset"], other=a["other"]))
         return {**change, "changes": change["changes"][:15]}
@@ -185,9 +269,36 @@ class Desk:
     def learning_curve(self, a):
         return self.evaluation(a["run"]).learning(dict(id=self.candidate(a)))
 
-    def check_run(self, a):
+    def registry(self):
         from .production import Registry
-        registry = Registry(self.space / "production" / self.project)
+        return Registry(self.space / "production" / self.project)
+
+    def list_models(self, a):
+        registry = self.registry()
+        live = registry.serving()
+        return [dict(version=v["id"], name=v["name"], number=v["version"], stage=v["stage"], run=v["run"], target=v["target"],
+                     task=v["task"], model=v["winner"]["model"], metric=v["winner"]["metric"], cv=v["winner"]["score"],
+                     holdout=v.get("holdout"), cutoff=v.get("decision"), serving=live["url"] if live and live["id"] == v["id"] else None)
+                for v in registry.versions()[:50]]
+
+    def score_model(self, a):
+        from . import serving
+        from .production import example, read
+        registry = self.registry()
+        v = registry.find(registry.versions(), a["version"])
+        folder = registry.root / v["id"]
+        if not a.get("rows"):
+            return example(read(folder / "schema.json"), read(folder / "baseline.json"))
+        if isinstance(a["rows"], list) and len(a["rows"]) > 20:
+            raise ValueError("Send up to 20 records. For a whole table the person uses Score and export CSV in Models.")
+        runtime = registry.runtime(v)
+        frame, notes = serving.table(a["rows"], runtime.schema)
+        out, warnings, _ = runtime.score(frame)
+        live = registry.serving()
+        return {**serving.answer(runtime, out, notes + warnings), "serving": bool(live and live["id"] == v["id"])}
+
+    def check_run(self, a):
+        registry = self.registry()
         results = registry.assess(self.folder(a["run"]), a.get("model_name"))
         return dict(checks=results, note="" if results else "This project has no promotion checks yet.")
 
@@ -240,6 +351,8 @@ class Desk:
         inbox.mkdir(parents=True, exist_ok=True)
         write_json(inbox / (key + ".json"), dict(
             id=key, kind=kind, thread=self.thread, created=int(time.time() * 1000), reason=reason, **card))
+        if kind in ("live", "project"):
+            return dict(status="Left as a card with one button. Nothing happens until the person presses it.")
         if self.trains and kind in ("run", "extend"):
             return dict(status="Left as a card and handed to the app to train." + STARTS)
         return dict(status=f"Left as a card for the person to open in {where}. Nothing has been done yet.")
@@ -270,12 +383,49 @@ class Desk:
         left = self.leave("query", a, "Data", dataset=a["dataset"], other=other, sql=a["sql"])
         return {**left, "rows": len(result), "columns": list(result)[:80]}
 
-    def propose_registration(self, a):
-        self.finished(a["run"])
+    def registration(self, a):
+        """What a registration form is filled in with, checked against the run."""
+        run = self.finished(a["run"])
         name, note = str(a.get("name") or "").strip(), str(a.get("note") or "").strip()
         if len(name) > 80 or len(note) > 500:
             raise ValueError("Use up to 80 characters for the name and 500 for the note.")
-        return self.leave("register", a, "Models", run=a["run"], name=name, note=note)
+        t, calibrate = a.get("threshold"), bool(a.get("calibrate"))
+        if t is None and not calibrate:
+            return dict(run=a["run"], name=name, note=note)
+        if len(run.get("profile", {}).get("classes") or []) != 2:
+            raise ValueError("A cut-off needs a model that chooses between two classes.")
+        t = .5 if t is None else t
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 <= t <= 1:
+            raise ValueError("Give a threshold between 0 and 1.")
+        return dict(run=a["run"], name=name, note=note, decision=dict(threshold=t, calibrate=calibrate))
+
+    def propose_registration(self, a):
+        return self.leave("register", a, "Models", **self.registration(a))
+
+    def register_model(self, a):
+        given, record = self.registration(a), self.record(a["run"])
+        self.registry().register(self.folder(a["run"]), given["name"] or record["config"]["target"], given["note"], given.get("decision"))
+        v = self.registry().versions()[0]
+        return dict(version=v["id"], name=v["name"], number=v["version"], stage=v["stage"])
+
+    def propose_live(self, a):
+        if bool(a.get("run")) == bool(a.get("version")):
+            raise ValueError("Give either a run or a registered version.")
+        if a.get("run"):
+            return self.leave("live", a, "Models", **self.registration(a))
+        if a.get("threshold") is not None or a.get("calibrate"):
+            raise ValueError("A registered version keeps its cut-off. Give the run to register a version with another one.")
+        registry = self.registry()
+        v = registry.find(registry.versions(), a["version"])
+        if v["stage"] == "archived":
+            raise ValueError("This version is archived. The person can restore it in Models.")
+        return self.leave("live", a, "Models", version=v["id"])
+
+    def propose_project(self, a):
+        name, goal = str(a["name"]).strip(), str(a.get("goal") or "").strip()
+        if not name or len(name) > 80 or len(goal) > 1000:
+            raise ValueError("Use up to 80 characters for the name and 1,000 for the goal.")
+        return self.leave("project", a, "", name=name, goal=goal)
 
     def propose_run(self, a):
         if sum(bool(a.get(k)) for k in ("dataset", "file", "sample")) != 1:
@@ -320,7 +470,7 @@ def answer(desk, message):
     if method == "tools/list":
         return {"tools": [{"name": name, "description": text + ((STARTS if desk.trains else WAITS) if name in TRAINING else ""),
                            "inputSchema": {"type": "object", "properties": fields, "required": required},
-                           "annotations": {"readOnlyHint": not name.startswith("propose_")}}
+                           "annotations": {"readOnlyHint": not name.startswith(("propose_", "save_", "register_"))}}
                           for name, (text, fields, required) in TOOLS.items()]}
     if method == "tools/call":
         name, given = params.get("name"), params.get("arguments") or {}
@@ -331,7 +481,8 @@ def answer(desk, message):
             if missing:
                 raise ValueError("Missing " + ", ".join(missing) + ".")
             text = json.dumps(getattr(desk, name)(given), default=tools._jsonable, allow_nan=False)
-            return {"content": [{"type": "text", "text": text[:60_000]}]}
+            news = desk.news()
+            return {"content": [{"type": "text", "text": t} for t in (text[:60_000], news) if t]}
         except (Exception, SystemExit) as exc:
             return {"content": [{"type": "text", "text": str(exc)[:1500] or "The tool failed."}], "isError": True}
     raise LookupError(method)

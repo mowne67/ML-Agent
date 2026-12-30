@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 from pandas.api.types import is_numeric_dtype, is_bool_dtype
 
+from . import tools
 from .cli import load_env, load_frame
 from .persistence import dataset_id, run_lease, write_json
 
@@ -72,10 +73,13 @@ def profile(df):
                     bars, edges = np.histogram(values, bins=16)
                     item.update(bars=bars.tolist(), labels=[f"{a:.4g} – {b:.4g}" for a, b in zip(edges, edges[1:])])
         else:
+            if not is_bool_dtype(s) and tools.number_share(s) >= .9:
+                item["numbers_as_text"] = True
             counts = s.value_counts().head(12)
             item.update(labels=[str(x)[:100] for x in counts.index], bars=counts.tolist())
         columns.append(item)
-    return dict(columns=columns, rows=len(df), duplicates=int(df.duplicated().sum()),
+    blanks = {c: n for c, n in df.attrs.get("blanks", {}).items() if c in df}
+    return dict(columns=columns, blanks=blanks, rows=len(df), duplicates=int(df.duplicated().sum()),
                 missing=sum(c["missing"] for c in columns))
 
 
@@ -157,6 +161,12 @@ def transform(df, opts, other=None):
     elif op == "trim":
         result = df.copy()
         result[col] = result[col].astype("string").str.strip()
+    elif op == "number":
+        text = df[col].astype("string").str.strip()
+        result = df.copy()
+        result[col] = pd.to_numeric(text, errors="coerce").astype("float64")
+        if result[col].isna().all():
+            raise ValueError(f"{col} holds no numbers.")
     else:
         raise ValueError("Unknown transformation.")
     return clean_frame(result)

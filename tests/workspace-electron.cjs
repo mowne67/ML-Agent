@@ -16,14 +16,34 @@ fs.cpSync('gui', path.join(root, 'gui'), { recursive: true, filter: f => path.ba
 const child = require('node:child_process');
 const spawn = child.spawn;
 const contexts = [], launches = [], places = [];
+// OpenCode's side of its protocol, as OpenCode 2.7 sends it: a thought, a command, and a reply.
+const opencode = `require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method } = JSON.parse(line), send = m => console.log(JSON.stringify({ jsonrpc: '2.0', ...m }));
+  const update = u => send({ method: 'session/update', params: { update: u } }), command = { toolCallId: 'c', kind: 'execute', title: 'echo tick', rawInput: { command: 'echo tick' } };
+  if (method === 'session/prompt') for (const u of [{ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Run it' } }, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: ' now.' } },
+    { sessionUpdate: 'tool_call', ...command, status: 'pending' }, { sessionUpdate: 'tool_call_update', ...command, status: 'in_progress' },
+    { sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'tick' } }] },
+    { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } }]) update(u);
+  send({ id, result: { sessionId: 's' } });
+})`;
 child.spawn = (command, args, options) => {
+  if (command === 'opencode') return spawn('node', ['-e', opencode], options);
   if (command !== 'claude') return spawn(command, args, options);
   contexts.push(args[args.indexOf('--append-system-prompt') + 1]);
   launches.push(args);
   places.push(options.cwd);
   // Told to write, it leaves a file where it works. Told to wait, it starts a reply and works on until the test lets it go.
-  const say = event => `echo '${JSON.stringify({ type: 'stream_event', event: { index: 0, ...event } })}'`;
-  return spawn('/bin/sh', ['-c', `read -r message; case "$message" in *"write a script"*) echo 'print(1)' >> made.py;;
+  const line = message => `printf '%s\\n' '${JSON.stringify(message)}'`;   // echo would undo the backslashes
+  const say = event => line({ type: 'stream_event', event: { index: 0, ...event } });
+  const tool = (id, name, input, output) => { const json = JSON.stringify(input), half = json.length - 8; return [
+    say({ type: 'content_block_start', content_block: { type: 'tool_use', id, name } }),
+    say({ type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: json.slice(0, half) } }), `while [ ! -f .${id}1 ]; do sleep 0.1; done`,
+    say({ type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: json.slice(half) } }), say({ type: 'content_block_stop' }), `while [ ! -f .${id}2 ]; do sleep 0.1; done`,
+    line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: output }] }] } })].join('; '); };
+  return spawn('/bin/sh', ['-c', `read -r message; printf '%s' "$message" > .message; case "$message" in *"write a script"*) echo 'print(1)' >> made.py;;
+    *"show your work"*) ${tool('one', 'Bash', { command: 'ls data\nls runs' }, 'wine.csv')};
+      ${tool('two', 'mcp__mlagent__query_data', { dataset: 'x', sql: 'select 1 from data' }, JSON.stringify({ rows: 1, columns: ['kind'], first: [['<b>red</b>']] }))};;
+    *"work the pages"*) cat .stream;;
     *"wait here"*) ${say({ type: 'content_block_start', content_block: { type: 'text' } })}; ${say({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Looking' } })}
       while [ ! -f .go ]; do sleep 0.1; done;; esac; echo '{"type":"result"}'`], options);
 };
@@ -98,25 +118,24 @@ app.whenReady().then(async () => {
   assert.equal(await exec("$('toasts').querySelector('button').click(); $('toasts').textContent"), 'Two×Three×');
   await exec("$('toasts').replaceChildren()");
   assert.equal(await exec("$('tour').open"), false);
-  if (process.platform === 'linux') assert.equal(await exec("getComputedStyle(document.documentElement).getPropertyValue('--mono')"), 'monospace');
+  // The app brings its own typefaces, so it looks the same on every computer.
+  assert.deepEqual(await exec("document.fonts.load('13px \"Geist Mono\"').then(() => document.fonts.ready).then(() => [...document.fonts].map(f => f.status))"), ['loaded', 'loaded']);
   // A VS Code theme recolours the app, belongs to its own mode, survives a reload and can be removed.
   const themeFile = path.join(root, 'plum.json'), pickFile = dialog.showOpenDialog;
   fs.writeFileSync(themeFile, `{ // as VS Code writes them
     "name": "Plum", "type": "dark", "colors": { "editor.background": "#2b1030", "editor.foreground": "#f0e0f4", "button.background": "#e08a2e", }, }`);
   dialog.showOpenDialog = async () => ({ filePaths: [themeFile] });
   const look = () => exec("(s => [s.backgroundColor, document.documentElement.dataset.theme])(getComputedStyle(document.body))");
-  // The strip behind the macOS window buttons carries on the colour of the panel below it, whatever the theme.
+  // The macOS window buttons sit in the app's own bar: the rail runs up behind them, and the tab bar carries its colour on.
   win.webContents.setBackgroundThrottling(false);   // a covered window would hand back an old frame
-  const bar = await exec("parseFloat(getComputedStyle(document.body).paddingTop)");
-  assert.equal(bar > 0, process.platform === 'darwin');
+  const bar = await exec("parseFloat(getComputedStyle(document.body, '::before').height)");
+  assert.equal(bar, process.platform === 'darwin' ? await exec("document.querySelector('.workspace-bar').offsetHeight || 48") : 0);
   const pixel = async (x, y) => (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 4).toString('hex');
   const strips = new Set();
   const blends = async () => {
     await exec("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
-    for (const x of [100, 600]) {
-      strips.add(await pixel(x, 2));
-      assert.equal(await pixel(x, 2), await pixel(x, bar + 2));
-    }
+    for (const x of [100, 600]) strips.add(await pixel(x, 2));
+    assert.equal(await pixel(100, 2), await pixel(100, bar + 2));
   };
   const plain = await look();
   // Home has no bar above it: its strip carries on the page, as the rail's carries on the rail.
@@ -351,7 +370,7 @@ app.whenReady().then(async () => {
   // Features is a step of the setup, and the steps lead back out of it.
   const step = "main.querySelector('.setup-progress [aria-current=step]').textContent.trim()";
   await exec("main.querySelector('.setup-progress [data-step=features]').click()");
-  assert.deepEqual(await exec(`[state.view, main.querySelector('h1').textContent, ${step}, $('new-run').getAttribute('aria-current')]`), ['features', 'New run', '3Features', 'page']);
+  assert.deepEqual(await exec(`[state.view, main.querySelector('h1').textContent, ${step}, $('new-run').getAttribute('aria-current')]`), ['features', 'New run', '+Features optional', 'page']);
   await exec("main.querySelector('.setup-progress [data-step=\"1\"]').click()");
   await until("state.view === 'new' && state.form.step === 1");
   assert.equal(await exec(step), '2Target');
@@ -736,6 +755,10 @@ app.whenReady().then(async () => {
   assert.deepEqual(await exec("[...main.querySelectorAll('nav[aria-label=Run] button')].map(b => b.textContent.trim().split(' ')[0])"), ['Results','Diagnose','Try','Reproduce','Experiments','Code']);
   await exec("actions.evaluation()");
   await until("state.run.evaluation.result && !state.run.evaluation.busy");
+  // A ? opens the longer story of the line it stands beside.
+  await exec("main.querySelector('.cutoff .why').click()");
+  assert.match(await exec("$('hint').matches(':popover-open') ? $('hint').innerText : 'closed'"), /chosen on validation rows/);
+  await exec("$('hint').hidePopover()");
   await exec(`for (const [key,value] of [['miss','50'],['alarm','1']]) {
     const el = main.querySelector('[data-cost='+key+']'); el.focus(); el.value = value;
     el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }`);
@@ -749,6 +772,12 @@ app.whenReady().then(async () => {
   await until("!state.run.evaluation.busy && document.querySelector('[data-action=ev-register]')");
   assert.ok(await exec(`(() => { const d = state.run.evaluation, [,,alarms,missed] = d.result.cutoffs[90];
     return d.query.threshold === .9 && d.result.matrix[0][1] === alarms && d.result.matrix[1][0] === missed; })()`));
+  // The chosen cut-off outlives the page, so registering the run from anywhere takes it along.
+  assert.equal(await exec("prodCutoff('binary')?.threshold"), .9);
+  // The strip that drags the window must not take the clicks of the buttons in it.
+  assert.deepEqual(await exec(`[...document.querySelectorAll('.brand button, .assistant-title button, .workspace-bar button')].filter(b => {
+    const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);
+    return b.checkVisibility({visibilityProperty:true}) && r.width && r.x >= 0 && r.right <= innerWidth && !b.contains(hit); }).map(b => b.id || b.title || b.className)`), []);
   await exec("actions['run-results'](); actions['rename-run'](); $('rename-form').elements.name.value='Tumour check'; $('rename-form').requestSubmit()");
   await until("!$('rename').open && rowOf(state.run).name === 'Tumour check'");
   await exec("actions['star-run']()");
@@ -902,10 +931,10 @@ app.whenReady().then(async () => {
   assert.ok(await exec("$('assistant-panel').contains(chatInput) && chatInput.checkVisibility() && !main.checkVisibility() && told === ''"));
   // A reply is Markdown, escaped first. Underscores in a column name are not emphasis, and only a web address becomes a link.
   const reply = ['## Result', '<b>worst_radius_mean</b> and *nothing* else, see [the docs](https://example.com/a?b=1&c=2) or [a file](file:///etc/passwd).', '',
-    '1. First', '   wrapped', '2. `a*b*c`', '   - nested', '', '| Model | Score |', '|---|---|', '| Ridge | **0.91** |', '', '> quoted', 'tail'].join('\n');
+    '1. First', '   wrapped', '2. `a*b*c`', '   - nested **`a_b`:**', '', '3. Third', '   1. inner', '', '| Model | Score |', '|---|---|', '| Ridge | **0.91** |', '', '> quoted', 'tail'].join('\n');
   assert.equal(await exec(`md(${JSON.stringify(reply)})`), '<h4>Result</h4>'
     + '<p>&lt;b&gt;worst_radius_mean&lt;/b&gt; and <i>nothing</i> else, see <a href="https://example.com/a?b=1&amp;c=2" title="https://example.com/a?b=1&amp;c=2">the docs</a> or [a file](file:///etc/passwd).</p>'
-    + '<ol start="1"><li>First wrapped</li><li><code>a*b*c</code></li><li class="in1">nested</li></ol>'
+    + '<ol start="1"><li>First wrapped</li><li><code>a*b*c</code><ul><li>nested <b><code>a_b</code>:</b></li></ul></li><li>Third<ol start="1"><li>inner</li></ol></li></ol>'
     + '<div class="md-table"><table><thead><tr><th>Model</th><th>Score</th></tr></thead><tbody><tr><td>Ridge</td><td><b>0.91</b></td></tr></tbody></table></div>'
     + '<blockquote>quoted</blockquote><p>tail</p>');
   // What the agent did between two messages folds into one row, which stays open once opened. A lone step stays a line.
@@ -920,6 +949,22 @@ app.whenReady().then(async () => {
   await exec("chat.items.push({ kind: 'artifact', type: 'run', ref: projectRuns()[0].dir, label: 'Inspected validation · ' + projectRuns()[0].dir, at: Date.now() }); renderChat()");
   assert.deepEqual(await exec(`(card => [card.querySelector('span').firstChild.textContent, card.querySelector('span small').textContent.startsWith(runName(projectRuns()[0]) + ' · '),
     card.querySelector('b').firstChild.textContent])([...chatLog.querySelectorAll('.artifact button')].at(-1))`), ['Inspected validation', true, await exec('headline(projectRuns()[0]).text')]);
+  // The last look at a run is the one that is linked, a script takes one line, and a card ends its turn, below the reply that came after it.
+  await exec(`chat.items.push({ kind: 'artifact', type: 'run', ref: projectRuns()[0].dir, label: 'Again', at: Date.now() },
+    { kind: 'card', id: 'x', at: Date.now(), card: { kind: 'extend', run: projectRuns()[0].dir, experiments: 5, budget: 60, reason: 'Climbing.' } },
+    { kind: 'tool', text: 'Ran cat <<EOF\\nline\\nEOF (failed)' }, { kind: 'text', text: 'A long reply. '.repeat(900) }); renderChat()`);
+  assert.equal(await exec("chatLog.querySelectorAll('.artifact [data-type=run][data-ref=\"' + projectRuns()[0].dir + '\"]').length"), 1);
+  assert.equal(await exec("[...chatLog.querySelectorAll('.tool')].at(-1).textContent"), 'Ran cat <<EOF … (failed)');
+  assert.deepEqual(await exec("(c => [c.matches('.plan'), [...c.querySelectorAll('.btn')].map(b => b.textContent)])(chatLog.lastElementChild)"), [true, ['Review and start', 'Start now']]);
+  // The log follows its end through a change of size, stays put for someone who scrolled up, and comes back when they write.
+  const gap = "Math.round(chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight)", settle = "new Promise(done => setTimeout(done, 150))";
+  await exec(`document.documentElement.style.setProperty('--chat-width', '330px'); ${settle}`);
+  assert.ok(await exec(gap) < 2, 'the log keeps to its end');
+  await exec(`chatLog.scrollTop = 0; ${settle}`);
+  await exec("renderChat()");
+  assert.equal(await exec("chatLog.scrollTop"), 0);
+  await exec(`document.documentElement.style.removeProperty('--chat-width'); following = true; renderChat(); ${settle}`);
+  assert.ok(await exec(gap) < 2);
   // The agent works in the project's own folder, may read the guide and the runs, and what it leaves there is listed with its diff.
   const home = fs.realpathSync(root), own = path.join(home, 'runs', '.workspace', 'code', await exec('project.id'));
   await exec("enqueue('Please write a script')");
@@ -957,6 +1002,56 @@ app.whenReady().then(async () => {
   await until("researchId() !== 'main' && chatLog.querySelector('.draft')?.textContent === 'Looking' && !$('chat-stop').hidden");
   fs.writeFileSync(path.join(own, '.go'), '');
   await until("!chat.working.size && !chatLog.querySelector('.draft') && project.threads.every(t => t.name !== 'Now write a script')");
+  // The assistant works the pages: what its tools look at or change opens beside the thread, and the thread stays the wider one.
+  const pass = name => fs.writeFileSync(path.join(own, name), '');
+  const work = async (name, input, output) => {
+    const event = event => ({ type: 'stream_event', event: { index: 0, ...event } });
+    fs.writeFileSync(path.join(own, '.stream'), [event({ type: 'content_block_start', content_block: { type: 'tool_use', id: 't', name: 'mcp__mlagent__' + name } }),
+      event({ type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } }), event({ type: 'content_block_stop' }),
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'text', text: JSON.stringify(output) }, { type: 'text', text: 'While you worked, …' }] }] } }].map(m => JSON.stringify(m) + '\n').join(''));
+    await exec("enqueue('Please work the pages')");
+  };
+  const usualSize = win.getSize();
+  win.setSize(1440, 900);
+  await until('!narrowWindow.matches');
+  await exec("openTab('thread'); showChat(true)");
+  await until("state.view === 'thread'");
+  const table = await exec("studioState().library[0].id"), finished = await exec("projectRuns().find(r => r.winner && r.hasRecipe).dir");
+  await exec('chatInput.focus()');
+  await work('query_data', { dataset: table, sql: 'SELECT count(*) AS n FROM data' }, { rows: 1, columns: ['n'], first: [[1]] });
+  await until("!chat.working.size && state.view === 'studio' && studioState().preview && $('studio-sql')?.value.includes('AS n')");
+  assert.ok(await exec("document.activeElement === chatInput && $('assistant-panel').offsetWidth >= main.offsetWidth && $('page-close').checkVisibility()"));
+  await work('inspect_validation', { run: finished }, { rows: 1 });
+  await until(`!chat.working.size && state.run?.dir === '${finished}' && state.run.page === 'evaluation' && state.run.evaluation.result`);
+  await work('show', { page: 'experiments' }, { status: 'ok' });
+  await until("!chat.working.size && state.view === 'lab'");
+  // A page the person is using is left alone until they write again. The thread's last line names the step meanwhile.
+  await exec("enqueue('Please show your work')");
+  pass('.one1');
+  await until("$('step-now')?.textContent.startsWith('Running ls data')");
+  await exec("openTool('runs')");
+  const at = await exec("(b => ({ x: Math.round(b.left + 4), y: Math.round(b.top + 4) }))(main.querySelector('h1').getBoundingClientRect())");
+  for (const type of ['mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 });
+  await until('hands');
+  pass('.one2'); pass('.two1'); pass('.two2');
+  await until("!chat.working.size && chat.items.some(i => i.text === 'Queried a dataset')");
+  assert.equal(await exec('state.view'), 'runs');
+  // What changed by hand goes along with the next message, once, and the conversation does not show it.
+  const told = () => JSON.parse(fs.readFileSync(path.join(own, '.message'), 'utf8')).message.content;
+  await exec(`api.labelRun('${finished}', { name: 'Keeper', star: true })`);
+  await exec("known = { ...handState(), setup: 'as it was' }; state.form.data = 'demo:wine'; state.form.target = 'target'; enqueue('Anything new?')");
+  await until('!chat.working.size');
+  assert.match(told(), new RegExp(`^<app>\\nChanged in the app since your last reply[\\s\\S]*- Named run ${finished} "Keeper" and starred it\\n- Set up New run, not started: [\\s\\S]*</app>\\n\\nAnything new\\?$`));
+  assert.equal(await exec("chat.items.findLast(i => i.kind === 'user').text"), 'Anything new?');
+  await exec(`Object.assign(state.form, { data: null, target: '' }); api.labelRun('${finished}', { name: '', star: false })`);
+  await exec("enqueue('And now?')");
+  await until('!chat.working.size');
+  assert.doesNotMatch(told(), /Keeper|Set up/);
+  await exec("chat.agent = 'opencode'; enqueue('Tick')");
+  await until("!chat.working.size && chat.items.at(-1).text === 'done'");
+  assert.ok(await exec("chat.items.some(i => i.text === 'Ran echo tick')"));
+  await exec("chat.agent = 'claude'; openTab('thread')");
+  win.setSize(...usualSize);
   // @ offers runs and dataset versions, and the agent is told what a picked name stands for. / fills in a question or runs a command.
   const type = text => exec(`chatInput.focus(); chatInput.value = ${JSON.stringify(text)}; chatInput.dispatchEvent(new Event('input')); offers.map(x => x.name)`);
   const key = name => exec(`chatInput.dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true })); [chatInput.value, offers.length, $('offers').matches(':popover-open')]`);
@@ -1095,21 +1190,24 @@ app.whenReady().then(async () => {
     await exec("actions['side-toggle']()");
     assert.deepEqual(await exec("[document.querySelector('.side').checkVisibility(), $('side-unfold').checkVisibility(), document.activeElement.id, remembered('mlagent.sideFolded')]"), [false, true, 'side-unfold', true]);
     await exec("openSettings()");
-    assert.ok(await exec("$('settings-nav').checkVisibility() && !$('side-unfold').checkVisibility()"), 'Settings keeps its list');
+    assert.ok(await exec("$('settings-nav').checkVisibility() && !$('side-unfold').checkVisibility() && !$('assistant-panel').checkVisibility()"), 'Settings keeps its list, and no thread comes between the two');
     await exec("actions['settings-back']()");
     const press = key => exec(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', metaKey: true, ctrlKey: true })); document.body.className`);
     assert.doesNotMatch(await press('b'), /side-folded/);
     assert.match(await press('j'), /chat-hidden/);
     assert.doesNotMatch(await press('j'), /chat-hidden/);
     const mouse = (type, x) => win.webContents.sendInputEvent({ type, x, y: 400, button: 'left', clickCount: 1 });
-    mouse('mouseDown', wide - usual + 3); mouse('mouseMove', wide - 480); mouse('mouseMove', wide - 500); mouse('mouseUp', wide - 500);
-    await until(`${panel} === 500 && remembered('mlagent.chatWidth') === 500`);
-    mouse('mouseMove', wide - 600);   // let go: moving no longer resizes
-    await exec("$('chat-resize').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))");
+    // The thread stands between the sidebar and the page, and its right edge is the one that moves.
+    const rail = await exec("document.querySelector('.side').offsetWidth");
+    assert.deepEqual(await exec("[$('assistant-panel'), main].map(e => Math.round(e.getBoundingClientRect().left))"), [rail, rail + usual]);
+    mouse('mouseDown', rail + usual + 3); mouse('mouseMove', rail + 480); mouse('mouseMove', rail + 500); mouse('mouseUp', rail + 500);
+    await until(`${panel} === 500 && remembered('mlagent.threadWidth') === 500`);
+    mouse('mouseMove', rail + 600);   // let go: moving no longer resizes
+    await exec("$('chat-resize').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))");
     assert.equal(await exec(panel), 524);
-    assert.deepEqual(await exec(`[(chatWidth(10), ${panel}), (chatWidth(5000), ${panel} <= 720 && main.offsetWidth >= 420)]`), [300, true]);
+    assert.deepEqual(await exec(`[(chatWidth(10), ${panel}), (chatWidth(5000), main.offsetWidth >= 420)]`), [300, true]);
     await exec("$('chat-resize').dispatchEvent(new MouseEvent('dblclick'))");
-    assert.deepEqual(await exec(`[${panel}, remembered('mlagent.chatWidth')]`), [usual, 0]);
+    assert.deepEqual(await exec(`[${panel}, remembered('mlagent.threadWidth')]`), [usual, 0]);
     await exec("actions['thread-centre']()");
     await until("document.body.dataset.layout === 'thread' && !$('chat-resize').checkVisibility()");
     assert.doesNotMatch(await press('j'), /chat-hidden/);   // there is no page for the thread to sit beside

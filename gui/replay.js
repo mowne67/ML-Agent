@@ -81,16 +81,15 @@ function replayDetail(d) {
       ${feature('Training files',i.archive?'Recipe only':bad.length?bad.length+' failed':Object.values(i.files).includes('unverified')?'Unverified':'Checksums matched',i.archive?'The model will be trained locally':'Predictor, schema, recipe, dependencies and predictions')}
       ${feature('Environment',versions.length?versions.length+' changed':'Matched','Python '+spec.environment.python+' · MLAgent '+spec.environment.mlagent)}
     </div>
-    ${i.data!=='matched'?'<p class="error">The original data is missing or has changed. Choose the exact training table, including labels and original row order.</p>':''}
+    ${i.data!=='matched'?'<p class="error">The training data is missing or has changed. Choose the exact original table.</p>':''}
     ${bad.length?'<p class="error">Restore the missing or modified files before continuing.</p>':''}
-    ${legacy?'<p class="note">This run predates full fingerprinting. Only the recorded checks can be compared.</p>':''}
-    ${versions.length?`<div class="note">The current environment differs. Replay will use the installed versions.
-      ${versions.map(([key,[then,now]])=>`<div>${esc(key)} · ${esc(then?.slice(0,18) || 'unrecorded')} → ${esc(now?.slice(0,18) || 'unavailable')}</div>`).join('')}</div>`:''}
-    <details ${bad.length?'open':''}><summary>Inspect checks and winning plan</summary><pre>${esc(JSON.stringify({files:i.files,...spec},null,2))}</pre></details>
+    ${legacy?'<p class="note">An older run, so only some checks can be compared.</p>':''}
+    ${versions.length?`<div class="note">The environment has changed since. A rebuild uses what is installed now.</div>`:''}
+    <details ${bad.length?'open':''}><summary>Inspect checks and winning plan</summary>${versions.map(([key,[then,now]])=>`<div>${esc(key)} · ${esc(then?.slice(0,18) || 'unrecorded')} → ${esc(now?.slice(0,18) || 'unavailable')}</div>`).join('')}<pre>${esc(JSON.stringify({files:i.files,...spec},null,2))}</pre></details>
     <div class="actions">${replayBtn('check','Check again')}${replayBtn('table','Choose original table')}${i.ready?replayBtn('rebuild','Rebuild winner',true):''}</div>
-    <p class="dim">A rebuild creates a separate run in this project. It fits the saved plan on the development folds, then refits on all rows. No agent calls or holdout scoring.</p>
-    ${i.ready && i.dir?`<div class="replay-export"><div><h2>Portable replay</h2><p class="dim">Save the plan, fingerprints, fold scores and dependency versions.</p>
-      <label><input id="replay-rows" type="checkbox"> Include all rows and labels, including the holdout, in this ZIP</label></div>${replayBtn('export','Export ZIP')}</div>`:''}
+    <p class="dim">A rebuild is a separate run. ${hint('It fits the saved plan on the same folds, then refits on all rows. It calls no agent and does not score the holdout.')}</p>
+    ${i.ready && i.dir?`<div class="replay-export"><div><h2>Portable replay</h2><p class="dim">The plan, scores and library versions, to rebuild elsewhere.</p>
+      <label><input id="replay-rows" type="checkbox"> Include all data rows</label></div>${replayBtn('export','Export ZIP')}</div>`:''}
     ${i.filename?`<p role="status">Saved ${esc(i.filename)}</p>`:''}
     ${replayComparison(comparison,i.created || rebuilt?.dir || i.dir)}`;
 }
@@ -101,13 +100,12 @@ function replayPanel() {
   return `${d.error?`<p class="error" role="alert">${esc(d.error)}</p>`:''}
     ${d.busy?`<div class="wf-bar"><p class="busy">${d.busy==='rebuild'?'Training and comparing the winner…':d.busy==='export'?'Preparing archive…':'Checking inputs and artifacts…'}</p>${replayBtn('cancel','Cancel')}</div>`
       :d.info?replayDetail(d):state.run?`<div class="actions">${replayBtn('check','Check again')}</div>`
-      :'<p class="dim">Open a ZIP exported from another project. You can supply the original dataset separately.</p>'}`;
+      :'<p class="dim">Open a ZIP exported from another project.</p>'}`;
 }
 
 function renderReplay() {
   const d=replayState();
-  return `<div class="page replay"><header class="head"><div><h1>${esc(d.info?.archive || 'Replay ZIP')}</h1>
-    <p class="dim">Check a model from another project and rebuild it offline.</p></div>
+  return `<div class="page replay"><header class="head"><div><h1>${esc(d.info?.archive || 'Replay ZIP')}</h1></div>
     ${d.busy?'':replayBtn('archive','Open replay ZIP')}</header>${replayPanel()}</div>`;
 }
 

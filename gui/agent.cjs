@@ -82,7 +82,7 @@ function agentLab({ root, projects, python, runs, start }) {
   }
   // Cards an assistant left through its tools in one thread. A card only fills in a page of the app, and is checked here again because
   // the file could come from anywhere. A run plan names a table the person already has: a sample, a dataset version of
-  // this project, or a file they attached to the conversation. The others name a run or a version of this project.
+  // this project, or a file they attached to the conversation. The others name a run or a version of this project, or a new project.
   const SAMPLES = ['demo:breast_cancer','demo:wine','demo:diabetes'];
   const METRICS = {classification:['accuracy','balanced_accuracy','f1_macro','f1_weighted','neg_log_loss'],
     regression:['neg_root_mean_squared_error','neg_mean_absolute_error','r2']};
@@ -94,6 +94,8 @@ function agentLab({ root, projects, python, runs, start }) {
     const version = v => /^[a-f0-9]{32}$/.test(v) && fs.existsSync(path.join(datasets,v,'version.json'));
     const ownRun = dir => text(dir,200) && dir && path.basename(dir)===dir && !dir.startsWith('.') && fs.existsSync(path.join(runs,dir,'run.json'))
       && (projects.read().assignments[dir] || 'local')===owner;
+    const cutoff = d => d===undefined || Number.isFinite(d?.threshold) && d.threshold>=0 && d.threshold<=1 && typeof d.calibrate==='boolean' && Object.keys(d).length===2;
+    const registered = v => text(v,32) && /^[a-f0-9]{32}$/.test(v) && fs.existsSync(path.join(runs,'.workspace','production',owner,v,'schema.json'));
     const kinds = {
       run: c => (SAMPLES.includes(c.data) || attached.includes(c.data) || text(c.data,4096) && path.resolve(c.data).startsWith(datasets+path.sep))
         && text(c.target,300) && c.target && ['','classification','regression'].includes(c.task) && text(c.positive,300)
@@ -104,7 +106,9 @@ function agentLab({ root, projects, python, runs, start }) {
         && {run:c.run, experiments:c.experiments, budget:c.budget},
       query: c => version(c.dataset) && (c.other==='' || version(c.other)) && text(c.sql,32000) && c.sql.trim()
         && {dataset:c.dataset, other:c.other, sql:c.sql},
-      register: c => ownRun(c.run) && text(c.name,80) && text(c.note,500) && {run:c.run, name:c.name, note:c.note},
+      register: c => ownRun(c.run) && text(c.name,80) && text(c.note,500) && cutoff(c.decision) && {run:c.run, name:c.name, note:c.note, ...(c.decision && {decision:c.decision})},
+      live: c => c.version!==undefined ? registered(c.version) && {version:c.version} : kinds.register(c),
+      project: c => text(c.name,80) && c.name.trim() && text(c.goal,1000) && {name:c.name, goal:c.goal},
     };
     for (const name of fs.existsSync(inbox) ? fs.readdirSync(inbox).filter(n=>n.endsWith('.json')).sort() : []) {
       const src = path.join(inbox,name);

@@ -80,6 +80,40 @@ def test_contract_telemetry_and_drift(registry):
     assert "12345" not in (folder / "traffic.json").read_text()
 
 
+def test_requests_are_read_the_way_the_model_was_trained(tmp_path):
+    """Problems are named by field, and a column learned as text answers alike for 20, 20.0 and "20"."""
+    rng = np.random.default_rng(4)
+    spent = rng.integers(200, 9000, 240) / 10
+    frame = pd.DataFrame({"spent": pd.Series(spent.round(1)).map(lambda v: f"{v:g}"), "senior": rng.integers(0, 2, 240),
+                          "tier": rng.choice([" ", "gold", "tin"], 240, p=[.6, .3, .1]),
+                          "left": np.where(spent + rng.normal(0, 90, 240) > 450, "Yes", "No")})
+    path = tmp_path / "t.parquet"
+    frame.to_parquet(path)
+    run(frame, RunConfig(target="left", data=str(path), folds=2, max_experiments=2, positive="No"), FakePlanner(), tmp_path / "run")
+    r = Registry(tmp_path / "registry")
+    r.register(tmp_path / "run", "Churn", "", dict(threshold=.2))
+    data = r.request({"action": "golive", "id": r.versions()[0]["id"], "note": "Ready"})
+    try:
+        v = r.versions()[0]
+        assert v["stage"] == "production" and [h["action"] for h in v["history"]] == ["register", "approve", "promote"]
+        [row] = data["sample"]["rows"]
+        assert row["senior"] in (0, 1) and row["tier"] == "gold" and float(row["spent"])
+        whole = next(s for s in frame.spent if "." not in s)
+        ask = lambda *rows: r.test(v["id"], json.dumps({"rows": rows}))
+        said = ask(*[{**row, "spent": value} for value in (whole, int(whole), float(whole))])
+        assert len({json.dumps(x) for x in said["results"]}) == 1 and not said["warnings"]
+        assert said["outcome"] == "No"
+        assert all((x["prediction"] == "No") == (x["probability"] >= .2) for x in said["results"])
+        assert any("left is not an input" in w for w in ask({**row, "left": "Yes"})["warnings"])
+        for bad, words in (({"senior": 1}, "missing spent, tier"), ({**row, "Senior": 1}, "does not know: Senior"),
+                           ({**row, "senior": "old"}, "senior requires finite numbers"), ({**row, "tier": []}, "tier must be")):
+            with pytest.raises(ValueError, match=words):
+                ask(bad)
+        assert ask({**row, "senior": " "})["results"]   # an empty cell is a missing number
+    finally:
+        r.stop()
+
+
 def test_batch_challenger_and_missing_source(registry, training, tmp_path):
     r = registry
     v = r.versions()[0]

@@ -59,16 +59,16 @@ function renderFeatures() {
     <label>Output name<input name="name" required maxlength="80" placeholder="New column" value="${esc(input.name)}"></label>`;
   return `<div class="page xp fe">${head}<div class="xp-layout" ${d.busy?'inert':''}>
     <aside class="xp-list"><h2>Saved sets</h2><button class="btn" data-action="fe-new">+ Blank set</button>
-      ${library || '<p class="dim">Saved versions appear here. Edit any version to branch from it.</p>'}</aside>
+      ${library || '<p class="dim">None yet</p>'}</aside>
     <section><h2>Feature set</h2><div class="xp-fields"><label>Name<input id="fe-name" maxlength="80" value="${esc(recipe.name)}"></label>
       <label>Keep top encoded features<input id="fe-keep" type="number" min="1" max="100000" placeholder="All" value="${recipe.keep||''}"></label></div>
-      <p class="dim">Selection uses the training portion of each fold. Raw inputs are included by default.</p>
+      <p class="dim">Raw inputs are included too.</p>
       ${recipe.steps.map((s,i)=>`<div class="fe-step"><span><b>${esc(s.name)}</b><small>${esc(featureLabel(s))}</small></span>
       <button class="link" data-action="fe-edit" data-index="${i}">Edit</button><button class="link" data-action="fe-remove" data-index="${i}">Remove</button></div>`).join('')}
       <form id="fe-step"><h3>${d.edit==null?'Add a transformation':'Edit transformation'}</h3><div class="xp-fields">${fields}</div>
-      <label><input type="checkbox" name="derived_only" ${input.derived_only?'checked':''}> Use the first input only to compute features. Omit its raw values from the model.</label>
+      <label><input type="checkbox" name="derived_only" ${input.derived_only?'checked':''}> Leave the first input itself out of the model</label>
       ${choices.some(([c])=>partsOnly(c))?'<p class="note">Dates and text that hardly repeat are always used this way.</p>':''}
-      ${history?`<p class="note">${f.use==='time'?'Use observations strictly before the input timestamp from the fitted training history. The clock must be supplied at prediction time.':'Choose future data and a time column in run setup first.'}</p>`:''}
+      ${history?`<p class="note">${f.use==='time'?'Uses only earlier rows. Predictions need the time column.':'Choose future data and a time column in run setup first.'}</p>`:''}
       ${op==='formula'?'<p class="note">Use x, numbers, +, −, *, /, sqrt, abs and log1p. Invalid numeric results become missing.</p>':''}
       ${!choices.length?'<p class="note">No eligible inputs for this operation.</p>':''}
       <button class="btn" ${!choices.length||history&&f.use!=='time'?'disabled':''}>${d.edit==null?'Add feature':'Update feature'}</button>
@@ -155,7 +155,7 @@ function bindFeatures() {
         const byColumn=list=>new Map((list||[]).map(r=>[r.column,r.importance]));
         const a=byColumn(run.importances), b=byColumn(other.importances);
         output.innerHTML=evTable(['Raw input','This winner','Other winner'],[...new Set([...a.keys(),...b.keys()])].map(c=>[esc(c),studioNum(a.get(c)),studioNum(b.get(c))]))+
-          '<small>Permutation importance on raw inputs. A dash means the run did not report that input.</small>';
+          '<small>A dash means the run did not report that input.</small>';
       } catch(err) { output.textContent=errText(err); }
     }
     if (el.form?.id==='fe-step' && el.name==='op') {

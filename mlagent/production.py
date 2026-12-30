@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from itertools import accumulate
 from pathlib import Path
 from uuid import uuid4
 
@@ -30,15 +31,24 @@ def read(path, default=None):
     return json.loads(path.read_text())
 
 
-def example(schema):
-    row = {}
+def example(schema, baseline=()):
+    """One ordinary row to try: the middle of each number and the most common category in training."""
+    seen, row = {b["name"]: b for b in baseline}, {}
     for c in schema["columns"]:
         if not c["used"]:
             continue
-        if c["dtype"] == "numeric":
-            value = (c["min"] + c["max"]) / 2 if c.get("min") is not None else 0
+        spec = seen.get(c["name"], {})
+        if c["dtype"] == "numeric" and spec.get("edges"):
+            counts = spec["counts"][:-1]   # the last one counts missing values
+            half = next(i for i, total in enumerate(accumulate(counts)) if 2 * total >= sum(counts))
+            value = float(f"{spec['edges'][max(half - 1, 0)]:.6g}")
+        elif c["dtype"] == "numeric":
+            low, high = c.get("min"), c.get("max")
+            value = 0 if low is None else (low + high) / 2
+            value = round(value) if low is not None and float(low).is_integer() and float(high).is_integer() else value
         else:
-            value = c.get("example") or (c.get("categories") or ["example"])[0]
+            known = [*([c["example"]] if c.get("example") else []), *spec.get("keys", []), *(c.get("categories") or [])]
+            value = next((v for v in known if str(v).strip()), "example")
         row[c["name"]] = value
     return {"rows": [row]}
 
@@ -49,7 +59,7 @@ def training_reference(record, schema, folder):
         return [], "Original local training data unavailable."
     if not source.startswith("demo:") and not Path(source).is_file():
         return [], "Source file is unavailable."
-    frame = load_frame(source)
+    frame = load_frame(source, record.get("dataset_id"))
     if dataset_id(frame) != record.get("dataset_id"):
         return [], "Source fingerprint changed. Drift comparison disabled."
     features, _ = prepare(frame[[c["name"] for c in schema["columns"]]], schema)
@@ -200,6 +210,9 @@ class Registry:
         plan = next(e["plan"] for e in record["experiments"] if e["id"] == winner["id"])
         for c in schema["columns"]:
             c["used"] = c["name"] not in plan["drop_columns"]
+        if named := tools.outcomes(record["profile"]):
+            k = tools.caught(record["profile"])
+            schema["outcome"] = named[1 if k is None else k]
         spread = tools.run_range(run, record, schema)
         if spread:
             schema["range"] = spread
@@ -209,8 +222,11 @@ class Registry:
             if group:
                 name = group[0]["name"]
                 # A run that tried more models can come back with another winner.
-                if any(v["run"] == run.name and v["winner"]["id"] == winner["id"] for v in group):
-                    raise ValueError("This run is already registered under that model name.")
+                def cut(d):
+                    return d and (float(d.get("threshold", .5)), bool(d.get("calibrate")))
+                if any(v["run"] == run.name and v["winner"]["id"] == winner["id"] and cut(v.get("decision")) == cut(decision)
+                       for v in group):
+                    raise ValueError("This run is already registered under that model name, with the same cut-off.")
                 if (group[0]["target"], group[0]["task"]) != (schema["target"], schema["task"]):
                     raise ValueError("Choose a new model name for a different target or task.")
             key = uuid4().hex
@@ -353,6 +369,8 @@ class Registry:
         for _ in range(500):
             if server.started:
                 self.live = dict(id=v["id"], url=url, token=token, server=server, thread=thread)
+                # For the assistant, which is told where the server is and never its token.
+                write_json(self.root / "live.json", {"id": v["id"], "url": url})
                 return
             if not thread.is_alive():
                 break
@@ -368,6 +386,26 @@ class Registry:
             if self.live["thread"].is_alive():
                 raise ValueError("Server still stopping. Try again.")
             self.live = None
+            (self.root / "live.json").unlink(missing_ok=True)
+
+    def go_live(self, key, note):
+        """From a registered version to a running server. Each step keeps its own checks."""
+        stage = self.find(self.versions(), key)["stage"]
+        for step in {"candidate": ("approve", "promote"), "approved": ("promote",)}.get(stage, ()):
+            self.transition(key, step, note)
+        if self.live and self.live["id"] != key:
+            self.stop()
+        if not self.live:
+            self.start(self.find(self.versions(), key))
+
+    def serving(self):
+        """Where another process can find the running server, or None. A crash leaves the file behind, so the server is asked."""
+        where = read(self.root / "live.json", {})
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(where["url"] + "/health", timeout=2) as reply:
+                return where if json.load(reply).get("status") == "ready" else None
+        except (KeyError, OSError, ValueError):
+            return None
 
     def test(self, key, body):
         if not self.live or self.live["id"] != key:
@@ -383,9 +421,9 @@ class Registry:
 
     def batch(self, v, opts):
         source = Path(opts["input"])
-        frame = tools.load_data(source).reset_index(drop=True)
         runtime = self.runtime(v)
         schema = runtime.schema
+        frame = tools.load_data(source, tools.reads_numbers(schema)).reset_index(drop=True)
         x = frame.drop(columns=[schema["target"], *schema.get("split_columns", [])], errors="ignore")
         out, warnings, counts = runtime.score(x)
         result = report(runtime.reference, dict(rows=len(out), warnings=warnings, counts=counts,
@@ -407,7 +445,7 @@ class Registry:
             dest = Path(opts["output"])
             if dest.resolve() == source.resolve() or dest.suffix.lower() != ".csv":
                 raise ValueError("Choose a separate CSV output.")
-            atomic_output(dest, lambda p: out.to_csv(p, index=False))
+            atomic_output(dest, lambda p: out.rename(columns={"probability": f"P({runtime.outcome})"}).to_csv(p, index=False))
         # Under 50 rows a shift is noise, so only the score is kept.
         line = json.dumps(dict(at=result["at"], file=source.name, rows=len(out), score=result.get("score"),
                                shift=result["changes"][0]["shift"] if result["changes"] and len(out) >= 50 else None,
@@ -440,6 +478,8 @@ class Registry:
             v = self.find(self.versions(), key)
             if action == "start":
                 self.start(v)
+            elif action == "golive":
+                self.go_live(key, note)
             elif action == "test":
                 result = self.test(key, opts["body"])
             elif action == "batch":
@@ -462,8 +502,9 @@ class Registry:
             v = self.find(versions, key) if key else versions[0]
             folder = self.root / v["id"]
             schema = read(folder / "schema.json")
-            data.update(id=v["id"], schema=schema, sample=example(schema),
-                        traffic=report(read(folder / "baseline.json"), read(folder / "traffic.json", {})),
+            reference = read(folder / "baseline.json")
+            data.update(id=v["id"], schema=schema, sample=example(schema, reference),
+                        traffic=report(reference, read(folder / "traffic.json", {})),
                         batch=read(folder / "batch.json", {}), history=self.history(versions, v["name"]))
         return data
 

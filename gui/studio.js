@@ -1,7 +1,7 @@
 // A project's Studio holds the current snapshot and page. Only the worker sees the full table.
 const studioSections = ['Table', 'Columns', 'Quality', 'Correlations', 'Transform', 'SQL', 'Versions'];
 const operations = { deduplicate: 'Remove duplicate rows', drop_missing: 'Remove rows with missing values',
-  drop: 'Drop column', rename: 'Rename column', fill: 'Fill missing values with a constant', trim: 'Trim whitespace' };
+  drop: 'Drop column', rename: 'Rename column', fill: 'Fill missing values with a constant', trim: 'Trim whitespace', number: 'Convert text to numbers' };
 const newStudio = (library = []) => ({ library, busy: false, error: '', section: 'Table' });
 const studioState = () => desk().studio ??= newStudio();
 function latestVersions(library) {
@@ -148,7 +148,7 @@ function studioConnect(d) {
     <label>Query<textarea name="sql" rows="3" spellcheck="false" ${kind === 's3' ? '' : 'required'} placeholder="${kind === 's3' ? 'Optional. Defaults to every row of the object.' : 'SELECT * FROM orders'}">${esc(c.sql ?? '')}</textarea></label>
     ${field('name', 'Dataset name', 'maxlength="80" placeholder="Optional"')}
     <button class="btn primary">Import query result</button>
-    <p class="studio-note">Reads up to 1,000,000 rows through a read-only DuckDB connection. The first use of a source downloads its DuckDB extension. The connection and keys are used once and never saved. The query is saved with the snapshot.</p></form></details>`;
+    <p class="studio-note">The connection and keys are used once and never saved. The query is. ${hint('Reads up to 1,000,000 rows through a read-only DuckDB connection. The first use of a source downloads its DuckDB extension.')}</p></form></details>`;
 }
 
 function studioDiff(d) {
@@ -158,7 +158,7 @@ function studioDiff(d) {
     ${c.retyped.length ? ' · Retyped ' + esc(c.retyped.map(r => r.name + ' ' + r.before + ' → ' + r.after).join(', ')) : ''}</p>
     ${moved.length ? `<div class="prod-drift"><div><b>Column</b><b>Shift</b><b>Missing · before → now</b></div>${moved.map(x =>
       `<div><span>${esc(x.name)}</span><span><meter min="0" max="1" value="${x.shift}"></meter> ${prodPct(x.shift)}</span><span>${prodPct(x.prior)} → ${prodPct(x.missing)}</span></div>`).join('')}</div>
-      <p class="studio-note">Shift is the share of rows that moved between the earlier version’s bins, missing values included.</p>`
+      <p class="studio-note">Shift is the share of rows that moved.</p>`
       : '<p class="dim">No shared column changed its distribution.</p>'}</article>`;
 }
 
@@ -172,10 +172,10 @@ function studioLibrary(d) {
     <h2>Saved datasets</h2>
     ${latest.map(m => `<button class="recent" data-action="studio-open" data-id="${esc(m.id)}">
       <span>${esc(m.name)}<small>Version ${m.version}</small></span><span>${plural(m.rows, 'row')}<small>${plural(m.columns.length, 'column')}</small></span>
-      <span>${esc(when(m.created))}<small>Open →</small></span></button>`).join('') || '<p class="dim">Imported files and saved transformations will appear here.</p>'}
+      <span>${esc(when(m.created))}<small>Open →</small></span></button>`).join('') || '<p class="dim">Nothing saved yet.</p>'}
     ${recent.length ? '<h2>Import from project runs</h2>' + recent.map(p => `<button class="btn source-file" title="${esc(p)}" data-action="studio-import" data-source="${esc(p)}">${icon('table')}${esc(basename(p))}</button>`).join('') : ''}
     ${studioConnect(d)}
-    <p class="studio-note">Studio explores the full table before training. Keep independent test data separate. Fit learned transformations inside training folds.</p>`;
+    <p class="studio-note">Keep your final test data out of here.</p>`;
 }
 
 function studioDocument(d) {
@@ -212,7 +212,7 @@ function studioTable(d) {
     <span class="pager">${p.total ? p.offset+1 : 0}–${p.offset+p.rows.length} of ${p.total.toLocaleString()}
     <button type="button" class="btn" data-action="studio-page" data-offset="${p.offset-50}" aria-label="Previous rows" ${!p.offset ? 'disabled' : ''}>‹</button>
     <button type="button" class="btn" data-action="studio-page" data-offset="${p.offset+50}" aria-label="Next rows" ${p.offset+p.rows.length >= p.total ? 'disabled' : ''}>›</button></span>
-    </form>${sheet(d.stats, p, f)}<p class="studio-note">Select a header to sort. Distributions cover the full version. Cells show up to 300 characters.</p>`;
+    </form>${sheet(d.stats, p, f)}<p class="studio-note">Select a header to sort. ${hint('The small charts cover the whole version. Cells show up to 300 characters.')}</p>`;
 }
 
 function studioProfile(d) {
@@ -226,15 +226,16 @@ function studioProfile(d) {
     ${c.bars.map((v,i) => `<div class="frequency"><span title="${esc(c.labels[i])}">${esc(c.labels[i])}</span><i style="width:${100*v/Math.max(...c.bars,1)}%"></i><span>${v.toLocaleString()}</span></div>`).join('') || '<p>No non-missing values.</p>'}</div></section>`;
 }
 
+const blanksNote = (c, n) => `${esc(c)}: ${plural(n, 'blank cell')} ${n === 1 ? 'counts' : 'count'} as missing.`;
 function studioQuality(d) {
   const s = d.stats;
   const count = (type, n, col) => n ? `<button class="link" data-action="studio-filter" data-filter="${type}" ${col ? 'data-col="' + esc(col) + '"' : ''}>${n.toLocaleString()}</button>` : '0';
-  return `<h2>Data quality</h2>
-    <p>${count('missing', s.missing)} missing cells · ${count('duplicates', s.duplicates)} duplicate rows beyond the first · ${s.columns.filter(c => c.unique === 1).length} constant columns</p>
-    <p class="studio-note">Select a count to inspect matching rows. Duplicate groups include the first occurrence. Outliers fall beyond 1.5 times the interquartile range from either quartile.</p>
+  return `<h2>Data quality ${hint('Select a count to see its rows. Duplicate groups include the first occurrence. Outliers fall beyond 1.5 times the interquartile range from either quartile.')}</h2>
+    <p class="quality-sum">${count('missing', s.missing)} missing cells · ${count('duplicates', s.duplicates)} duplicate rows beyond the first · ${s.columns.filter(c => c.unique === 1).length} constant columns</p>
+    ${Object.entries(s.blanks || {}).map(([c, n]) => `<p class="note">${blanksNote(c, n)}</p>`).join('')}
     <div class="sheet"><table class="quality"><thead><tr><th>Column</th><th>Distinct</th><th>Missing</th><th>Infinite</th><th>Outliers</th><th>Check</th></tr></thead><tbody>
     ${s.columns.map(c => `<tr><td>${esc(c.name)}</td><td>${c.unique}</td><td>${count('missing',c.missing,c.name)}</td><td>${count('infinite',c.infinite,c.name)}</td><td>${count('outliers',c.outliers,c.name)}</td>
-      <td>${!c.unique ? 'Empty' : c.unique === 1 ? 'Constant' : c.unique === s.rows ? 'All unique' : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+      <td>${c.numbers_as_text ? `Numbers kept as text <button class="link" data-action="studio-number" data-col="${esc(c.name)}">Convert…</button>` : !c.unique ? 'Empty' : c.unique === 1 ? 'Constant' : c.unique === s.rows ? 'All unique' : '—'}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function studioCorrelations(d) {
@@ -245,7 +246,7 @@ function studioCorrelations(d) {
     <details class="corr-picker"><summary>Choose columns · ${d.corrNames.length} selected</summary>
     ${names.map(n => `<label><input type="checkbox" data-studio="correlate" value="${esc(n)}" ${d.corrNames.includes(n) ? 'checked' : ''}> ${esc(n)}</label>`).join('')}
     <button class="btn" data-action="studio-matrix">Calculate</button></details>
-    <p class="studio-note" id="corr-note">Hover over a cell to identify the pair. A dash indicates an undefined correlation.</p>
+    <p class="studio-note" id="corr-note">Hover over a cell to see its pair.</p>
     ${d.matrix ? `<div class="sheet"><table class="heat"><thead><tr><th></th>${d.corrNames.map((n,i) => `<th title="${esc(n)}">${label(i)}</th>`).join('')}</tr></thead><tbody>
       ${d.matrix.map((row,i) => `<tr><td>${label(i)} &nbsp; ${esc(d.corrNames[i])}</td>${row.map((v,j) =>
         `<td title="${esc(d.corrNames[i])} × ${esc(d.corrNames[j])} · ${v == null ? 'undefined' : v.toFixed(4)}" style="background:color-mix(in srgb,var(${v < 0 ? '--negative' : '--positive'}) ${Math.abs(v)*100}%,var(--paper));${Math.abs(v) > .68 ? 'color:white' : ''}">${v == null ? '—' : v.toFixed(2)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}`;
@@ -264,7 +265,8 @@ function studioTransform(d) {
     <div class="studio-tools"><button class="btn primary">${sql ? 'Run query' : 'Preview changes'}</button>
       ${p && p.stats.rows ? '<button class="btn" type="button" data-action="studio-save">Save as new version</button>' : ''}
     </div></form>
-    <p class="studio-note">Changes apply to the full dataset. Keep learned transformations inside training folds. Saved versions leave the original untouched.</p>
+    ${!sql && op === 'number' ? '<p class="studio-note">Text such as “unknown” becomes missing. Leave codes like postcodes as text.</p>' : ''}
+    <p class="studio-note">The original stays untouched. ${hint('Changes apply to the whole table. Do not compute what a model should learn, such as a mean per category: that belongs inside the training folds.')}</p>
     ${p ? `<div class="studio-preview"><h2>Preview · first ${p.page.rows.length} rows</h2><p class="studio-note">Rows ${d.stats.rows} → ${p.stats.rows} &nbsp; · &nbsp; Columns ${d.stats.columns.length} → ${p.stats.columns.length} &nbsp; · &nbsp; Missing cells ${d.stats.missing} → ${p.stats.missing}</p>${sheet(p.stats,p.page)}</div>` : ''}`;
 }
 
@@ -273,7 +275,7 @@ function studioHistory(d) {
   const source = history.findLast(m => m.recipe.source)?.recipe.source;
   return `<div class="studio-tools"><h2>Version history</h2>
     ${source && !/^(demo|kaggle|db):/.test(source) ? '<button class="btn" data-action="studio-refresh">Snapshot source again</button>' : ''}
-    ${history.length > 1 ? '<button class="btn" data-action="studio-delete">Delete all versions</button>' : ''}</div><p class="studio-note">Open any version to train on it or branch from it. Changes below are relative to each parent. Compare shows what moved between any version and the open one.</p>
+    ${history.length > 1 ? '<button class="btn" data-action="studio-delete">Delete all versions</button>' : ''}</div><p class="studio-note">Open a version to train on it or branch from it.</p>
     ${d.diff ? studioDiff(d) : ''}
     ${history.map(m => {
       const parent = history.find(r => r.id === m.parent);
@@ -318,6 +320,10 @@ function bindStudio() {
       const owner = project.id;
       const file = await api.studioPick();
       if (file && owner === project.id) importStudio(file);
+    },
+    'studio-number'(el) {
+      Object.assign(studioState(), { section: 'Transform', preview: null, recipe: { op: 'number', column: el.dataset.col, value: '' } });
+      render();
     },
     'studio-import': el => importStudio(el.dataset.source),
     'studio-cancel': () => api.studioCancel(),

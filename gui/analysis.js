@@ -31,23 +31,22 @@ function analysisSetup(f) {
   const wide = (key,label,placeholder) => `<label class="analysis-wide">${label}<input name="${key}" maxlength="500" value="${esc(a[key])}" placeholder="${placeholder}"></label>`;
   return `<section class="step xp analysis"><h2>${forecast?'Forecast a time series':f.task==='text'?'Read a column of texts':'Find groups of similar rows'}</h2>
     <form id="analysis-form"><fieldset ${f.busy?'disabled':''}>
-    ${forecast ? `<p class="dim">Each backtest predicts the next horizon using only earlier values. Times must be evenly spaced within a series, but up to a quarter of the periods may be missing. Choose zero if no row means that nothing happened, such as a closed day.</p>
+    ${forecast ? `<p class="dim">Times must be evenly spaced within a series. ${hint('Each backtest predicts the next steps from earlier values only. Up to a quarter of the periods may be missing. Count them as zero if no row means that nothing happened, such as a closed day.')}</p>
       <div class="xp-fields">${select('time','Time',columns)}${select('target','Value',columns)}${select('series','One series for each',[['','The whole table'],...columns])}
       ${number('horizon','Steps ahead',1,1000)}${number('folds','Backtests',2,10)}${number('period','Season length · 0 for none',0,1000)}${select('gaps','Missing periods',[['repeat','Repeat an earlier value'],['zero','Count as zero']])}</div>
-      <p class="dim">Compare last value and damped trend. A season length of 2 or more adds seasonal naive and Holt-Winters.</p>
-      <h3>Outside inputs</h3><p class="dim">Columns you know ahead of time, such as a planned price or a holiday. They add a model that follows them, and it wins only if it beats the others.
-        Add the coming periods to the table with these filled in and the value left blank.</p>
+      <p class="dim">A season length of 2 or more adds seasonal models.</p>
+      <h3>Outside inputs</h3><p class="dim">Known ahead of time, such as a planned price or a holiday. ${hint('They add a model that follows them, and it wins only if it beats the others. Add the coming periods to the table with these filled in and the value left blank.')}</p>
       <div class="xp-columns">${f.columns.map(c=>`<label><input type="checkbox" name="inputs" value="${esc(c)}" ${a.inputs.includes(c)?'checked':''}>${esc(c)}</label>`).join('')}</div>` : f.task==='text' ?
     `<div class="xp-fields">${select('column','Texts',columns)}${select('job','What to do',Object.entries(TEXT_JOBS).map(([key,[label]])=>[key,label]))}
       ${a.job==='topics' ? number('topics','Topics · 0 for auto',0,50) : ''}</div>
       ${{labels:wide('labels','Labels, separated by commas','delivery, billing, praise'), translation:wide('language','Language','French'),
         answer:wide('question','Question','Which product is this about?'), search:wide('query','Look for','late delivery')}[a.job] || ''}
-      <p class="dim">${about} The answers become new columns beside your table.${engine ? ` It runs on this computer. The first use downloads ${download} from Hugging Face.` : ''}
-        ${writes(a.job) ? 'A small language model writes these, so check what matters. It takes up to 2,000 different texts, at a few each second.' : ''}</p>
-      ${engine ? engineNote(engine) : a.job==='keywords' || engines.embeddings.version ? '' : '<p class="note">These compare the words texts share. With Text embeddings they compare meaning. <button type="button" class="link" data-action="settings" data-section="engines">Open Settings</button></p>'}` :
+      <p class="dim">${about}${engine ? ` Runs on this computer. The first use downloads ${download} from Hugging Face.` : ''}
+        ${writes(a.job) ? 'It can be wrong, so check what matters. Up to 2,000 different texts.' : ''}</p>
+      ${engine ? engineNote(engine) : a.job==='keywords' || engines.embeddings.version ? '' : '<p class="note"><button type="button" class="link" data-action="settings" data-section="engines">Install Text embeddings</button> to compare meaning, not just shared words.</p>'}` :
     `<div class="xp-fields">${select('algorithm','Algorithm',[['kmeans','K-means'],['mixture','Gaussian mixture']])}
       ${number('k','Clusters · 0 for auto',0,30)}</div>
-      <p class="dim">Auto compares 2–8 groups by silhouette. Numeric inputs are standardized, categories are one-hot encoded and free text is read by its words or, with Text embeddings, its meaning. Leave out identifiers and known labels.</p>
+      <p class="dim">Leave out IDs and known labels. ${hint('Auto compares 2–8 groups by silhouette. Numbers are standardized, categories are one-hot encoded and free text is read by its words or, with Text embeddings, its meaning.')}</p>
       <h3>Inputs</h3><div class="xp-columns">${f.columns.map(c=>`<label><input type="checkbox" name="columns" value="${esc(c)}" ${a.columns.includes(c)?'checked':''}>${esc(c)}</label>`).join('')}</div>`}
     <p class="analysis-feedback" role="status"></p>
     <div class="setup-actions"><button class="btn" type="button" data-action="setup-step" data-step="0">Back</button>
@@ -121,13 +120,12 @@ const filledNote = (r) => (!r.filled ? '' : `<p class="note">${plural(r.filled,'
 function manySeries(r) {
   return `<div class="analysis-result xp"><div class="actions"><h3>${r.groups.length.toLocaleString()} series forecast</h3>
     <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files</button></div>
-    <p class="dim">Forecasting ${esc(r.options.target)} by ${esc(r.options.time)}, for each ${esc(r.options.series)} · Lower is better. The error is the sum of all misses as a share of the actual total.</p>${filledNote(r)}
+    <p class="dim">Forecasting ${esc(r.options.target)} by ${esc(r.options.time)}, for each ${esc(r.options.series)} · Lower is better ${hint('The error is the sum of all misses as a share of the actual total.')}</p>${filledNote(r)}
     ${evTable(['Model','Error % of total'],r.scores.map(s=>[esc(s.model),studioNum(s.score)]))}
     <p class="dim">“${esc(r.winner)}” picks each winner on these same backtests, so expect a little worse in practice.</p>
     ${r.skipped.length?`<details><summary>${r.skipped.length.toLocaleString()} series skipped</summary>${evTable(['Series','Reason'],r.skipped.map(row=>row.map(esc)))}</details>`:''}
     <label class="field"><span>Show</span><select data-series="${esc(r.id)}">${studioOptions(r.groups.map((g,i)=>[String(i),g.name]),'0')}</select></label>
-    <div class="series-view">${seriesView(r,0)}</div>
-    <p class="dim">Every forecast and backtest row is saved in the project.</p></div>`;
+    <div class="series-view">${seriesView(r,0)}</div></div>`;
 }
 
 function textResult(r) {
@@ -141,7 +139,7 @@ function textResult(r) {
     ${heads && r.groups.length ? evTable(heads,r.groups.map(g=>g.slice(0,heads.length).map(cell))) : ''}
     <h3>${['search','similar'].includes(r.job) ? 'Closest first' : 'Row by row'} · first 100 at most</h3>
     ${evTable(['Row',r.column,...r.columns],r.preview.map(row=>row.map(cell)))}
-    <p class="dim">The whole table with ${r.columns.map(c=>'“'+esc(c)+'”').join(', ')} added is saved in the project.${writes(r.job) ? ' A small language model wrote these, and it can be wrong.' : ''}</p></div>`;
+    <p class="dim">Saved in the project with ${r.columns.map(c=>'“'+esc(c)+'”').join(', ')} added.${writes(r.job) ? ' A small language model wrote these, and it can be wrong.' : ''}</p></div>`;
 }
 
 function analysisResult(r) {
@@ -153,7 +151,7 @@ function analysisResult(r) {
   return `<div class="analysis-result xp"><div class="actions"><h3>${forecast?esc(r.winner):esc(r.winner)+' clusters'}</h3>
     <button class="btn" data-action="analysis-files" data-id="${esc(r.id)}">Show files</button></div>
     <p class="dim">${forecast?`Forecasting ${esc(r.options.target)} by ${esc(r.options.time)} · Lower mean absolute error is better.`:
-      `${r.options.algorithm==='kmeans'?'K-means':'Gaussian mixture'} · Higher silhouette is better. Scored on up to 3,000 training rows.`}</p>${filledNote(r)}
+      `${r.options.algorithm==='kmeans'?'K-means':'Gaussian mixture'} · Higher silhouette is better`}</p>${filledNote(r)}
     ${evTable(forecast?['Model','MAE','Backtest errors']:['Clusters','Silhouette'],scores)}
     ${forecast?trendChart(r):clusterSizes(r)}
     <h3>${forecast?'Future values · first 100 at most':'Cluster profiles · means and most frequent categories'}</h3>

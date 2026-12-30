@@ -245,7 +245,7 @@ def reproduce(path, *, data=None, out=None, export=None, include_data=False, exp
         source = None
     frame = None
     if source and (source.startswith("demo:") or Path(source).is_file()):
-        frame = load_frame(source)
+        frame = load_frame(source, spec.dataset)
     elif embedded and not data:
         with zipfile.ZipFile(path) as archive:
             if archive.getinfo("data.parquet").file_size > 2**31:

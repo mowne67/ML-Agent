@@ -35,6 +35,37 @@ def verify(folder, hashes):
             raise ValueError(f"Snapshot is missing or changed ({name}). Register a new version.")
 
 
+def as_text(value):
+    """A number as a table writes it, so 20, 20.0 and "20" mean the same to a model that learned the column as text."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.number)):
+        return value
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+def table(rows, schema):
+    """The records of one request as a frame. What is wrong with them is said by field name."""
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 1000:
+        raise ValueError("Send an object with a rows array of 1–1000 records.")
+    specs = {c["name"]: c for c in schema["columns"]}
+    spare = {schema.get("target"), *schema.get("split_columns", [])} - specs.keys()
+    ignored = []
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise ValueError(f"Row {i} is not an object of field names and values.")
+        missing = [name for name, c in specs.items() if c["used"] and name not in row]
+        if missing:
+            raise ValueError(f"Row {i} is missing {', '.join(missing)}. Send null for a value you do not have.")
+        unknown = [name for name in row if name not in specs and name not in spare]
+        if unknown:
+            raise ValueError(f"Row {i} has fields the model does not know: {', '.join(unknown)}. GET /schema lists the names.")
+        nested = [name for name, value in row.items() if isinstance(value, (dict, list))]
+        if nested:
+            raise ValueError(f"Row {i}: {', '.join(nested)} must be a single value or null.")
+        ignored += [name for name in row if name in spare and name not in ignored]
+    notes = [f"{name} is not an input of this model and was ignored" for name in ignored]
+    return pd.DataFrame(rows).drop(columns=ignored), notes
+
+
 def prepare(frame, schema):
     specs = {c["name"]: c for c in schema["columns"]}
     required = {name for name, col in specs.items() if col["used"]}
@@ -51,6 +82,8 @@ def prepare(frame, schema):
         values = frame[name]
         if spec["dtype"] == "numeric":
             try:
+                if not pd.api.types.is_numeric_dtype(values):   # an empty cell is a missing number
+                    values = values.map(lambda v: np.nan if isinstance(v, str) and not v.strip() else v)
                 values = pd.to_numeric(values, errors="raise").astype(float)
                 if np.isinf(values).any():
                     raise ValueError()
@@ -62,9 +95,12 @@ def prepare(frame, schema):
             values = values.astype(object).where(values.notna(), np.nan)
             if spec.get("categories"):
                 lookup = {str(v): v for v in spec["categories"]}
-                values = values.map(lambda v: lookup.get(str(v), v))
+                worded = all(isinstance(v, str) for v in spec["categories"])
+                values = values.map(lambda v: lookup.get(str(v), lookup.get(as_text(v), as_text(v) if worded else v)))
                 if not values.dropna().isin(spec["categories"]).all():
                     warnings.append(f"{name} has unseen categories")
+            elif not spec.get("kind"):
+                values = values.map(as_text)
         if not spec["nullable"] and values.isna().any():
             warnings.append(f"{name} has new missing values")
         frame[name] = values
@@ -137,6 +173,12 @@ class Runtime:
         self.schema = json.loads((folder / "schema.json").read_text())
         self.reference = json.loads((folder / "baseline.json").read_text())
         self.lock = threading.Lock()
+        # Of two classes, the one a chance is about. Versions from before it was saved know it from their cut-off.
+        classes = [str(c) for c in getattr(self.model, "classes_", [])]
+        self.outcome = None
+        if len(classes) == 2 and hasattr(self.model, "predict_proba"):
+            self.outcome = self.schema.get("outcome") or classes[getattr(self.model, "positive", 1)]
+            self.at = classes.index(self.outcome)
 
     def score(self, frame):
         clean, warnings = prepare(frame, self.schema)
@@ -150,7 +192,15 @@ class Runtime:
                 # Of the predicted class, which a reviewed threshold can move off the largest.
                 p = self.model.predict_proba(clean)
                 out["confidence"] = p[np.arange(len(p)), np.searchsorted(self.model.classes_, predictions)]
+                if self.outcome is not None:
+                    out["probability"] = p[:, self.at]
         return out, warnings, observe(clean, predictions, self.schema, self.reference)
+
+
+def answer(runtime, out, warnings):
+    """`probability` is the chance of `outcome`. `confidence` is about whatever was predicted."""
+    return {"results": json.loads(out.to_json(orient="records", double_precision=15)), "warnings": warnings,
+            **({"outcome": runtime.outcome} if runtime.outcome is not None else {})}
 
 
 def application(runtime, token, record=None):
@@ -186,24 +236,15 @@ def application(runtime, token, record=None):
             body.extend(part)
         try:
             obj = json.loads(body)
-            rows = obj.get("rows") if isinstance(obj, dict) else None
-            if not isinstance(rows, list) or not 1 <= len(rows) <= 1000:
-                raise ValueError("Send an object with a rows array of 1–1000 records.")
-            expected = {c["name"] for c in runtime.schema["columns"]}
-            required = {c["name"] for c in runtime.schema["columns"] if c["used"]}
-            for row in rows:
-                if not isinstance(row, dict) or not required <= row.keys() <= expected:
-                    raise ValueError("Schema mismatch. Supply all used fields and no unknown fields. See /schema.")
-                if any(isinstance(v, (dict, list)) for v in row.values()):
-                    raise ValueError("Each field must be a scalar or null.")
-            out, warnings, counts = await run_in_threadpool(runtime.score, pd.DataFrame(rows))
+            frame, notes = table(obj.get("rows") if isinstance(obj, dict) else None, runtime.schema)
+            out, warnings, counts = await run_in_threadpool(runtime.score, frame)
         except (ValueError, TypeError, OverflowError, RecursionError) as exc:
             if record:
                 record(0, [], 0, 0)
             raise HTTPException(422, str(exc)[:400]) from None
         if record:
             record(len(out), counts, (time.perf_counter() - started) * 1000, len(warnings))
-        return {"results": json.loads(out.to_json(orient="records", double_precision=15)), "warnings": warnings}
+        return answer(runtime, out, notes + warnings)
 
     return app
 

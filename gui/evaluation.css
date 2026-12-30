@@ -1,38 +1,38 @@
-.evaluation { font-size: 13px; }
+.evaluation { font-size: var(--t-sm); }
 .evaluation h2 { margin: 24px 0 8px; }
 .ev-controls, .ev-metrics { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin: 16px 0; }
-.ev-controls label { display: grid; gap: 6px; min-width: 0; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.ev-controls label { display: grid; gap: 6px; min-width: 0; color: var(--dim); font-size: var(--t-xs); overflow-wrap: anywhere; }
 .ev-controls label { max-width: min(100%, 240px); flex: 1 1 150px; }
-.ev-controls select, .ev-controls input { min-width: 0; width: 100%; font: 13px var(--sans); color: var(--fg); }
+.ev-controls select, .ev-controls input { min-width: 0; width: 100%; font: var(--t-sm) var(--sans); color: var(--fg); }
 .ev-controls input[type=range] { accent-color: var(--primary); height: 30px; }
-.ev-controls .btn { font-size: 12px; }
+
 .ev-metrics { border-block: 1px solid var(--rule); padding: 20px 0; align-items: start; }
 .ev-metrics div { display: grid; flex: 1; gap: 6px; color: var(--dim); }
-.ev-metrics strong { overflow-wrap: anywhere; color: var(--fg); font: 600 23px var(--sans); font-variant-numeric: tabular-nums; }
+.ev-metrics strong { overflow-wrap: anywhere; color: var(--fg); font: 600 var(--t-xl) var(--sans); font-variant-numeric: tabular-nums; }
 .ev-scroll { overflow: auto; max-height: 480px; }
 /* evTable is shared by Evaluation, Experiments, Features and forecast/cluster results. */
-:is(.evaluation, .ev-scroll) table { width: 100%; border-collapse: collapse; font: 12px var(--mono); white-space: nowrap; }
-:is(.evaluation, .ev-scroll) :is(th, td) { padding: 10px; text-align: right; border-bottom: 1px solid var(--rule); }
-:is(.evaluation, .ev-scroll) th { background: var(--paper); color: var(--dim); position: sticky; top: 0; font: 500 12px var(--sans); }
+:is(.evaluation, .ev-scroll) table { width: 100%; border-collapse: collapse; font: var(--t-sm) var(--sans); white-space: nowrap; font-variant-numeric: tabular-nums; }
+:is(.evaluation, .ev-scroll) :is(th, td) { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--hair); }
+:is(.evaluation, .ev-scroll) th { background: var(--paper); color: var(--dim); position: sticky; top: 0; font: 500 var(--t-xs) var(--sans); }
 :is(.evaluation, .ev-scroll) tr:hover { background: var(--tint); }
 :is(.evaluation, .ev-scroll) :is(td, th):first-child { text-align: left; }
 .ev-matrix td { padding: 2px 8px; }
-.ev-matrix button { border: 0; cursor: pointer; width: 100%; color: var(--fg); border-radius: 4px; padding: 12px; font: 13px var(--mono); }
+.ev-matrix button { border: 0; cursor: pointer; width: 100%; color: var(--fg); border-radius: 4px; padding: 12px; font: 500 var(--t-md) var(--sans); font-variant-numeric: tabular-nums; }
 .ev-matrix button:enabled:hover { outline: 1px solid var(--signal); }
 .ev-plots { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr)); margin: 24px 0; }
 .ev-plots figure { margin: 0; min-width: 0; display: grid; text-align: center; gap: 8px; }
 .ev-plots svg, .ev-hist { height: 175px; width: 100%; }
 .ev-hist { display: flex; align-items: end; gap: 2px; padding: 8px; }
 .ev-hist i { flex: 1; background: var(--signal); }
-.ev-plots figcaption { font-size: 12px; color: var(--dim); }
-.ev-output { background: var(--band); padding: 16px; border-radius: 10px; overflow-wrap: anywhere; }
-.ev-output strong { font-size: 18px; color: var(--signal); }
+.ev-plots figcaption { font-size: var(--t-xs); color: var(--dim); }
+.ev-output { background: var(--band); padding: 16px; border-radius: var(--r-m); overflow-wrap: anywhere; }
+.ev-output strong { font-size: var(--t-lg); color: var(--signal); }
 .ev-controls label.ev-check { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; height: 30px; }
 .ev-controls label.ev-check input { width: auto; }
 .ev-why { list-style: none; padding: 0; margin: 10px 0 14px; display: grid; gap: 8px; }
-.ev-why li { display: grid; grid-template-columns: minmax(0,1fr) 45% 74px; gap: 12px; align-items: center; }
+.ev-why li { display: grid; grid-template-columns: minmax(0,1.5fr) minmax(48px,1fr) 64px; gap: 12px; align-items: center; }
 .ev-why li:only-child:not(:has(i)) { display: block; color: var(--dim); }
-.ev-why span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-why span { overflow-wrap: anywhere; }
 /* Right of the centre line pushes the prediction up, left pulls it down. */
 .ev-why i { position: relative; height: 14px; background: linear-gradient(var(--rule),var(--rule)) center/1px 100% no-repeat; }
 .ev-why i::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: calc(50% + 1px); width: var(--w); min-width: 2px; border-radius: 0 4px 4px 0; background: var(--signal); }
@@ -45,31 +45,31 @@
 .what-input { margin-top: 14px; }
 .what-input label { display: grid; grid-template-columns: minmax(0,1fr) minmax(90px,38%); gap: 12px; align-items: center; overflow-wrap: anywhere; }
 .what-input label.wide { grid-template-columns: minmax(0,1fr); gap: 6px; }
-.what-input :is(input:not([type=range]),select,textarea) { width: 100%; min-width: 0; min-height: 32px; padding: 5px 9px; font: 13px var(--sans); color: var(--fg); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+.what-input :is(input:not([type=range]),select,textarea) { width: 100%; min-width: 0; min-height: var(--ctl); padding: 5px 10px; font: var(--t-sm) var(--sans); color: var(--fg); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r-s); }
 .what-input input[type=range] { display: block; width: 100%; margin: 6px 0 0; accent-color: var(--signal); }
 .whatif details { margin-top: 18px; }
 .whatif summary { cursor: pointer; color: var(--dim); }
 .whatif form > .dim:last-of-type { margin-top: 16px; }
-#what-now { position: sticky; top: 0; border: 1px solid var(--rule); border-radius: 10px; padding: 18px 20px; }
-.what-big { font-size: 44px; font-weight: 600; line-height: 1.15; letter-spacing: -.035em; color: var(--signal); margin: 2px 0 8px; overflow-wrap: anywhere; }
+#what-now { position: sticky; top: 0; border: 1px solid var(--rule); border-radius: var(--r-m); padding: 18px 20px; }
+.what-big { font-size: var(--t-num); font-weight: 600; line-height: 1.15; letter-spacing: -.035em; color: var(--signal); margin: 2px 0 8px; overflow-wrap: anywhere; }
 @container (max-width: 700px) { .whatif { grid-template-columns: minmax(0,1fr); } #what-now { position: static; order: -1; } }
 
 /* Cut-off: costs above, the cost of every choice, and a slider lined up under it. */
-.cutoff { margin: 18px 0; padding: 4px 18px 14px; border: 1px solid var(--rule); border-radius: 10px; }
+.cutoff { margin: 18px 0; padding: 4px 18px 16px; border: 1px solid var(--rule); border-radius: var(--r-m); }
 .cutoff > .dim { margin: 0; max-width: 80ch; }
-.cutoff input[type=number] { padding: 8px 9px; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+.cutoff input[type=number] { padding: 5px 10px; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r-s); }
 .cut-now { display: grid; gap: 3px; margin: 4px 0 14px; }
-.cut-now strong { font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.cut-now strong { font-size: var(--t-lg); font-weight: 600; letter-spacing: -.02em; }
 .cut-now span { color: var(--dim); }
 .cut-chart { position: relative; height: 150px; margin: 14px 8px 2px 56px; border-bottom: 1px solid var(--rule); }
 .cut-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .cut-chart path { fill: none; stroke: var(--signal); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .cut-chart .usual { stroke: var(--dim); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .cut-chart i { position: absolute; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 2px var(--paper); }
-.cut-y { position: absolute; right: 100%; width: 100%; padding-right: 8px; text-align: right; font-size: 12px; line-height: 1; color: var(--dim); transform: translateY(-50%); pointer-events: none; }
+.cut-y { position: absolute; right: 100%; width: 100%; padding-right: 8px; text-align: right; font-size: var(--t-xs); line-height: 1; color: var(--dim); transform: translateY(-50%); pointer-events: none; }
 .cut-y::after { content: ""; position: absolute; left: 100%; top: 50%; width: 100%; height: 1px; background: var(--rule); }
-.cut-usual { position: absolute; left: calc(50% + 7px); top: 0; font-size: 12px; line-height: 1; color: var(--dim); }
+.cut-usual { position: absolute; left: calc(50% + 7px); top: 0; font-size: var(--t-xs); line-height: 1; color: var(--dim); }
 /* A range thumb is 16px wide and stops at the ends, so the track overhangs the plot by half of that. */
 .cutoff input[type=range] { display: block; width: calc(100% - 48px); margin: 0 0 0 48px; accent-color: var(--signal); }
-.cut-x { display: flex; justify-content: space-between; margin: 2px 8px 0 56px; font-size: 12px; color: var(--dim); }
+.cut-x { display: flex; justify-content: space-between; margin: 2px 8px 0 56px; font-size: var(--t-xs); color: var(--dim); }
 .cut-x span { width: 0; display: flex; justify-content: center; }

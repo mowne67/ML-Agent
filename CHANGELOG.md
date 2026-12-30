@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.35.0
+
+- Read the whole app in one typeface. **Geist** and **Geist Mono** come with the app, so Linux shows the same
+  letters as macOS, and text, buttons, fields and corners each keep to one short scale of sizes.
+- See more of each page. On macOS the window buttons sit in the app's own bar, so the empty strip above the tabs is gone.
+  A run's name shares its line with **Register model**, **Try more models** and **More actions**, and its facts take the next.
+- Work with the assistant on the same pages. The thread takes the wide middle of the window, and what the assistant looks at
+  or changes opens beside it: its query and rows in **Data**, a cut-off in **Diagnose**, a model in **Models**. Use a page
+  yourself and it stays where you put it until your next message.
+- Change things by hand without explaining it. The assistant is told what you changed in the app since its last reply, and
+  while it works. Ask it to save a dataset version or register a model and it does so at once.
+- Read less to get more done. Pages say things once and in short lines, and a **?** beside them opens the longer
+  explanation. The assistant leads with the answer and keeps its replies short, unless you ask for detail.
+- Give either side more room. Drag the thread's right edge, hide the page with **×**, or give the page the whole window with
+  the arrows beside it. Settings has the window to itself.
+- Read a tab by its model. The name has a line to itself, with the data, target and date below.
+- Scan tables more easily: figures line up by digit, and the lines between rows are lighter.
+- Turn settings on and off with switches, and type longer messages in a box that grows with them.
+- Train on number columns that have blank cells. They used to be read as text, so every amount became a word of its own.
+  **Quality** in Data marks columns with other text among the numbers, and **Convert…** makes them numbers.
+- See what a two-class winner catches. The results say how many rows of your outcome it finds at the usual cut-off, and
+  the cut-off you choose in **Diagnose** now goes along whenever you register the run.
+- Put a model to use in one step. **Register and put live** registers, approves, promotes and serves the winner, if your
+  promotion checks pass. MLAgent asks before it quits while a model is being served.
+- Read answers from the prediction server more easily. With two classes each has the `probability` of the outcome you
+  want to catch, errors name the row and field, and the example is a typical row of your data.
+- Go further from the chat. The assistant can suggest putting a model live or starting a project, try records on a
+  registered model, and a plan has **Start now** beside **Review and start**.
+- Follow the assistant's reply as it grows, with nested lists and a plain description of each step. A run or table is
+  linked once per reply, and cards come after the text that explains them.
+
 ## 0.34.0
 
 - Predict from free text. Reviews, tickets and notes used to be left out of a run unless you took their length and

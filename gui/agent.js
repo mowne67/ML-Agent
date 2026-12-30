@@ -102,13 +102,13 @@ function suggestPanel(d,run) {
   }
   if (!run.datasetId) return '';
   const select = (key,label,items)=>`<label>${label}<select name="${key}">${studioOptions(items,f[key])}</select></label>`;
-  return `<details class="lab xp-suggest" ${d.suggest?'open':''}><summary data-action="lab-suggest">Suggest candidates<span class="dim">Give a goal, and offline rules or an AI planner propose what to try next</span></summary>
+  return `<details class="lab xp-suggest" ${d.suggest?'open':''}><summary data-action="lab-suggest">Suggest candidates<span class="dim">From a goal you give</span></summary>
     <form id="lab-plan">
     <label>Objective<textarea name="objective" required maxlength="1000" rows="2" placeholder="What should the next experiments improve?">${esc(f.objective ?? project.goal)}</textarea></label>
     <div class="lab-grid">${select('provider','Planner',labProviders)}${select('focus','Strategy',labFocus)}
       <label>Candidates<input name="limit" type="number" required min="1" max="5" value="${esc(f.limit)}"></label></div>
-    <p class="dim">${f.provider==='offline'?'Offline rules use the strategy, prior experiments and score target. Choose an AI planner to interpret written instructions.':'The selected provider receives the objective, saved memory, recent decisions, schema and validation summaries. Each requested candidate can incur a planner call and associated costs.'}</p>
-    <button class="btn">Suggest candidates</button> <span class="dim">They join the queue below for you to edit.</span></form></details>`;
+    <p class="dim">${f.provider==='offline'?'Rules use the strategy and earlier results. An AI planner also reads your objective.':'The provider receives your objective, project memory, recent decisions, column names and validation summaries. Each candidate can cost a call.'}</p>
+    <button class="btn">Suggest candidates</button></form></details>`;
 }
 
 // In the conversation, a proposal is a summary. It is edited and approved in one place.
@@ -133,7 +133,7 @@ function labHistory(d) {
       ${r ? `<button class="btn" data-action="open-run" data-dir="${esc(r.dir)}">Open ${r.paused?'paused':esc(r.status)} run ↗</button>` : h.run ? '<p>Run unavailable in this project.</p>':''}
       ${delta!=null && !labPending() ? `<button class="btn" data-action="lab-next" data-id="${esc(h.id)}">Plan next round</button>`:''}
       <details><summary>Original proposal</summary><pre>${esc(JSON.stringify({reference:h.dir,selected:h.selected?.map(i=>i+1),budget:h.budget,score_target:h.score_target,plans:h.plans},null,2))}</pre></details></article>`;
-  }).join('') || '<p class="dim">Approved and rejected proposals will appear here.</p>';
+  }).join('') || '<p class="dim">No decisions yet.</p>';
 }
 function renderLab() {
   const d=labState(), row=labReference();
@@ -142,19 +142,19 @@ function renderLab() {
   const run = d.run?.dir===row?.dir ? d.run : null;
   if (run) syncSuggestions(run);
   const tabs=[['plan','Candidates'],['memory','Project memory'],['history','Decisions · '+d.saved.history.length]];
-  const queue = !row ? `<section class="lab"><h2>Start with a baseline</h2><p>Train a first model. Its data, metric and validation folds become the reference for the experiments you design or ask for here.</p>
+  const queue = !row ? `<section class="lab"><h2>Start with a baseline</h2><p>Train a first model to compare experiments with.</p>
       <button class="btn primary" data-action="choose-task" data-task="supervised">Set up a run</button></section>`
     : `<div class="xp-reference"><label>Reference run<select id="lab-reference">${studioOptions(labParents().map(r=>[r.dir,tableName(r)+' · '+r.target+' · '+runName(r)+' · '+when(r.mtime)]),row.dir)}</select></label>
       <span>CV <b>${fmt(row.winner.score)} ${esc(metricName(row.metric))}</b> · ${lowerIsBetter(row.metric)?'lower':'higher'} is better</span>
       <button type="button" class="link" data-action="open-run" data-dir="${esc(row.dir)}">Open run ↗</button></div>
       ${d.loadError ? `<p class="error" role="alert">${esc(d.loadError)}</p>` : run ? suggestPanel(d,run)+renderExperiments(run) : '<p class="busy">Loading experiments…</p>'}`;
-  return `<div class="page experiments"><header class="head"><div><h1>Experiments</h1><p class="dim">Add your own or suggested candidates to a finished run.</p></div></header>
+  return `<div class="page experiments"><header class="head"><div><h1>Experiments</h1></div></header>
     <nav class="studio-sections" aria-label="Experiments">${tabs.map(([key,label])=>`<button data-action="lab-tab" data-key="${key}" aria-pressed="${key===d.tab}">${label}</button>`).join('')}</nav>
     ${d.error?`<p class="error" role="alert">${esc(d.error)}</p>`:''}
     ${d.notice&&d.noticeTab===d.tab?`<p role="status">${esc(d.notice)}</p>`:''}
     ${d.tab==='plan' ? queue : d.tab==='history' ? `<div class="lab">${labHistory(d)}</div>` :
       `<form id="lab-memory" class="lab"><h2>${esc(project.goal || 'Project memory')}</h2>
-      <p class="dim">Saved notes follow this project across sessions and are included in assistant messages and AI planning. Leave out secrets.</p>
+      <p class="dim">Sent with assistant messages and AI planning. Leave out secrets.</p>
       ${Object.entries(labFields).map(([k,v])=>`<label>${v}<textarea rows="2" name="${k}" maxlength="900">${esc(d.memory[k])}</textarea></label>`).join('')}
       <button class="btn primary" ${d.busy?'disabled':''}>Save memory</button>
       <button type="button" class="btn" data-action="edit-project">Edit project brief</button></form>`}</div>`;

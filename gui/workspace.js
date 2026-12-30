@@ -32,7 +32,7 @@ const projectTools = {
   code: { name: 'Code', glyph: 'code', opens: 'thread-code' },
 };
 // The centre holds Home, a thread, or a page with its thread beside it.
-const layoutOf = view => ({ project: 'home', thread: 'thread' }[view] || 'page');
+const layoutOf = view => ({ project: 'home', thread: 'thread', settings: 'settings' }[view] || 'page');
 
 async function initWorkspace() {
   $('project-nav').innerHTML = Object.entries(projectTools).map(([view, tool]) =>
@@ -131,7 +131,7 @@ async function openTab(key, capture = true, target = project, resume = false) {
   render();
   if (moved) loadLinks();
   main.scrollTop = d.views.get(key)?.scroll || 0;
-  if (capture && document.activeElement !== document.body) main.focus({ preventScroll: true });
+  if (capture && !driving && document.activeElement !== document.body) main.focus({ preventScroll: true });
   revealCurrentTab();
 }
 
@@ -209,14 +209,14 @@ const runTasks = {
   },
   forecast: {
     title: 'Forecast', detail: 'Time-series forecasting',
-    hint: 'Choose a table with evenly spaced timestamps and one numeric series.',
+    hint: 'Needs evenly spaced times and a numeric column.',
     plot: '<path d="M62 28 75 12 86 15 105 1V27L86 37 75 25Z" fill="currentColor" opacity=".16" stroke="none"/>' +
       '<path d="M4 49 14 37 22 42 31 26 41 33 51 18 62 28" stroke-width="2.4"/>' +
       '<path d="M62 28 75 18 86 26 105 12" stroke-width="2.4" stroke-dasharray="4 5"/><circle cx="62" cy="28" r="3.5"/>',
   },
   cluster: {
     title: 'Cluster', detail: 'Group similar rows',
-    hint: 'Choose a table, then select the inputs to group by. No target is required.',
+    hint: 'Needs no target.',
     plot: [[24,38],[58,16],[84,45]].map(([x,y],i) =>
       `<g transform="translate(${x} ${y}) rotate(${i*40})" opacity="${[1,.75,.55][i]}">` +
       [[-15,3],[-11,-7],[-7,7],[-3,-3],[0,12],[4,4],[6,-10],[12,-3],[15,7]]
@@ -224,7 +224,7 @@ const runTasks = {
   },
   text: {
     title: 'Text', detail: 'Topics, sentiment, labels and more',
-    hint: 'Choose a table with a column of texts. No target is required. To predict something from texts, use Predict.',
+    hint: 'Needs a column of texts. To predict from texts, use Predict.',
     plot: '<path d="M8 12H62M8 24H98M8 36H46M66 36H102M8 48H80" stroke-width="3" opacity=".35"/>' +
       '<path d="M68 12H90M50 36H60" stroke-width="7" stroke-linecap="round"/><path d="M86 48H100" stroke-width="7" stroke-linecap="round" opacity=".6"/>',
   },
@@ -262,7 +262,7 @@ function needs(p = project) {
     const last = rows[0], done = rows.filter(r => r.status === 'completed' && r.winner && !r.replay);
     if (last.round && last.dir !== state.live?.dir) {
       add('round ' + last.dir, 'Run stopped', `${last.name || 'A run on ' + tableName(last)} stopped while trying more models`,
-        'Its winner is unchanged, and the models it finished are saved. Resume it to carry on.', 'Open run', 'open-run', { dir: last.dir });
+        'Its winner is unchanged. Resume it to carry on.', 'Open run', 'open-run', { dir: last.dir });
     }
     if (['searching', 'finalizing'].includes(last.status) && !schedules[key]?.last?.running) {
       add('stopped ' + last.dir, last.paused ? 'Run paused' : 'Run stopped', `${last.name || 'A run on ' + tableName(last)} ${last.paused ? 'is paused' : 'stopped before it finished'}`,
@@ -278,7 +278,7 @@ function needs(p = project) {
     else if (r.hasRecipe) add('ready ' + r.dir, 'Register?', `${name} is ready to register`,
       `${capital(metric)} of ${found.text} on ${plural(h.rows, 'held-out row')}.`, 'Review', 'workflow', { step: 'register', dir: r.dir });
   }
-  if (runs.length && !p.goal) add('goal', '', 'This project has no goal', 'Experiments and the assistant plan better with one.', 'Add goal', 'edit-project');
+  if (runs.length && !p.goal) add('goal', '', 'This project has no goal', 'It guides experiments and the assistant.', 'Add goal', 'edit-project');
   const hidden = new Set(dismissed(p));
   return list.filter(n => !hidden.has(n.key));
 }
@@ -323,7 +323,7 @@ function homeRest() {
     ${fresh ? `<h2 class="home-label">Or try a sample</h2>${sampleChoices(state.form.busy)}` : workflowPanel()}
     ${analysisHistory()}
     ${fresh && !project.goal && !project.notes ? '' : `<section class="brief"><h2>Project brief</h2>
-      ${project.goal ? `<p>${esc(project.goal)}</p>` : '<p class="dim">No goal yet. Experiments and the assistant plan better with one.</p>'}
+      ${project.goal ? `<p>${esc(project.goal)}</p>` : '<p class="dim">No goal yet.</p>'}
       ${project.notes ? `<p class="dim">${esc(project.notes)}</p>` : ''}
       <button class="btn" data-action="edit-project">${icon('edit')} Edit project</button></section>`}`;
 }
@@ -415,7 +415,7 @@ function projectsPage() {
     ${open.length > 1 ? `<nav class="studio-sections" aria-label="Projects">${tab('projects', 'Projects')}${tab('runs', 'Sort runs')}</nav>` : ''}
     ${sort ? sortRuns(open) : `<div class="project-cards">${open.toSorted((a, b) => latest(b) - latest(a)).map(projectCard).join('')}</div>
       ${archived.length ? `<section class="archived-projects"><h2>Archived</h2>
-        <p class="dim">Left out of the project picker and the command palette. Runs, datasets and models stay where they are.</p>
+        <p class="dim">Hidden from the project picker. Nothing was deleted.</p>
         <ul>${archived.map(p => `<li><b>${esc(p.name)}</b><span class="dim">${plural(projectRuns(p).length, 'run')}</span>
           <button class="btn" data-action="restore-project" data-id="${esc(p.id)}" aria-label="Restore ${esc(p.name)}">Restore</button></li>`).join('')}</ul></section>` : ''}`}
   </div>`;
@@ -453,7 +453,7 @@ function syncSort() {
   main.querySelector('.sort-bar').hidden = !count;
   $('sort-count').textContent = `${plural(count, 'run')} selected${unseen ? `, ${unseen} hidden by the filter` : ''}`;
   main.querySelector('[data-action=sort-move]').textContent = `Move ${plural(count, 'run')}`;
-  $('sort-note').textContent = sorting.note || 'Tick runs, or a table to take all of its runs. Then choose where they go.';
+  $('sort-note').textContent = sorting.note || 'Tick runs or tables, then choose where they go.';
 }
 
 async function moveSorted() {
@@ -498,6 +498,12 @@ function projectBrief() {
   }).slice(0, 350));
   return [`Project: ${project.name}`, `Goal: ${project.goal}`, `Notes: ${project.notes}`,
     labMemory(), 'Recent project runs (scores may use different data, metrics or splits):', ...recent].join('\n');
+}
+
+function openNewProject(p, key) {
+  projects.push(p);
+  desks.set(p.id, { tabs: ['project'], active: 'project', form: newForm(), views: new Map() });
+  return switchProject(p, key);
 }
 
 // Without a project to edit, the form makes a new one.
@@ -619,9 +625,7 @@ function bindWorkspace() {
         render();
         renderChat();
       } else {
-        projects.push(p);
-        desks.set(p.id, { tabs: ['project'], active: 'project', form: newForm(), views: new Map() });
-        await switchProject(p, state.view === 'projects' ? 'projects' : undefined);   // made while sorting, it is where runs go next
+        await openNewProject(p, state.view === 'projects' ? 'projects' : undefined);   // made while sorting, it is where runs go next
       }
     } catch (err) { form.querySelector('.error').textContent = errText(err); }
     finally { $('save-project').disabled = false; }
@@ -718,14 +722,14 @@ function bindWorkspace() {
 
 // The first-run tour. style.css ties each step to the part of the screen it is about, so a re-render cannot lose it.
 const tourSteps = [
-  ['welcome', 'Welcome to MLAgent', 'Bring a table. MLAgent trains and compares models on it, then helps you check and ship the best one. This tour shows where everything is. You can skip it and take it later from the command palette.'],
-  ['projects', 'Projects', 'A project keeps its datasets, runs and notes together. Switch between projects here, or add one with +. All projects shows every project and sorts runs between them.'],
-  ['threads', 'Threads', 'A thread is one piece of work with the assistant, together with the runs and data it touched. The ones that wait for you come first, then the ones still working. New thread, above, starts another.'],
-  ['train', 'Train models', 'New run takes you from a table to ranked models, and can build new features on the way.'],
-  ['library', 'The Library', 'What the project keeps. Data opens a table to check, clean and query. Runs lists every run. Experiments designs the next candidates. Models registers a winner, serves it and monitors it. Code holds scripts and notebooks.'],
-  ['palette', 'Find anything', 'Search finds every command, project and run. This tour is in there too.'],
-  ['ask', 'Ask the assistant', 'Ask about your data, your results or how the app works. A message sent from here starts a new thread. The assistant uses your own Claude Code, Codex or OpenCode login.'],
-  ['start', 'Start here', 'Choose what you want to do with your table. If you do not have one yet, New run has sample datasets that need no account.'],
+  ['welcome', 'Welcome to MLAgent', 'Bring a table. MLAgent trains models on it, then helps you check and ship the best one.'],
+  ['projects', 'Projects', 'A project keeps its data, runs and notes together. Switch here, or add one with +.'],
+  ['threads', 'Threads', 'A thread is one conversation with the assistant and the work it led to. Those that need you come first.'],
+  ['train', 'Train models', 'New run takes you from a table to ranked models.'],
+  ['library', 'The Library', 'Everything the project keeps: tables, runs, experiments, live models and code.'],
+  ['palette', 'Find anything', 'Search finds every command, project and run, and this tour.'],
+  ['ask', 'Ask the assistant', 'Ask about your data, your results or the app. It uses your own Claude Code, Codex or OpenCode login.'],
+  ['start', 'Start here', 'Choose what to do with your table. New run has samples if you have none.'],
 ];
 let tourStep = 0;
 
