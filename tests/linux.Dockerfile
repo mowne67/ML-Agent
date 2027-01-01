@@ -39,7 +39,8 @@ COPY --from=package /tmp/dist /
 
 FROM display AS installed
 COPY --from=package /tmp/dist/*.deb /tmp/
-RUN apt-get install -y --no-install-recommends /tmp/*.deb && rm /tmp/*.deb
+# Refreshed here: a cached list names versions Ubuntu has since replaced.
+RUN apt-get update && apt-get install -y --no-install-recommends /tmp/*.deb && rm /tmp/*.deb
 COPY tests/linux-installed.cjs /
 USER dev
 WORKDIR /home/dev

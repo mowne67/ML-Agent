@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.35.1
+
+- On Omarchy, MLAgent wears the desktop's theme, as T3 Code does there, and changes with it while it is open, light or
+  dark. Choose another theme or press the sun/moon button to stop that, and **Omarchy** in **Settings → Appearance** to
+  follow the desktop again.
+- Fixed: when the assistant broke validation down by a column, **Diagnose** showed an error instead of the groups.
+- Fixed: a table with long headings in a reply ran past the edge of the thread. Its headings now wrap.
+
 ## 0.35.0
 
 - Read the whole app in one typeface. **Geist** and **Geist Mono** come with the app, so Linux shows the same

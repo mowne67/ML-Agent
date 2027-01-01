@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('mlagent', {
   themeSearch: (query) => ipcRenderer.invoke('theme-search', query),
   themeInstall: (id) => ipcRenderer.invoke('theme-install', id),
   themeOpen: () => ipcRenderer.invoke('theme-open'),
+  omarchy: ipcRenderer.sendSync('theme-omarchy'),
+  onOmarchy: (fn) => ipcRenderer.on('theme-omarchy', (_e, theme) => fn(theme)),
   engine: (action, kind) => ipcRenderer.invoke('engine', action, kind),
   onEngine: (fn) => ipcRenderer.on('engine-event', (_e, kind, state) => fn(kind, state)),
   updateState: () => ipcRenderer.invoke('update-state'),

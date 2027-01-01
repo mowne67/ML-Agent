@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const { inflateRawSync } = require('node:zlib');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path').posix;
 
 const SITE = 'https://open-vsx.org/', MB = 1024 * 1024;
@@ -287,4 +288,36 @@ function open(file) {
   return [entry(theme, name, 'From a file', !/light/.test(theme.type))];
 }
 
-module.exports = { search, install, open, contrast: (a, b) => contrast(parse(a, WHITE), parse(b, WHITE)) };
+// ------------------------------------------------------------------ Omarchy
+
+// Omarchy writes its current theme for VS Code, and for T3 Code with a sidebar, borders and alerts of its own.
+// Reading both gives this app the same look. Every switch replaces the folder.
+const desktop = () => path.join(os.homedir(), '.local/state/omarchy/current');
+function omarchy() {
+  const read = (name) => fs.readFileSync(path.join(desktop(), 'theme', name), 'utf8');
+  try {
+    const theme = load(read, 'vscode-theme.json');
+    let t3 = {};
+    try { t3 = jsonc(read('t3code.json')).colors || {}; } catch { /* an older Omarchy has none */ }
+    const shared = { 'sideBar.background': t3.sidebar, 'sideBar.border': t3.sidebarBorder, 'panel.border': t3.border,
+      errorForeground: t3.error, 'editorWarning.foreground': t3.warning };
+    for (const [key, color] of Object.entries(shared)) if (HEX.test(color)) theme.colors[key] = color;
+    if (!HEX.test(theme.colors['editor.background'])) return null;
+    return { ...entry(theme, 'Omarchy', 'Omarchy', theme.type !== 'light'), id: 'omarchy' };
+  } catch { return null; }   // not Omarchy, or between two themes
+}
+// Calls back with each new theme. The folder above is watched, as the theme's own is deleted on every switch.
+function followOmarchy(changed) {
+  let timer, last = JSON.stringify(omarchy());
+  try {
+    return fs.watch(desktop(), () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const theme = omarchy(), text = JSON.stringify(theme);
+        if (theme && text !== last) { last = text; changed(theme); }
+      }, 100);
+    }).on('error', () => { /* the theme stays as it is until the next launch */ });
+  } catch { return null; }   // not Omarchy
+}
+
+module.exports = { search, install, open, omarchy, followOmarchy, contrast: (a, b) => contrast(parse(a, WHITE), parse(b, WHITE)) };
