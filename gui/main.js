@@ -8,6 +8,8 @@ ipcMain.handle('set-theme', (_e, theme, paper) => {
   if (win && !win.isDestroyed()) win.setBackgroundColor(/^#[0-9a-f]{6}$/.test(paper) ? paper : theme === 'dark' ? '#191c23' : '#ffffff');
 });
 const themes = require('./themes.cjs');
+ipcMain.on('theme-omarchy', (event) => { event.returnValue = themes.omarchy(); });   // at once, so the first paint has it
+themes.followOmarchy((theme) => { if (win && !win.isDestroyed()) win.webContents.send('theme-omarchy', theme); });
 const web = (url, options) => net.fetch(url, options);
 ipcMain.handle('theme-search', (_e, query) => themes.search(web, str(query, 'search').slice(0, 80)));
 ipcMain.handle('theme-install', (_e, id) => themes.install(web, str(id, 'extension')));

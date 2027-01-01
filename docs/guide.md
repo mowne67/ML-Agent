@@ -211,7 +211,11 @@ the list. Choices are saved as you make them.
 
 ### Themes
 
-MLAgent can wear any VS Code colour theme. Open **Settings** → **Appearance**.
+On [Omarchy](https://omarchy.org) MLAgent wears the desktop's theme, as T3 Code does there, and changes
+with it while it is open. Choosing another theme or pressing the sun/moon button stops that. Select
+**Omarchy** in **Settings** → **Appearance** to follow the desktop again.
+
+MLAgent can also wear any VS Code colour theme. Open **Settings** → **Appearance**.
 
 - Type a name such as Dracula, Catppuccin or Tokyo Night, press **Search** and choose **Add**.
   The search covers Open VSX, the open extension registry, and leaves out icon themes.

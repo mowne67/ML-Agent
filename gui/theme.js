@@ -1,20 +1,25 @@
 // Apply the saved palette before the stylesheet paints; dark is the first-run default.
 // Dark and light each remember their own theme: the app's palette, or a VS Code theme that themes.cjs
 // turned into values for the variables in style.css.
+// On Omarchy the app follows the desktop's theme, light or dark, until another one is chosen.
 (() => {
   const root = document.documentElement;
   root.dataset.os = navigator.platform.split(' ')[0].toLowerCase();
   const el = (id) => document.getElementById(id);
   const save = (key, value) => { try { localStorage.setItem(key, value); return true; } catch { return false; } };   // storage is optional
-  let mode = 'dark', themes = { installed: [], dark: null, light: null };
+  let mode = 'dark', themes = { installed: [], dark: null, light: null }, untouched = true;
+  let omarchy = window.mlagent?.omarchy ?? null;
   try {
+    untouched = localStorage.getItem('mlagent.theme') == null;
     if (localStorage.getItem('mlagent.theme') === 'light') mode = 'light';
     // ponytail: palettes are kept as they were made, so a later change to the mapping needs the theme added again.
     themes = { ...themes, ...JSON.parse(localStorage.getItem('mlagent.themes')) };
   } catch { /* an unreadable list starts over */ }
-  const current = () => themes.installed.find((t) => t.id === themes[mode]);
+  const following = () => !!omarchy && (themes.omarchy ?? untouched);
+  const current = () => (following() ? omarchy : themes.installed.find((t) => t.id === themes[mode]));
 
   function apply() {
+    if (following()) mode = omarchy.light ? 'light' : 'dark';
     const vars = current()?.vars ?? {};
     root.dataset.theme = mode;
     for (const name of [...root.style].filter((n) => n.startsWith('--'))) root.style.removeProperty(name);
@@ -25,9 +30,10 @@
     window.mlagent?.setTheme?.(mode, vars['--paper'])?.catch(() => {});
     document.dispatchEvent(new Event('themechange'));
   }
-  function choose(nextMode, id = themes[nextMode]) {
+  function choose(nextMode, id = following() ? 'omarchy' : themes[nextMode]) {
     mode = nextMode;
-    themes[mode] = id;
+    themes.omarchy = id === 'omarchy';
+    if (!themes.omarchy) themes[mode] = id;
     save('mlagent.theme', mode);
     const kept = save('mlagent.themes', JSON.stringify(themes));
     apply();
@@ -49,7 +55,7 @@
       : `<button class="link" type="button" data-action="theme-remove" data-from="${esc(from)}" aria-label="Remove ${esc(from)}">Remove</button>`}</legend>
       ${list.map((t) => { const kind = t.light ? 'light' : 'dark', on = kind === mode && t.id === (current()?.id ?? null);
         return `<label><input type="radio" name="theme" data-mode="${kind}" value="${esc(t.id ?? '')}"${on ? ' checked' : ''}>${esc(t.name)}${swatch(t.vars)}</label>`; }).join('')}</fieldset>`;
-    el('theme-list').innerHTML = group('Built in', null, own)
+    el('theme-list').innerHTML = (omarchy ? group('Follows your desktop', null, [omarchy]) : '') + group('Built in', null, own)
       + [...Map.groupBy(themes.installed, (t) => t.from)].map(([from, list]) => group(from, from, list)).join('');
   }
   function drawResults() {
@@ -86,10 +92,20 @@
     return `Now using ${first.name}.`;
   }
 
+  // Heard from the start: the desktop may change while the page still loads, before there is a list to draw.
+  window.mlagent?.onOmarchy?.((theme) => {
+    omarchy = theme;
+    if (following()) apply();
+    if (document.readyState !== 'loading') drawList();
+  });
   document.addEventListener('DOMContentLoaded', () => {
     apply();
     drawList();
-    el('theme-toggle').addEventListener('click', () => { choose(mode === 'dark' ? 'light' : 'dark'); drawList(); });
+    el('theme-toggle').addEventListener('click', () => {
+      const next = mode === 'dark' ? 'light' : 'dark';
+      choose(next, themes[next]);
+      drawList();
+    });
     el('theme-list').addEventListener('change', (e) => choose(e.target.dataset.mode, e.target.value || null));
     el('theme-search').addEventListener('submit', (e) => {
       e.preventDefault();

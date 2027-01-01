@@ -47,6 +47,10 @@ child.spawn = (command, args, options) => {
     *"wait here"*) ${say({ type: 'content_block_start', content_block: { type: 'text' } })}; ${say({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Looking' } })}
       while [ ! -f .go ]; do sleep 0.1; done;; esac; echo '{"type":"result"}'`], options);
 };
+// An Omarchy desktop that has not set a theme yet.
+const desktop = path.join(root, 'home/.local/state/omarchy/current');
+fs.mkdirSync(desktop, { recursive: true });
+os.homedir = () => path.join(root, 'home');
 require(path.join(root, 'gui/main.js'));
 child.spawn = spawn;
 // Never touch the real Trash.
@@ -137,7 +141,29 @@ app.whenReady().then(async () => {
     for (const x of [100, 600]) strips.add(await pixel(x, 2));
     assert.equal(await pixel(100, 2), await pixel(100, bar + 2));
   };
+  // On Omarchy the app wears the desktop's theme and changes with it, until another is chosen.
+  const wear = (type, paper) => {
+    fs.rmSync(path.join(desktop, 'theme'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(desktop, 'next'));
+    fs.writeFileSync(path.join(desktop, 'next/vscode-theme.json'), JSON.stringify({ type, colors: { 'editor.background': paper } }));
+    fs.renameSync(path.join(desktop, 'next'), path.join(desktop, 'theme'));
+  };
+  const worn = (paper) => until(`document.documentElement.style.getPropertyValue('--paper') === '${paper}'`);
+  wear('dark', '#010603'); await worn('#010603');
+  wear('light', '#eff1f5'); await worn('#eff1f5');
+  assert.deepEqual(await look(), ['rgb(239, 241, 245)', 'light']);
+  const again = loaded();
+  win.webContents.reload();
+  await again;
+  await until("document.querySelector('.overview')");
+  assert.deepEqual(await look(), ['rgb(239, 241, 245)', 'light']);
+  assert.equal(await exec("$('theme-list').querySelector(':checked').value"), 'omarchy');
+  await exec("$('theme-toggle').click()");
+  assert.deepEqual(await look(), ['rgb(23, 25, 35)', 'dark']);
+  wear('light', '#faf4ed');
+  await until("$('theme-list').querySelector('[value=omarchy]').closest('label').innerHTML.includes('#faf4ed')");
   const plain = await look();
+  assert.deepEqual(plain, ['rgb(23, 25, 35)', 'dark'], 'a chosen theme stays when the desktop changes');
   // Home has no bar above it: its strip carries on the page, as the rail's carries on the rail.
   await exec("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
   for (const x of [100, 600]) assert.equal(await pixel(x, 2), await pixel(x, bar + 2));

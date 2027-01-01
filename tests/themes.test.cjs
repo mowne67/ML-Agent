@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { deflateRawSync } = require('node:zlib');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { search, install, open, contrast } = require('../gui/themes.cjs');
+const { search, install, open, omarchy, followOmarchy, contrast } = require('../gui/themes.cjs');
 
 // A ZIP archive with only the fields a reader needs.
 function zip(files) {
@@ -93,4 +93,33 @@ test('a file from this computer opens, and one that is not a theme says so', () 
     assert.throws(() => open(file('c.json', 'hello')), /could not be read/);
     assert.throws(() => open(file('d.vsix', 'hello')), /not an extension package/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the Omarchy theme is read with the colours T3 Code gets, and followed through a switch', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mlagent-omarchy-')), before = process.env.HOME;
+  const current = path.join(home, '.local/state/omarchy/current');
+  // As Omarchy does it: the whole folder is deleted, then the next one takes its name.
+  const set = (type, paper, t3) => {
+    const next = path.join(current, 'next-theme');
+    fs.mkdirSync(next, { recursive: true });
+    fs.writeFileSync(path.join(next, 'vscode-theme.json'), JSON.stringify({ type, colors: { 'editor.background': paper, 'sideBar.background': paper, 'button.background': '#6bff9e' } }));
+    if (t3) fs.writeFileSync(path.join(next, 't3code.json'), JSON.stringify({ colors: t3 }));
+    fs.rmSync(path.join(current, 'theme'), { recursive: true, force: true });
+    fs.renameSync(next, path.join(current, 'theme'));
+  };
+  let watcher;
+  process.env.HOME = home;
+  try {
+    assert.equal(omarchy(), null);
+    assert.equal(followOmarchy(() => {}), null);
+    set('dark', '#010603', { sidebar: '#010402', error: '{{ red }}' });
+    const dark = omarchy();
+    assert.deepEqual([dark.id, dark.light, dark.vars['--paper'], dark.vars['--ink'], dark.vars['--primary']], ['omarchy', false, '#010603', '#010402', '#6bff9e']);
+    const switched = new Promise((done) => { watcher = followOmarchy(done); });
+    set('light', '#eff1f5');
+    const light = await switched;
+    assert.deepEqual([light.light, light.vars['--paper']], [true, '#eff1f5']);
+    set('dark', '{{ background }}');
+    assert.equal(omarchy(), null, 'a theme without its colours is skipped');
+  } finally { watcher?.close(); process.env.HOME = before; fs.rmSync(home, { recursive: true, force: true }); }
 });
