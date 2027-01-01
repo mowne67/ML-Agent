@@ -1047,8 +1047,9 @@ app.whenReady().then(async () => {
   await work('query_data', { dataset: table, sql: 'SELECT count(*) AS n FROM data' }, { rows: 1, columns: ['n'], first: [[1]] });
   await until("!chat.working.size && state.view === 'studio' && studioState().preview && $('studio-sql')?.value.includes('AS n')");
   assert.ok(await exec("document.activeElement === chatInput && $('assistant-panel').offsetWidth >= main.offsetWidth && $('page-close').checkVisibility()"));
-  await work('inspect_validation', { run: finished }, { rows: 1 });
-  await until(`!chat.working.size && state.run?.dir === '${finished}' && state.run.page === 'evaluation' && state.run.evaluation.result`);
+  const column = await exec(`api.readRun('${finished}').then(r => Object.keys(r.profile.columns)[0])`);
+  await work('inspect_validation', { run: finished, group: column }, { rows: 1 });
+  await until(`!chat.working.size && state.run?.dir === '${finished}' && state.run.page === 'evaluation' && state.run.evaluation.result?.groups`);
   await work('show', { page: 'experiments' }, { status: 'ok' });
   await until("!chat.working.size && state.view === 'lab'");
   // A page the person is using is left alone until they write again. The thread's last line names the step meanwhile.

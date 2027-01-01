@@ -64,7 +64,7 @@ const beside = {
   save_dataset: (_i, o) => showData(o.id, 'Table'),
   diff_datasets: async (i) => await showData(i.dataset, 'Versions') && studioRequest({ action: 'diff', other: i.other }),
   inspect_validation: ({ run, candidate: id, threshold, calibrate, group }) => showRun(run, 'ev-show',
-    { ...(id != null && { id }), ...(threshold != null && { threshold }), ...(calibrate != null && { calibrate }), ...(group && { group }) }),
+    { ...(id != null && { id }), ...(threshold != null && { threshold }), ...(calibrate != null && { calibrate }), ...(group && { group: ':' + group }) }),
   worst_slices: (i) => showRun(i.run, 'ev-show', i.candidate != null ? { id: i.candidate } : null, 'slices'),
   learning_curve: (i) => showRun(i.run, 'ev-show', i.candidate != null ? { id: i.candidate } : null),   // fifteen more fits only to draw it again
   explain_row: (i) => showRun(i.run, 'ev-show', null, 'row', { row: String(i.row) }),
